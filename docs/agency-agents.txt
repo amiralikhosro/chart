@@ -1,0 +1,53 @@
+# Curated agency-agents roster (by agent name) for the TradingView clone
+# Reinstall: <agency-agents>/scripts/install.sh --tool claude-code --path .claude/agents --agents-file docs/agency-agents.txt
+Software Architect
+Backend Architect
+Senior Developer
+Agents Orchestrator
+Senior Project Manager
+Product Manager
+Sprint Prioritizer
+Frontend Developer
+Data Visualization Engineer
+WebAssembly Engineer
+Rapid Prototyper
+Internationalization Engineer
+Desktop App Engineer
+Mobile App Builder
+API Platform Engineer
+Data Engineer
+Database Optimizer
+Database Reliability Engineer
+Realtime Collaboration Engineer
+Identity & Access Engineer
+Payments & Billing Engineer
+AI Engineer
+Rust Refactoring Specialist
+LSP/Index Engineer
+Developer Tooling Engineer
+DevOps Automator
+Platform Engineer
+SRE (Site Reliability Engineer)
+FinOps Engineer
+Incident Response Commander
+Git Workflow Master
+Code Reviewer
+Minimal Change Engineer
+Technical Writer
+UI Designer
+UX Architect
+UX Researcher
+Brand Guardian
+UI Finish-Gate Reviewer
+API Tester
+Performance Benchmarker
+Test Automation Engineer
+Accessibility Auditor
+Reality Checker
+Evidence Collector
+Application Security Engineer
+Security Architect
+Secrets & Credential Hygiene Engineer
+Penetration Tester
+Financial Analyst
+Investment Researcher

@@ -1,0 +1,15 @@
+# Charting platform (TradingView-class)
+
+Master plan: `docs/PLAN.md` — read it before starting any workstream. Skills map: `docs/SKILLS.md`.
+
+## Ground rules
+- Original brand only: never use TradingView's name, logo, colors, icons or copy in the product. Our script language is our own DSL, not "Pine".
+- Keep the Lightweight Charts Apache-2.0 license/NOTICE attribution. Never use TradingView's licensed Advanced Charts library.
+- App code talks to `packages/chart-core` (`ChartCore` interface), never to lightweight-charts directly — the renderer will be swapped later.
+- Indicators live in Rust `crates/engine-core` (compiled to WASM for the browser). Don't reimplement indicators in TS.
+- Every indicator needs golden-file tests against reference values.
+- Stack: pnpm + Turborepo, Next.js App Router, TypeScript strict, Tailwind, Zustand, TanStack Query; Rust (tokio/axum) services; Postgres + TimescaleDB + Redis.
+
+## Agents and skills
+- Specialist agents are in `.claude/agents/` (agency-agents, roster in `docs/agency-agents.txt`). Use the matching agent per workstream (table in PLAN.md §10).
+- Load the relevant project skill before working in its area (see `docs/SKILLS.md`), e.g. `lightweight-charts` / `lightweight-charts-plugin-authoring` before chart or drawing-tool work.
