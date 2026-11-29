@@ -8,7 +8,7 @@
     }
   },
   "enabledPlugins": {
-    "fable-advisor@claude-settings": true
+    "fable-advisor@claude-settings": false
   },
   "hooks": {
     "PreToolUse": [
