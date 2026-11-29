@@ -53,7 +53,7 @@ export function LayoutMenu() {
 
   if (!session) {
     return (
-      <span className="hidden whitespace-nowrap px-2 text-xs text-fg-muted 2xl:inline">
+      <span className="hidden whitespace-nowrap px-2 text-xs text-fg-muted min-[1900px]:inline">
         Local workspace
       </span>
     );

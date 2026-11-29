@@ -40,7 +40,7 @@ import { ToolIcon } from './tool-icons';
 // Canvas charts are browser-only.
 const ChartView = dynamic(() => import('./chart-view').then((m) => m.ChartView), { ssr: false });
 
-const INTERVALS: Interval[] = ['1m', '5m', '15m', '1h', '4h', '1D', '1W', '1M'];
+const INTERVALS: Interval[] = ['1m', '5m', '15m', '1h', '2h', '4h', '1D', '1W', '1M'];
 
 export function Workspace() {
   // Selectors: re-render on these fields only, not on every drag/tick in the store.
@@ -154,11 +154,11 @@ export function Workspace() {
         <button
           type="button"
           onClick={() => setSearchOpen(true)}
-          className="flex min-w-[6rem] 2xl:min-w-[9.5rem] items-center justify-between gap-2 rounded-md px-2 py-1 font-mono text-sm font-semibold hover:bg-surface-raised"
+          className="flex min-w-[6rem] min-[1900px]:min-w-[9.5rem] items-center justify-between gap-2 rounded-md px-2 py-1 font-mono text-sm font-semibold hover:bg-surface-raised"
           aria-label={`Symbol ${symbolOf(ticker)} on ${exchangeOf(ticker)}, change symbol`}
         >
           {symbolOf(ticker)}
-          <kbd className="hidden rounded border border-border px-1 font-sans text-[10px] font-normal text-fg-muted 2xl:inline">
+          <kbd className="hidden rounded border border-border px-1 font-sans text-[10px] font-normal text-fg-muted min-[1900px]:inline">
             ⌘K
           </kbd>
         </button>
@@ -170,7 +170,7 @@ export function Workspace() {
               variant="ghost"
               aria-pressed={i === interval}
               // Compact: the whole toolbar fits one row on a laptop screen.
-              className={`px-1.5! ${i === interval ? 'bg-surface-raised text-fg' : ''}`}
+              className={`px-1! ${i === interval ? 'bg-surface-raised text-fg' : ''}`}
               onClick={() => setInterval(i)}
             >
               {i}
@@ -191,7 +191,7 @@ export function Workspace() {
           title="Compare"
         >
           <ToolIcon tool="compare" />
-          <span className="hidden 2xl:inline">Compare</span>
+          <span className="hidden min-[1900px]:inline">Compare</span>
         </Button>
         <Button
           variant="ghost"
@@ -205,7 +205,7 @@ export function Workspace() {
           title="Replay"
         >
           <ToolIcon tool="replay" />
-          <span className="hidden 2xl:inline">Replay</span>
+          <span className="hidden min-[1900px]:inline">Replay</span>
         </Button>
         <Button
           variant="ghost"
@@ -220,7 +220,7 @@ export function Workspace() {
           title="Script"
         >
           <ToolIcon tool="script" />
-          <span className="hidden 2xl:inline">Script</span>
+          <span className="hidden min-[1900px]:inline">Script</span>
         </Button>
         <Button
           variant="ghost"
@@ -235,7 +235,7 @@ export function Workspace() {
           title="Trade"
         >
           <ToolIcon tool="trade" />
-          <span className="hidden 2xl:inline">Trade</span>
+          <span className="hidden min-[1900px]:inline">Trade</span>
         </Button>
         <Button
           variant="ghost"
@@ -245,7 +245,7 @@ export function Workspace() {
           title="Create alert"
         >
           <ToolIcon tool="bell" />
-          <span className="hidden 2xl:inline">Alert</span>
+          <span className="hidden min-[1900px]:inline">Alert</span>
         </Button>
         <div className="ml-auto flex items-center gap-1">
           <SnapshotButton />

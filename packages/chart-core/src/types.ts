@@ -175,6 +175,10 @@ export interface ChartCore {
   setSeriesKind(kind: SeriesKind): void;
   /** Interval kind of this chart, for drawings shown on some timeframes only. */
   setDrawingIntervalKind(kind: IntervalKind | null): void;
+  /** Grid lines (both shown by default). */
+  setGrid(grid: { vert: boolean; horz: boolean }): void;
+  /** Price range the main price scale shows now (null before data). */
+  visiblePriceRange(): { from: number; to: number } | null;
   /** Overrides of the price series' colors and parts (empty = theme defaults). */
   setSeriesStyle(style: SeriesStyle): void;
   /** Back to the default view: latest bars, price scale on auto. */

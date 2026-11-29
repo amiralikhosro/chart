@@ -29,9 +29,14 @@ export function SeriesSettings({ onClose }: { onClose: () => void }) {
   const kind = useWorkspace((s) => s.seriesKind);
   const style = useWorkspace((s) => s.seriesStyle);
   const setStyle = useWorkspace((s) => s.setSeriesStyle);
+  const gridLines = useWorkspace((s) => s.gridLines);
+  const setGridLines = useWorkspace((s) => s.setGridLines);
   const [original] = useState(style);
+  const [originalGrid] = useState(gridLines);
+  const [tab, setTab] = useState<'symbol' | 'canvas'>('symbol');
   const cancel = () => {
     setStyle(original);
+    setGridLines(originalGrid);
     onClose();
   };
   useModal(ref, cancel);
@@ -79,11 +84,59 @@ export function SeriesSettings({ onClose }: { onClose: () => void }) {
         ref={ref}
         role="dialog"
         aria-modal="true"
-        aria-label="Chart style"
+        aria-label="Chart settings"
         className="w-[min(360px,94vw)] rounded-lg border border-border bg-surface p-5 text-sm shadow-2xl"
       >
-        <h2 className="mb-4 text-base font-semibold">Chart style</h2>
-        <div className="grid gap-3">
+        <h2 className="mb-3 text-base font-semibold">Chart settings</h2>
+        <div
+          role="tablist"
+          aria-label="Settings sections"
+          className="mb-4 flex gap-1 border-b border-border"
+        >
+          {(
+            [
+              ['symbol', 'Symbol'],
+              ['canvas', 'Canvas'],
+            ] as const
+          ).map(([k, label]) => (
+            <button
+              key={k}
+              type="button"
+              role="tab"
+              aria-selected={tab === k}
+              onClick={() => setTab(k)}
+              className={`-mb-px border-b-2 px-3 py-1.5 ${
+                tab === k
+                  ? 'border-accent text-fg'
+                  : 'border-transparent text-fg-muted hover:text-fg'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {tab === 'canvas' && (
+          <fieldset className="grid gap-2">
+            <legend className="mb-2 text-fg-muted">Grid lines</legend>
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={gridLines.vert}
+                onChange={(e) => setGridLines({ ...gridLines, vert: e.target.checked })}
+              />
+              Vertical
+            </label>
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={gridLines.horz}
+                onChange={(e) => setGridLines({ ...gridLines, horz: e.target.checked })}
+              />
+              Horizontal
+            </label>
+          </fieldset>
+        )}
+        <div className={tab === 'symbol' ? 'grid gap-3' : 'hidden'}>
           {upDown && color('Up color', style.upColor, '--color-up', 'upColor')}
           {upDown && color('Down color', style.downColor, '--color-down', 'downColor')}
           {line && color('Line color', style.lineColor, '--color-accent', 'lineColor')}
@@ -124,10 +177,13 @@ export function SeriesSettings({ onClose }: { onClose: () => void }) {
         <div className="mt-5 flex items-center gap-2">
           <button
             type="button"
-            onClick={() => setStyle({})}
+            onClick={() => {
+              setStyle({});
+              setGridLines({ vert: true, horz: true });
+            }}
             className="mr-auto text-xs text-fg-muted underline-offset-2 hover:text-fg hover:underline"
           >
-            Reset to theme
+            Reset to defaults
           </button>
           <button
             type="button"

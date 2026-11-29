@@ -151,6 +151,9 @@ export interface WorkspaceState {
   /** Time zone of chart axes and the clock ('local' or an IANA zone); per device. */
   timeZone: string;
   setTimeZone: (zone: string) => void;
+  /** Chart grid lines (all charts; per device). */
+  gridLines: { vert: boolean; horz: boolean };
+  setGridLines: (gridLines: { vert: boolean; horz: boolean }) => void;
   /** User overrides of the price series' look (all charts; per device). */
   seriesStyle: SeriesStyle;
   setSeriesStyle: (style: SeriesStyle) => void;
@@ -289,6 +292,8 @@ export const useWorkspace = create<WorkspaceState>()(
       setTimeZone: (timeZone) => set({ timeZone }),
       seriesStyle: {},
       setSeriesStyle: (seriesStyle) => set({ seriesStyle }),
+      gridLines: { vert: true, horz: true },
+      setGridLines: (gridLines) => set({ gridLines }),
       seriesSettingsOpen: false,
       setSeriesSettingsOpen: (seriesSettingsOpen) => set({ seriesSettingsOpen }),
       activeTool: null,
@@ -493,6 +498,7 @@ export const useWorkspace = create<WorkspaceState>()(
         theme: s.theme,
         timeZone: s.timeZone,
         seriesStyle: s.seriesStyle,
+        gridLines: s.gridLines,
         watchlist: s.watchlist,
         watchlists: s.watchlists,
         activeWatchlist: s.activeWatchlist,

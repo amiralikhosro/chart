@@ -1,4 +1,5 @@
 import type { CanvasRenderingTarget2D } from 'fancy-canvas';
+import { suspendInteraction } from '../interaction';
 import type {
   IPrimitivePaneRenderer,
   IPrimitivePaneView,
@@ -838,13 +839,7 @@ export class DrawingLayer extends PluginBase {
   }
 
   private suspendChart(): void {
-    if (this.restoreHandlers) return;
-    const { handleScroll, handleScale } = this.chart.options();
-    const scroll = typeof handleScroll === 'boolean' ? handleScroll : { ...handleScroll };
-    const scale = typeof handleScale === 'boolean' ? handleScale : { ...handleScale };
-    this.chart.applyOptions({ handleScroll: false, handleScale: false });
-    this.restoreHandlers = () =>
-      this.chart.applyOptions({ handleScroll: scroll, handleScale: scale });
+    this.restoreHandlers ??= suspendInteraction(this.chart);
   }
 
   private resumeChart(): void {

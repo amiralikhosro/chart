@@ -43,6 +43,7 @@ import { paneContentElement } from '@tradingview/lwc-toolkit/dom/pane-element';
 import { DrawingLayer } from './drawings/lwc-layer';
 import { ProfileLayer, type ProfileData } from './profile-layer';
 import { ScriptDrawingsLayer } from './script-drawings-layer';
+import { SCALE, SCROLL, suspendInteraction } from './interaction';
 import { CountdownLayer } from './countdown-layer';
 import type {
   DrawingEvent,
@@ -86,6 +87,7 @@ export class LwcChart implements ChartCore {
   private byTime = new Map<number, Bar>();
   private theme: ChartTheme;
   private seriesStyle: SeriesStyle = {};
+  private grid = { vert: true, horz: true };
   private precision = 2;
   private readonly studies = new Map<string, StudyState>();
   /** Bumped whenever history is replaced or prepended (see planStudyUpdate). */
@@ -114,6 +116,8 @@ export class LwcChart implements ChartCore {
       autoSize: true,
       timeScale: { timeVisible: true, secondsVisible: false, rightOffset: 8 },
       crosshair: { mode: 0 },
+      handleScroll: SCROLL,
+      handleScale: SCALE,
     });
     this.setTimeZone(options.timeZone ?? 'local');
     this.applyTheme();
@@ -167,7 +171,7 @@ export class LwcChart implements ChartCore {
    */
   private bindLineDrag(): () => void {
     const root = this.container;
-    let drag: { i: number; pointer: number } | null = null;
+    let drag: { i: number; pointer: number; release: () => void } | null = null;
     const priceAt = (clientY: number) => {
       const el = paneContentElement(this.series.getPane());
       if (!el) return null;
@@ -180,9 +184,8 @@ export class LwcChart implements ChartCore {
       if (i < 0) return;
       e.preventDefault();
       e.stopPropagation();
-      drag = { i, pointer: e.pointerId };
+      drag = { i, pointer: e.pointerId, release: suspendInteraction(this.chart) };
       root.setPointerCapture?.(e.pointerId);
-      this.chart.applyOptions({ handleScroll: false, handleScale: false });
     };
     const move = (e: PointerEvent) => {
       if (!drag) {
@@ -202,9 +205,9 @@ export class LwcChart implements ChartCore {
       e.stopPropagation();
       const spec = this.priceLineSpecs[drag.i];
       const line = this.priceLines[drag.i];
+      drag.release();
       drag = null;
       root.releasePointerCapture?.(e.pointerId);
-      this.chart.applyOptions({ handleScroll: true, handleScale: true });
       if (spec && line) emit({ id: spec.id, price: line.options().price, phase: 'end' });
     };
     root.addEventListener('pointerdown', down, true);
@@ -889,8 +892,23 @@ export class LwcChart implements ChartCore {
         // A quiet divider between panes (the default is a bright line).
         panes: { separatorColor: t.grid, separatorHoverColor: t.line },
       },
-      grid: { vertLines: { color: t.grid }, horzLines: { color: t.grid } },
+      grid: {
+        vertLines: { color: t.grid, visible: this.grid.vert },
+        horzLines: { color: t.grid, visible: this.grid.horz },
+      },
     });
+  }
+
+  setGrid(grid: { vert: boolean; horz: boolean }): void {
+    this.grid = { ...grid };
+    this.chart.applyOptions({
+      grid: { vertLines: { visible: grid.vert }, horzLines: { visible: grid.horz } },
+    });
+  }
+
+  visiblePriceRange(): { from: number; to: number } | null {
+    const r = this.series.priceScale().getVisibleRange();
+    return r ? { from: r.from, to: r.to } : null;
   }
 
   setSeriesStyle(style: SeriesStyle): void {

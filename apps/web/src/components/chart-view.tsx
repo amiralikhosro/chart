@@ -476,6 +476,21 @@ export function ChartView({ id }: { id: string }) {
     setPalette(p);
   }, [chart, theme]);
 
+  const gridLines = useWorkspace((s) => s.gridLines);
+  useEffect(() => {
+    chart?.setGrid(gridLines);
+  }, [chart, gridLines]);
+
+  // End-to-end tests read chart state (price range etc.) through this; dev builds only.
+  useEffect(() => {
+    if (!chart || process.env.NODE_ENV === 'production') return;
+    const w = window as unknown as { __charts?: Record<string, unknown> };
+    (w.__charts ??= {})[id] = chart;
+    return () => {
+      delete w.__charts?.[id];
+    };
+  }, [chart, id]);
+
   const seriesStyle = useWorkspace((s) => s.seriesStyle);
   useEffect(() => {
     chart?.setSeriesStyle(seriesStyle);

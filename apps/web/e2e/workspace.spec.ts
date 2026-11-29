@@ -538,7 +538,7 @@ test('drawing workflow: context menu, undo/redo, notes, rename and groups, short
   await page.keyboard.press('Escape');
 
   // Double-click a candle: the chart style dialog; a new up color is kept.
-  const chartStyle = page.getByRole('dialog', { name: 'Chart style' });
+  const chartStyle = page.getByRole('dialog', { name: 'Chart settings' });
   for (let fy = 0.1; fy < 0.9 && !(await chartStyle.isVisible()); fy += 0.015) {
     await page.mouse.dblclick(...at(0.6, fy));
   }
@@ -626,6 +626,76 @@ test('tab title and favicon; multi-select drawings; points only on the price pan
   await page.mouse.click(...at(0.4, 0.3));
   await page.mouse.click(...at(0.5, 0.93));
   await expect(page.getByText('Place drawing points on the price chart')).toBeVisible();
+
+  expect(errors).toEqual([]);
+});
+
+test('2h interval, grid lines setting, price axis drag zooms', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await mockBackend(page);
+  await page.goto('/');
+  await expect(page.getByTestId('legend')).toContainText(/O\s*\d/);
+
+  // 2h asks the API for 2h bars.
+  const req = page.waitForRequest(
+    (r) => r.url().includes('/v1/bars') && r.url().includes('interval=2h'),
+  );
+  await page.getByRole('button', { name: '2h', exact: true }).click();
+  await req;
+  await expect(page.getByTestId('legend')).toContainText(/O\s*\d/);
+
+  // Price axis: drag down expands the visible range, drag up compresses it.
+  const range = () =>
+    page.evaluate(() => {
+      const c = Object.values(
+        (
+          window as unknown as {
+            __charts: Record<string, { visiblePriceRange(): { from: number; to: number } }>;
+          }
+        ).__charts,
+      )[0]!;
+      const r = c.visiblePriceRange()!;
+      return r.to - r.from;
+    });
+  const box = (await page.getByTestId('chart').boundingBox())!;
+  const axisX = box.x + box.width - 25;
+  const dragAxis = async (dy: number) => {
+    await page.mouse.move(axisX, box.y + box.height * 0.4);
+    await page.mouse.down();
+    await page.mouse.move(axisX, box.y + box.height * 0.4 + dy, { steps: 8 });
+    await page.mouse.up();
+  };
+  const r0 = await range();
+  await dragAxis(120);
+  const r1 = await range();
+  expect(r1).toBeGreaterThan(r0 * 1.1);
+  await dragAxis(-200);
+  expect(await range()).toBeLessThan(r1);
+
+  // Still works after a drawing gesture suspended chart navigation.
+  await page.getByRole('button', { name: /^Trend line/ }).click();
+  await page.mouse.click(box.x + box.width * 0.3, box.y + box.height * 0.3);
+  await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.5);
+  const r2 = await range();
+  await dragAxis(120);
+  expect(await range()).toBeGreaterThan(r2 * 1.1);
+
+  // Grid lines: Canvas tab of chart settings, persisted.
+  await page.mouse.click(box.x + box.width * 0.6, box.y + box.height * 0.15, { button: 'right' });
+  await page.getByRole('menuitem', { name: 'Chart settings…' }).click();
+  const dlg = page.getByRole('dialog', { name: 'Chart settings' });
+  await dlg.getByRole('tab', { name: 'Canvas' }).click();
+  await dlg.getByLabel('Vertical').uncheck();
+  await dlg.getByLabel('Horizontal').uncheck();
+  await dlg.getByRole('button', { name: 'OK' }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => JSON.parse(localStorage.getItem('workspace:v1') ?? '{}').state?.gridLines,
+      ),
+    )
+    .toEqual({ vert: false, horz: false });
 
   expect(errors).toEqual([]);
 });

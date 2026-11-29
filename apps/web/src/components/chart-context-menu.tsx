@@ -123,6 +123,9 @@ export function ChartContextMenu({
                 ]
               : []),
             item('Reset chart view', () => chart?.resetView(), { hint: 'Alt+R' }),
+            item('Chart settings…', () => s.setSeriesSettingsOpen(true), {
+              hint: 'Double-click a bar',
+            }),
             item('Undo', () => stepDrawingHistory('undo'), { hint: 'Ctrl+Z' }),
             item('Redo', () => stepDrawingHistory('redo'), { hint: 'Ctrl+Y' }),
           ]}
