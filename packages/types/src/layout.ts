@@ -15,6 +15,9 @@ export const DrawingRecord = z.object({
     dash: z.enum(['solid', 'dashed', 'dotted']),
   }),
   text: z.string().max(500).optional(),
+  /** Name and group in the Objects list. */
+  name: z.string().max(60).optional(),
+  group: z.string().max(40).optional(),
   /** Per-drawing settings (fill, extension, labels, text size/color, Fib/Gann levels). */
   options: z
     .object({
@@ -34,6 +37,10 @@ export const DrawingRecord = z.object({
           }),
         )
         .max(24)
+        .optional(),
+      visibleOn: z
+        .array(z.enum(['minutes', 'hours', 'days', 'weeks', 'months']))
+        .max(5)
         .optional(),
     })
     .optional(),

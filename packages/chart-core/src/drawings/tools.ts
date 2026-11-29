@@ -123,8 +123,10 @@ function positionTool(id: 'long-position' | 'short-position', title: string): To
     // at half the target distance on the other side (a 2:1 reward/risk).
     complete([entry, target]) {
       if (!entry || !target) return [];
-      const fallback = entry.price * (long ? 1.02 : 0.98);
-      const tgt = target.price === entry.price ? fallback : target.price;
+      // The second click sets the distance; the side is the tool's (a long's target is
+      // above entry whichever way the user dragged).
+      const dist = Math.abs(target.price - entry.price) || entry.price * 0.02;
+      const tgt = entry.price + (long ? dist : -dist);
       return [
         entry,
         { time: target.time, price: tgt },

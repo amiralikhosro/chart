@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { barCloseTime, intervalKind } from '@/lib/time-zone';
+import { drawingHistory } from '@/lib/drawing-history';
 import { createChartCore, type ChartCore, type ChartTheme, type Drawing } from '@repo/chart-core';
 import type { Bar } from '@repo/types';
 import { fetchBars } from '@/lib/api';
@@ -61,6 +63,8 @@ export function ChartView({ id }: { id: string }) {
   const [chart, setChart] = useState<ChartCore | null>(null);
   const [palette, setPalette] = useState<Palette | null>(null);
   const [feedState, setFeedState] = useState<FeedState>({ status: 'loading' });
+  /** Bumped by Retry: restarts the data feed. */
+  const [feedAttempt, setFeedAttempt] = useState(0);
   /** Box/reversal/range of the brick chart type in use (null for time-based charts). */
   const [brickInfo, setBrickInfo] = useState<number | null>(null);
   const [hovered, setHovered] = useState<Bar | null>(null);
@@ -72,6 +76,7 @@ export function ChartView({ id }: { id: string }) {
   const activeTool = useWorkspace((s) => s.activeTool);
   const magnet = useWorkspace((s) => s.magnet);
   const magnetMode = useWorkspace((s) => s.magnetMode);
+  const timeZone = useWorkspace((s) => s.timeZone);
   const drawingStyle = useWorkspace((s) => s.drawingStyle);
   const hydrated = useWorkspace((s) => s.hydrated);
   const layoutRevision = useWorkspace((s) => s.layoutRevision);
@@ -121,10 +126,23 @@ export function ChartView({ id }: { id: string }) {
         const s = useWorkspace.getState();
         if (e.type === 'change') {
           emitted.current = e.drawings;
+          drawingHistory.record(tickerRef.current, s.drawings[tickerRef.current] ?? [], e.drawings);
           s.setDrawings(tickerRef.current, e.drawings);
         } else if (e.type === 'select') s.setSelectedDrawing(e.id);
         else if (e.type === 'settings') s.setDrawingSettings(e.id);
-        else s.setActiveTool(null); // tool finished: back to the cursor
+        else if (e.type === 'series-settings') {
+          s.setActiveChart(id);
+          s.setSeriesSettingsOpen(true);
+        } else if (e.type === 'context') {
+          s.setActiveChart(id);
+          s.setContextMenu({
+            id: e.id,
+            clientX: e.clientX,
+            clientY: e.clientY,
+            price: e.price,
+            time: e.time,
+          });
+        } else s.setActiveTool(null); // tool finished: back to the cursor
       }),
       // Sync out: only user-caused moves are reported by chart-core (no echo loops).
       c.onCrosshairTime(
@@ -222,6 +240,15 @@ export function ChartView({ id }: { id: string }) {
   useEffect(() => {
     chart?.setMagnet(magnet ? magnetMode : 'off');
   }, [chart, magnet, magnetMode]);
+  useEffect(() => {
+    chart?.setTimeZone(timeZone);
+  }, [chart, timeZone]);
+  // Time left in the current bar, beside the last price (not for brick charts: their bars
+  // aren't time-based).
+  useEffect(() => {
+    chart?.setBarCountdown(isBrickKind(seriesKind) ? null : barCloseTime(interval));
+    chart?.setDrawingIntervalKind(intervalKind(interval));
+  }, [chart, interval, seriesKind]);
 
   useEffect(() => {
     chart?.setDrawingStyle(drawingStyle);
@@ -305,6 +332,7 @@ export function ChartView({ id }: { id: string }) {
     replay === null,
     isBrickKind(seriesKind) ? seriesKind : 'time',
     engine,
+    feedAttempt,
   ]);
 
   // Compared symbols: one feed each, same interval, drawn as lines on a percent scale.
@@ -446,6 +474,11 @@ export function ChartView({ id }: { id: string }) {
     setPalette(p);
   }, [chart, theme]);
 
+  const seriesStyle = useWorkspace((s) => s.seriesStyle);
+  useEffect(() => {
+    chart?.setSeriesStyle(seriesStyle);
+  }, [chart, seriesStyle, theme]);
+
   const legendBar = hovered ?? last?.bar ?? null;
   const prev = useMemo(() => (hovered ? undefined : last?.prev), [hovered, last]);
 
@@ -502,6 +535,13 @@ export function ChartView({ id }: { id: string }) {
           className="absolute inset-x-0 top-1/2 mx-auto w-fit rounded-md border border-border bg-surface px-3 py-2 text-sm text-down"
         >
           Couldn&apos;t load {ticker}: {feedState.message}
+          <button
+            type="button"
+            onClick={() => setFeedAttempt((n) => n + 1)}
+            className="ml-3 rounded border border-border px-2 py-0.5 text-fg hover:bg-surface-raised"
+          >
+            Retry
+          </button>
         </p>
       )}
       {feedState.status === 'ready' && feedState.bars === 0 && (

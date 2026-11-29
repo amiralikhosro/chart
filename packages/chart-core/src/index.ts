@@ -10,7 +10,8 @@ export type {
   ToolId,
 } from './drawings/model';
 export { DEFAULT_STYLE, TOOL_IDS } from './drawings/model';
-export type { DrawingLevel, DrawingOptions, MagnetMode } from './drawings/model';
+export type { DrawingLevel, DrawingOptions, IntervalKind, MagnetMode } from './drawings/model';
+export { INTERVAL_KINDS } from './drawings/model';
 export type { ProfileData } from './profile-layer';
 export {
   TOOLS,
@@ -24,6 +25,7 @@ export type {
   ChartCore,
   ChartOptions,
   ChartTheme,
+  SeriesStyle,
   MarkerSpec,
   PriceLineDrag,
   ScaleMode,

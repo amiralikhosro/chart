@@ -64,6 +64,21 @@ describe('drawing tools', () => {
     expect(moved[2]!.time).toBe(7200);
   });
 
+  it('positions keep their side whichever way the second click goes', () => {
+    const long = TOOL_BY_ID.get('long-position')!.complete!;
+    const short = TOOL_BY_ID.get('short-position')!.complete!;
+    const down = [
+      { time: 0, price: 100 },
+      { time: 3600, price: 90 },
+    ];
+    expect(long(down).map((p) => p.price)).toEqual([100, 110, 95]);
+    const up = [
+      { time: 0, price: 100 },
+      { time: 3600, price: 110 },
+    ];
+    expect(short(up).map((p) => p.price)).toEqual([100, 90, 105]);
+  });
+
   it('every tool draws and hit-tests with its full point count and while being placed', () => {
     for (const t of TOOLS) {
       const n = t.freehand ? 5 : t.clicks;

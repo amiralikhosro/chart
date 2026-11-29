@@ -52,7 +52,11 @@ export function LayoutMenu() {
   }, [open]);
 
   if (!session) {
-    return <span className="whitespace-nowrap px-2 text-xs text-fg-muted">Local workspace</span>;
+    return (
+      <span className="hidden whitespace-nowrap px-2 text-xs text-fg-muted 2xl:inline">
+        Local workspace
+      </span>
+    );
   }
 
   const refresh = () => qc.invalidateQueries({ queryKey: ['layouts'] });

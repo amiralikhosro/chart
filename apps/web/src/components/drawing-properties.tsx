@@ -27,7 +27,8 @@ export function DrawingProperties() {
     <div
       role="toolbar"
       aria-label="Drawing properties"
-      className="absolute left-1/2 top-2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-lg border border-border bg-surface px-2 py-1 shadow-lg"
+      // Bottom of the chart, clear of the legend; on phones it spans the chart and scrolls.
+      className="absolute bottom-9 left-1/2 z-20 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-1 overflow-x-auto rounded-lg border border-border bg-surface px-2 py-1 shadow-lg"
     >
       {DRAWING_COLORS.map((c) => (
         <button
@@ -82,6 +83,16 @@ export function DrawingProperties() {
           placeholder="Text"
           value={d.text ?? ''}
           onChange={(e) => chart.updateDrawing(d.id, { text: e.target.value })}
+          // A just-placed text drawing (still its default text): type right away.
+          autoFocus={d.text === TOOLS.find((t) => t.id === d.tool)?.defaultText}
+          onFocus={(e) => e.currentTarget.select()}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') e.currentTarget.blur();
+            if (e.key === 'Escape') {
+              e.currentTarget.blur();
+              chart.selectDrawing(null);
+            }
+          }}
           className="ml-1 h-7 w-40 rounded border border-border bg-bg px-2 text-sm outline-none focus:border-accent"
         />
       )}
@@ -98,9 +109,12 @@ export function DrawingProperties() {
               },
             })
           }
-          className={seg}
+          className="inline-flex h-7 items-center rounded px-1.5 text-xs text-fg-muted hover:bg-surface-raised hover:text-fg"
+          aria-label="Alert on this line"
+          title="Alert when price crosses this line"
         >
-          Alert on this line
+          <ToolIcon tool="bell" />
+          <span className="ml-1 hidden sm:inline">Alert</span>
         </button>
       )}
       {(d.tool === 'horizontal-line' || d.tool === 'horizontal-ray') && d.points[0] && (
@@ -109,9 +123,12 @@ export function DrawingProperties() {
           onClick={() =>
             setAlertDraft({ ticker, price: Number(d.points[0]!.price.toPrecision(8)) })
           }
-          className={seg}
+          className="inline-flex h-7 items-center rounded px-1.5 text-xs text-fg-muted hover:bg-surface-raised hover:text-fg"
+          aria-label="Alert at this price"
+          title="Alert when price reaches this level"
         >
-          Alert at this price
+          <ToolIcon tool="bell" />
+          <span className="ml-1 hidden sm:inline">Alert</span>
         </button>
       )}
       <span className="mx-1 h-5 w-px bg-border" aria-hidden />

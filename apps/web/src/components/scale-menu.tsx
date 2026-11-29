@@ -5,7 +5,7 @@ import type { ScaleMode } from '@repo/chart-core';
 import { useWorkspace } from '@/lib/store';
 
 const MODES: { mode: ScaleMode; label: string; short: string }[] = [
-  { mode: 'normal', label: 'Regular', short: 'Auto' },
+  { mode: 'normal', label: 'Linear (auto)', short: 'Auto' },
   { mode: 'log', label: 'Logarithmic', short: 'Log' },
   { mode: 'percent', label: 'Percent', short: '%' },
   { mode: 'indexed', label: 'Indexed to 100', short: '100' },

@@ -9,12 +9,22 @@ import {
   type DrawingOptions,
   type DrawingPatch,
   type DrawingStyle,
+  INTERVAL_KINDS,
+  type IntervalKind,
 } from '@repo/chart-core';
 import { useModal } from '@/lib/use-modal';
 import { useWorkspace } from '@/lib/store';
 import { DRAWING_COLORS } from './drawing-properties';
 
-type Tab = 'style' | 'text' | 'levels' | 'coordinates';
+type Tab = 'style' | 'text' | 'levels' | 'coordinates' | 'visibility';
+
+const KIND_LABEL: Record<IntervalKind, string> = {
+  minutes: 'Minutes (1m–30m)',
+  hours: 'Hours (1h–4h)',
+  days: 'Days',
+  weeks: 'Weeks',
+  months: 'Months',
+};
 
 const field =
   'h-8 rounded-md border border-border bg-bg px-2 text-sm outline-none focus:border-accent';
@@ -66,9 +76,11 @@ export function DrawingSettings({ id, onClose }: { id: string; onClose: () => vo
 
   const tabs: [Tab, string][] = [
     ['style', 'Style'],
-    ...(caps.text ? ([['text', 'Text']] as [Tab, string][]) : []),
+    // Text tools edit their text; every other tool can carry a note shown beside it.
+    ['text', caps.text ? 'Text' : 'Note'],
     ...(caps.levels ? ([['levels', 'Levels']] as [Tab, string][]) : []),
     ['coordinates', 'Coordinates'],
+    ['visibility', 'Visibility'],
   ];
 
   return (
@@ -200,8 +212,14 @@ export function DrawingSettings({ id, onClose }: { id: string; onClose: () => vo
 
           {tab === 'text' && (
             <div className="grid gap-3">
+              {!caps.text && (
+                <p className="text-xs text-fg-muted">
+                  A note shown beside the drawing (and in the Objects list).
+                </p>
+              )}
               <textarea
-                aria-label="Text"
+                aria-label={caps.text ? 'Text' : 'Note'}
+                placeholder={caps.text ? '' : 'Why this level matters…'}
                 value={d.text ?? ''}
                 maxLength={500}
                 rows={3}
@@ -291,6 +309,32 @@ export function DrawingSettings({ id, onClose }: { id: string; onClose: () => vo
                 </button>
               </div>
             </div>
+          )}
+
+          {tab === 'visibility' && (
+            <fieldset className="grid gap-2">
+              <legend className="mb-2 text-fg-muted">Show this drawing on</legend>
+              {INTERVAL_KINDS.map((k) => {
+                const on = opts.visibleOn ?? [...INTERVAL_KINDS];
+                return (
+                  <Check
+                    key={k}
+                    label={KIND_LABEL[k]}
+                    checked={on.includes(k)}
+                    onChange={(v) => {
+                      const next = v ? [...on, k] : on.filter((x) => x !== k);
+                      // All kinds = no limit (stored as absent).
+                      setOpt({
+                        visibleOn:
+                          next.length === INTERVAL_KINDS.length
+                            ? undefined
+                            : INTERVAL_KINDS.filter((x) => next.includes(x)),
+                      });
+                    }}
+                  />
+                );
+              })}
+            </fieldset>
           )}
 
           {tab === 'coordinates' && (

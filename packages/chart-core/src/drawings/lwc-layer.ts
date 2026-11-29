@@ -2,6 +2,7 @@ import type { CanvasRenderingTarget2D } from 'fancy-canvas';
 import type {
   IPrimitivePaneRenderer,
   IPrimitivePaneView,
+  ISeriesPrimitiveAxisView,
   Logical,
   PrimitiveHoveredItem,
   PrimitivePaneViewZOrder,
@@ -19,6 +20,7 @@ import {
   type DrawingPatch,
   type DrawingPoint,
   type DrawingStyle,
+  type IntervalKind,
   type MagnetMode,
   type ToolId,
 } from './model';
@@ -84,6 +86,10 @@ export class DrawingLayer extends PluginBase {
   private invertMagnet = false;
   /** Where the next point would land (snap target), shown while a tool is active. */
   private hint: Px | null = null;
+  /** Interval kind of the chart: drawings limited to other kinds are skipped. */
+  private intervalKind: IntervalKind | null = null;
+  /** Where the press that placed a drawing's first point started (drag-to-create). */
+  private pressAt: Px | null = null;
   private style: DrawingStyle = DEFAULT_STYLE;
   private colors: LayerColors;
   private readonly listeners = new Set<(e: DrawingEvent) => void>();
@@ -123,12 +129,37 @@ export class DrawingLayer extends PluginBase {
         this.refresh();
       }
     });
+    // Right-click: a menu for the drawing under the pointer, or for the chart at that price.
+    on('contextmenu', (e) => {
+      const p = this.panePoint(e);
+      if (!p) return;
+      e.preventDefault();
+      if (this.creating) {
+        this.cancel(); // right-click abandons a drawing in progress
+        return;
+      }
+      const hit = this.tool ? null : this.hitAt(p);
+      if (hit) this.select(hit.id);
+      const at = this.toData(p, false);
+      this.emit({
+        type: 'context',
+        id: hit?.id ?? null,
+        clientX: e.clientX,
+        clientY: e.clientY,
+        price: at?.price ?? null,
+        time: at?.time ?? null,
+      });
+    });
     // Double-click a drawing: ask the app to open its settings.
     on('dblclick', (e) => {
       if (this.tool) return;
       const p = this.panePoint(e);
       const hit = p && this.hitAt(p);
-      if (!hit) return;
+      if (!hit) {
+        // Double-click on a bar itself: the app opens the series (candle) settings.
+        if (p && this.onBar(p)) this.emit({ type: 'series-settings' });
+        return;
+      }
       this.select(hit.id);
       this.emit({ type: 'settings', id: hit.id });
     });
@@ -145,7 +176,126 @@ export class DrawingLayer extends PluginBase {
     return this.views;
   }
 
-  updateAllViews(): void {}
+  private priceLabels: ISeriesPrimitiveAxisView[] = [];
+  private timeLabels: ISeriesPrimitiveAxisView[] = [];
+  /** Price span (min/max y) and time span (min/max x) of the drawing shown on the axes. */
+  private axisSpan: {
+    y: [number, number] | null;
+    x: [number, number] | null;
+    color: string;
+  } | null = null;
+  private readonly priceBandViews: IPrimitivePaneView[] = [
+    { zOrder: () => 'bottom', renderer: () => ({ draw: (t) => this.drawAxisBand(t, 'price') }) },
+  ];
+  private readonly timeBandViews: IPrimitivePaneView[] = [
+    { zOrder: () => 'bottom', renderer: () => ({ draw: (t) => this.drawAxisBand(t, 'time') }) },
+  ];
+
+  /**
+   * Axis labels of the drawing being placed or the selected one: each point's price on the
+   * price axis and its time on the time axis, plus a tinted band over the span it covers.
+   */
+  updateAllViews(): void {
+    this.priceLabels = [];
+    this.timeLabels = [];
+    this.axisSpan = null;
+    let points: DrawingPoint[] = [];
+    let tool: ToolId | null = null;
+    let color = this.style.color;
+    if (this.creating) {
+      points = [...this.creating.points, ...(this.creating.preview ? [this.creating.preview] : [])];
+      tool = this.creating.tool;
+    } else if (this.selected) {
+      const d = this.drawings.find((x) => x.id === this.selected);
+      if (d && !d.hidden) {
+        points = d.points;
+        tool = d.tool;
+        color = d.style.color;
+      }
+    }
+    // Freehand strokes have hundreds of points: no labels for those.
+    if (!tool || !points.length || points.length > 8) return;
+    let fmtPrice: (v: number) => string;
+    let fmtTime: (t: number) => string;
+    try {
+      const pf = this.series.priceFormatter();
+      fmtPrice = (v) => pf.format(v);
+      const tf = this.chart.options().localization?.timeFormatter as
+        ((t: number) => string) | undefined;
+      fmtTime = (t) => (tf ? tf(t) : new Date(t * 1000).toISOString().slice(0, 16));
+    } catch {
+      return; // not attached
+    }
+    const showPrice = tool !== 'vertical-line';
+    const showTime = tool !== 'horizontal-line';
+    const ys: number[] = [];
+    const xs: number[] = [];
+    const seenP = new Set<number>();
+    const seenT = new Set<number>();
+    for (const p of points) {
+      const px = this.toPx(p);
+      if (!px) continue;
+      if (showPrice && !seenP.has(p.price)) {
+        seenP.add(p.price);
+        ys.push(px.y);
+        const y = px.y;
+        const text = fmtPrice(p.price);
+        this.priceLabels.push({
+          coordinate: () => y,
+          text: () => text,
+          textColor: () => '#ffffff',
+          backColor: () => color,
+        });
+      }
+      if (showTime && !seenT.has(p.time)) {
+        seenT.add(p.time);
+        xs.push(px.x);
+        const x = px.x;
+        const text = fmtTime(p.time);
+        this.timeLabels.push({
+          coordinate: () => x,
+          text: () => text,
+          textColor: () => '#ffffff',
+          backColor: () => color,
+        });
+      }
+    }
+    this.axisSpan = {
+      y: ys.length > 1 ? [Math.min(...ys), Math.max(...ys)] : null,
+      x: xs.length > 1 ? [Math.min(...xs), Math.max(...xs)] : null,
+      color,
+    };
+  }
+
+  priceAxisViews(): readonly ISeriesPrimitiveAxisView[] {
+    return this.priceLabels;
+  }
+
+  timeAxisViews(): readonly ISeriesPrimitiveAxisView[] {
+    return this.timeLabels;
+  }
+
+  priceAxisPaneViews(): readonly IPrimitivePaneView[] {
+    return this.priceBandViews;
+  }
+
+  timeAxisPaneViews(): readonly IPrimitivePaneView[] {
+    return this.timeBandViews;
+  }
+
+  private drawAxisBand(target: CanvasRenderingTarget2D, axis: 'price' | 'time'): void {
+    const span = this.axisSpan;
+    const range = axis === 'price' ? span?.y : span?.x;
+    if (!span || !range) return;
+    target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
+      ctx.save();
+      ctx.globalAlpha = 0.18;
+      ctx.fillStyle = span.color;
+      if (axis === 'price') ctx.fillRect(0, range[0], mediaSize.width, range[1] - range[0]);
+      else ctx.fillRect(range[0], 0, range[1] - range[0], mediaSize.height);
+      ctx.restore();
+    });
+  }
 
   // ------------------------------------------------------------ public API
 
@@ -179,6 +329,20 @@ export class DrawingLayer extends PluginBase {
 
   setDefaultStyle(style: DrawingStyle): void {
     this.style = style;
+  }
+
+  setIntervalKind(kind: IntervalKind | null): void {
+    this.intervalKind = kind;
+    if (this.selected && !this.shown(this.drawings.find((d) => d.id === this.selected)))
+      this.select(null);
+    this.refresh();
+  }
+
+  /** Visible on this chart: not hidden, and (if limited) shown on this interval kind. */
+  private shown(d: Drawing | undefined): d is Drawing {
+    if (!d || d.hidden) return false;
+    const on = d.options?.visibleOn;
+    return !on || !this.intervalKind || on.includes(this.intervalKind);
   }
 
   setMagnet(mode: MagnetMode | boolean): void {
@@ -285,6 +449,20 @@ export class DrawingLayer extends PluginBase {
     return x === null || y === null ? null : { x, y };
   }
 
+  /** Whether a pane point is on a displayed bar (between its low and high, a few px slack). */
+  private onBar(px: Px): boolean {
+    const logical = this.chart.timeScale().coordinateToLogical(px.x);
+    if (logical === null) return false;
+    const i = this.timeMap().barIndex(logical);
+    const bar = i === null ? undefined : this.displayed()[i];
+    if (!bar) return false;
+    const hi = this.series.priceToCoordinate(bar.high);
+    const lo = this.series.priceToCoordinate(bar.low);
+    if (hi === null || lo === null) return false;
+    const SLACK = 6;
+    return px.y >= Math.min(hi, lo) - SLACK && px.y <= Math.max(hi, lo) + SLACK;
+  }
+
   private toData(px: Px, snap: boolean): DrawingPoint | null {
     const logical = this.chart.timeScale().coordinateToLogical(px.x);
     if (logical === null) return null;
@@ -347,7 +525,7 @@ export class DrawingLayer extends PluginBase {
     // Topmost (last drawn) first.
     for (let i = this.drawings.length - 1; i >= 0; i--) {
       const d = this.drawings[i]!;
-      if (d.hidden) continue;
+      if (!this.shown(d)) continue;
       const pts = d.points.map((q) => this.toPx(q));
       if (pts.some((q) => q === null)) continue;
       const def = TOOL_BY_ID.get(d.tool);
@@ -391,6 +569,7 @@ export class DrawingLayer extends PluginBase {
         this.refresh();
         return;
       }
+      this.pressAt = p;
       const creating = this.creating ?? { tool: this.tool, points: [], preview: null };
       creating.points.push(point);
       this.creating = creating;
@@ -510,8 +689,26 @@ export class DrawingLayer extends PluginBase {
       this.refresh();
       return;
     }
-    // Creation keeps the chart suspended between clicks only while a point is placed.
-    if (!this.creating) this.resumeChart();
+    // Press-drag-release places a two-point drawing in one gesture (as well as click, click).
+    const press = this.pressAt;
+    this.pressAt = null;
+    if (this.creating && !this.creating.stroke && press && this.creating.points.length === 1) {
+      const def = TOOL_BY_ID.get(this.creating.tool);
+      const up = this.panePoint(e);
+      if (def?.clicks === 2 && up && Math.hypot(up.x - press.x, up.y - press.y) > 6) {
+        const point = this.toData(up, true);
+        if (point) {
+          this.creating.points.push(point);
+          this.finishCreation(def.complete?.(this.creating.points) ?? this.creating.points);
+          this.refresh();
+          return;
+        }
+      }
+    }
+    // Only the press that places a point is kept from the chart. Between clicks the chart
+    // scrolls, zooms and scales as usual (wheel, axis drags), so a drawing can span more
+    // than one screen; the preview point follows the pointer.
+    this.resumeChart();
   };
 
   private finishCreation(points: DrawingPoint[]): void {
@@ -586,12 +783,12 @@ export class DrawingLayer extends PluginBase {
       return la === null || lb === null ? 0 : Math.round(lb - la);
     };
     const items: {
-      d: Pick<Drawing, 'tool' | 'text' | 'id'>;
+      d: Pick<Drawing, 'tool' | 'text' | 'id' | 'options'>;
       points: DrawingPoint[];
       style: DrawingStyle;
     }[] = [];
     for (const d of this.drawings)
-      if (!d.hidden) items.push({ d, points: d.points, style: d.style });
+      if (this.shown(d)) items.push({ d, points: d.points, style: d.style });
     if (this.creating) {
       const points = [
         ...this.creating.points,
@@ -626,8 +823,33 @@ export class DrawingLayer extends PluginBase {
           colors: this.colors,
         });
         ctx.restore();
+        if (d.text && def.defaultText === undefined)
+          this.drawNote(ctx, pts as Px[], d.text, style, d.options, rect);
         if (d.id && d.id === this.selected && def.anchors !== false)
           this.drawAnchors(ctx, pts as Px[], style.color);
+      }
+      // While placing a point: change from the first point, next to the pointer.
+      const c = this.creating;
+      if (c && !c.stroke && c.preview && c.points[0]) {
+        const from = c.points[0];
+        const to = c.preview;
+        const at = this.toPx(to);
+        if (at) {
+          const diff = to.price - from.price;
+          const pct = from.price ? (diff / from.price) * 100 : 0;
+          const text = `${diff >= 0 ? '+' : '−'}${fmt.format(Math.abs(diff))} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%) · ${barsBetween(from, to)} bars`;
+          ctx.save();
+          ctx.font = '11px ui-sans-serif, system-ui, sans-serif';
+          const w = ctx.measureText(text).width + 10;
+          const x = Math.min(at.x + 12, rect.right - w - 2);
+          const y = Math.max(at.y - 26, rect.top + 2);
+          ctx.fillStyle = this.colors.labelBg;
+          ctx.fillRect(x, y, w, 18);
+          ctx.fillStyle = this.colors.text;
+          ctx.textBaseline = 'middle';
+          ctx.fillText(text, x + 5, y + 9);
+          ctx.restore();
+        }
       }
       // Snap target of the active tool: a ring where the next point will land.
       if (this.tool && this.hint) {
@@ -642,6 +864,39 @@ export class DrawingLayer extends PluginBase {
       }
       ctx.restore();
     });
+  }
+
+  /**
+   * A note on a non-text drawing: above the middle of its first two points (lines,
+   * shapes), or beside its only point; kept inside the pane.
+   */
+  private drawNote(
+    ctx: CanvasRenderingContext2D,
+    pts: Px[],
+    text: string,
+    style: DrawingStyle,
+    options: Drawing['options'],
+    rect: Rect,
+  ): void {
+    const [a, b] = pts;
+    if (!a) return;
+    const size = Math.min(48, Math.max(8, options?.fontSize ?? 12));
+    // Centered above the whole drawing, clear of the tool's own labels inside it.
+    const xs = pts.map((p) => p.x);
+    const x = b ? (Math.min(...xs) + Math.max(...xs)) / 2 : a.x + 8;
+    const y = Math.max(rect.top + size, Math.min(...pts.map((p) => p.y)) - size - 4);
+    ctx.save();
+    ctx.setLineDash([]);
+    ctx.font = `${size}px ui-sans-serif, system-ui, sans-serif`;
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = b ? 'center' : 'left';
+    const lines = text.split('\n').slice(0, 6);
+    const w = Math.max(...lines.map((l) => ctx.measureText(l).width));
+    const left = b ? x - w / 2 : x;
+    const cx = Math.min(Math.max(left, rect.left + 4), rect.right - w - 4) + (b ? w / 2 : 0);
+    ctx.fillStyle = options?.textColor ?? style.color;
+    lines.forEach((line, i) => ctx.fillText(line, cx, y - (lines.length - 1 - i) * size * 1.25));
+    ctx.restore();
   }
 
   private drawAnchors(ctx: CanvasRenderingContext2D, pts: Px[], color: string): void {

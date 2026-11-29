@@ -4,6 +4,7 @@ import type {
   DrawingEvent,
   DrawingPatch,
   DrawingStyle,
+  IntervalKind,
   MagnetMode,
   ToolId,
 } from './drawings/model';
@@ -31,6 +32,22 @@ export type SeriesKind =
   | 'range';
 
 /** All theme colors must be rgb()/rgba()/hex — resolve CSS tokens (e.g. oklch) before passing. */
+/**
+ * User overrides of the price series' look (absent = theme default). Colors must be resolved
+ * (rgba/hex) like the theme's.
+ */
+export interface SeriesStyle {
+  upColor?: string;
+  downColor?: string;
+  /** Candles: draw bodies (off = wicks/borders only). */
+  bodyVisible?: boolean;
+  borderVisible?: boolean;
+  wickVisible?: boolean;
+  /** Line/area/step/columns/baseline-less kinds. */
+  lineColor?: string;
+  lineWidth?: 1 | 2 | 3 | 4;
+}
+
 export interface ChartTheme {
   background: string;
   text: string;
@@ -156,6 +173,17 @@ export type Unsubscribe = () => void;
  */
 export interface ChartCore {
   setSeriesKind(kind: SeriesKind): void;
+  /** Interval kind of this chart, for drawings shown on some timeframes only. */
+  setDrawingIntervalKind(kind: IntervalKind | null): void;
+  /** Overrides of the price series' colors and parts (empty = theme defaults). */
+  setSeriesStyle(style: SeriesStyle): void;
+  /** Back to the default view: latest bars, price scale on auto. */
+  resetView(): void;
+  /** Time zone of the time axis and crosshair ('local' or an IANA zone like 'UTC'). */
+  setTimeZone(zone: string): void;
+  /** Countdown to the current bar's close on the price axis; `closeOf(barOpenTime)` → close
+   * time (UNIX s); null hides it. */
+  setBarCountdown(closeOf: ((barTime: number) => number) | null): void;
   /** Replace the full history. Bars must be ascending and unique by time. */
   setBars(bars: readonly Bar[]): void;
   /** Prepend older history while keeping the visible range where the user left it. */

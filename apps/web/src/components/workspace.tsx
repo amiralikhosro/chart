@@ -1,13 +1,17 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { Button } from '@repo/ui';
-import type { ToolId } from '@repo/chart-core';
 import type { Interval } from '@repo/types';
 import { exchangeOf, symbolOf } from '@/lib/format';
 import { DrawingSettings } from './drawing-settings';
+import { SeriesSettings } from './series-settings';
+import { SHORTCUTS } from '@/lib/shortcuts';
+import { ShortcutsDialog } from './shortcuts-dialog';
+import { cloneDrawing, copyDrawing, pasteDrawing, stepDrawingHistory } from '@/lib/drawing-actions';
+import { ChartContextMenu } from './chart-context-menu';
 import { ProviderSwitcher } from './provider-switcher';
 import { useWorkspace } from '@/lib/store';
 import { useLayoutSync } from '@/lib/use-layout-sync';
@@ -30,6 +34,7 @@ import { IndicatorsMenu } from './indicators-menu';
 import { StatusBar } from './status-bar';
 import { SiteNav } from './site-nav';
 import { SymbolSearch } from './symbol-search';
+import { ToolIcon } from './tool-icons';
 
 // Canvas charts are browser-only.
 const ChartView = dynamic(() => import('./chart-view').then((m) => m.ChartView), { ssr: false });
@@ -41,7 +46,11 @@ export function Workspace() {
   const ticker = useWorkspace((s) => s.ticker);
   const interval = useWorkspace((s) => s.interval);
   const [panelOpen, setPanelOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const drawingSettings = useWorkspace((s) => s.drawingSettings);
+  const seriesSettingsOpen = useWorkspace((s) => s.seriesSettingsOpen);
+  const contextMenu = useWorkspace((s) => s.contextMenu);
+  const closeContextMenu = useCallback(() => useWorkspace.getState().setContextMenu(null), []);
   const setDrawingSettings = useWorkspace((s) => s.setDrawingSettings);
   const theme = useWorkspace((s) => s.theme);
   const setInterval = useWorkspace((s) => s.setInterval);
@@ -66,6 +75,44 @@ export function Workspace() {
       if (e.altKey && !e.ctrlKey && !e.metaKey && SHORTCUTS[e.code]) {
         e.preventDefault();
         s.setActiveTool(SHORTCUTS[e.code]!);
+        return;
+      }
+      // Undo / redo drawing changes on this symbol.
+      const mod = e.ctrlKey || e.metaKey;
+      const undo = mod && !e.shiftKey && e.key.toLowerCase() === 'z';
+      const redo =
+        mod && (e.key.toLowerCase() === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z'));
+      if (undo || redo) {
+        e.preventDefault();
+        stepDrawingHistory(undo ? 'undo' : 'redo');
+        return;
+      }
+      // Copy / paste / duplicate drawings (text selections keep the browser's copy).
+      const selected = chart.selectedDrawing();
+      const key = e.key.toLowerCase();
+      if (mod && !e.shiftKey && !e.altKey) {
+        if (key === 'c' && selected && !window.getSelection()?.toString()) {
+          if (copyDrawing(selected)) e.preventDefault();
+          return;
+        }
+        if (key === 'v') {
+          if (pasteDrawing()) e.preventDefault();
+          return;
+        }
+        if (key === 'd' && selected) {
+          e.preventDefault();
+          cloneDrawing(selected);
+          return;
+        }
+      }
+      if (e.key === '?') {
+        e.preventDefault();
+        setShortcutsOpen(true);
+        return;
+      }
+      if (e.altKey && e.code === 'KeyR') {
+        e.preventDefault();
+        chart.resetView();
         return;
       }
       if (e.key === 'Escape') {
@@ -100,11 +147,11 @@ export function Workspace() {
         <button
           type="button"
           onClick={() => setSearchOpen(true)}
-          className="flex min-w-[9.5rem] items-center justify-between gap-2 rounded-md px-2 py-1 font-mono text-sm font-semibold hover:bg-surface-raised"
+          className="flex min-w-[6rem] 2xl:min-w-[9.5rem] items-center justify-between gap-2 rounded-md px-2 py-1 font-mono text-sm font-semibold hover:bg-surface-raised"
           aria-label={`Symbol ${symbolOf(ticker)} on ${exchangeOf(ticker)}, change symbol`}
         >
           {symbolOf(ticker)}
-          <kbd className="rounded border border-border px-1 font-sans text-[10px] font-normal text-fg-muted">
+          <kbd className="hidden rounded border border-border px-1 font-sans text-[10px] font-normal text-fg-muted 2xl:inline">
             ⌘K
           </kbd>
         </button>
@@ -115,7 +162,8 @@ export function Workspace() {
               key={i}
               variant="ghost"
               aria-pressed={i === interval}
-              className={i === interval ? 'bg-surface-raised text-fg' : ''}
+              // Compact: the whole toolbar fits one row on a laptop screen.
+              className={`px-1.5! ${i === interval ? 'bg-surface-raised text-fg' : ''}`}
               onClick={() => setInterval(i)}
             >
               {i}
@@ -130,55 +178,79 @@ export function Workspace() {
         <LayoutGridMenu />
         <Button
           variant="ghost"
+          className="px-2!"
           onClick={() => useWorkspace.getState().setSearchOpen(true, 'compare')}
+          aria-label="Compare"
+          title="Compare"
         >
-          Compare
+          <ToolIcon tool="compare" />
+          <span className="hidden 2xl:inline">Compare</span>
         </Button>
         <Button
           variant="ghost"
+          className="px-2!"
           aria-pressed={replayPicking}
           onClick={() => {
             const s = useWorkspace.getState();
             s.setReplayPick(s.replayPick ? null : s.activeChart);
           }}
+          aria-label="Replay"
+          title="Replay"
         >
-          Replay
+          <ToolIcon tool="replay" />
+          <span className="hidden 2xl:inline">Replay</span>
         </Button>
         <Button
           variant="ghost"
+          className="px-2!"
           aria-pressed={editorOpen && panelTab !== 'trading'}
           onClick={() => {
             const s = useScriptEditor.getState();
             if (editorOpen && s.tab !== 'trading') s.setOpen(false);
             else s.setTab('editor');
           }}
+          aria-label="Script"
+          title="Script"
         >
-          Script
+          <ToolIcon tool="script" />
+          <span className="hidden 2xl:inline">Script</span>
         </Button>
         <Button
           variant="ghost"
+          className="px-2!"
           aria-pressed={editorOpen && panelTab === 'trading'}
           onClick={() => {
             const s = useScriptEditor.getState();
             if (editorOpen && s.tab === 'trading') s.setOpen(false);
             else s.setTab('trading');
           }}
+          aria-label="Trade"
+          title="Trade"
         >
-          Trade
+          <ToolIcon tool="trade" />
+          <span className="hidden 2xl:inline">Trade</span>
         </Button>
-        <Button variant="ghost" onClick={() => setAlertDraft({ ticker })} aria-label="Create alert">
-          Alert
+        <Button
+          variant="ghost"
+          className="px-2!"
+          onClick={() => setAlertDraft({ ticker })}
+          aria-label="Create alert"
+          title="Create alert"
+        >
+          <ToolIcon tool="bell" />
+          <span className="hidden 2xl:inline">Alert</span>
         </Button>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex items-center gap-1">
           <SnapshotButton />
           <LayoutMenu />
           <Button
             variant="ghost"
+            className="px-2!"
             onClick={toggleTheme}
             aria-label={`${theme === 'dark' ? 'Light' : 'Dark'} theme`}
             title={`${theme === 'dark' ? 'Light' : 'Dark'} theme`}
           >
-            <span aria-hidden>{theme === 'dark' ? '☀' : '☾'}</span>
+            <ToolIcon tool={theme === 'dark' ? 'sun' : 'moon'} />
           </Button>
           <AccountMenu />
         </div>
@@ -220,6 +292,11 @@ export function Workspace() {
       <StatusBar />
       <SymbolSearch />
       <Toasts />
+      {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
+      {contextMenu && <ChartContextMenu menu={contextMenu} onClose={closeContextMenu} />}
+      {seriesSettingsOpen && (
+        <SeriesSettings onClose={() => useWorkspace.getState().setSeriesSettingsOpen(false)} />
+      )}
       {drawingSettings && (
         <DrawingSettings id={drawingSettings} onClose={() => setDrawingSettings(null)} />
       )}
@@ -249,20 +326,6 @@ function openLinkedSymbol() {
   url.searchParams.delete('symbol');
   window.history.replaceState(null, '', url.pathname + url.search + url.hash);
 }
-
-/** Alt+key drawing shortcuts (shown in tool tooltips). */
-export const SHORTCUTS: Record<string, ToolId> = {
-  KeyT: 'trend-line',
-  KeyH: 'horizontal-line',
-  KeyJ: 'horizontal-ray',
-  KeyV: 'vertical-line',
-  KeyC: 'cross-line',
-  KeyF: 'fib-retracement',
-  KeyR: 'rectangle',
-  KeyP: 'parallel-channel',
-  KeyL: 'long-position',
-  KeyS: 'short-position',
-};
 
 const GRID_CLASS: Record<string, string> = {
   '1': 'grid-cols-1 grid-rows-1',

@@ -447,6 +447,123 @@ test('magnet snaps to OHLC; drawing settings: style, extend, levels, coordinates
   expect(errors).toEqual([]);
 });
 
+test('drawing workflow: context menu, undo/redo, notes, rename and groups, shortcuts', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  await mockBackend(page);
+  await page.goto('/');
+  await expect(page.getByTestId('legend')).toContainText(/O\s*\d/);
+  type Stored = { id: string; tool: string; text?: string; name?: string; group?: string };
+  const stored = () =>
+    page.evaluate(
+      () =>
+        (JSON.parse(localStorage.getItem('workspace:v1') ?? '{}').state?.drawings?.[
+          'BINANCE:BTCUSDT'
+        ] ?? []) as Stored[],
+    );
+  const box = (await page.getByTestId('chart').boundingBox())!;
+  const at = (fx: number, fy: number) => [box.x + box.width * fx, box.y + box.height * fy] as const;
+
+  // Press-drag-release draws a trend line in one gesture.
+  await page.getByRole('button', { name: /^Trend line/ }).click();
+  await page.mouse.move(...at(0.3, 0.3));
+  await page.mouse.down();
+  await page.mouse.move(...at(0.5, 0.5), { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(async () => (await stored()).length).toBe(1);
+
+  // Right-click it: Clone.
+  await page.mouse.click(...at(0.4, 0.4), { button: 'right' });
+  await page
+    .getByRole('menu', { name: 'Drawing actions' })
+    .getByRole('menuitem', { name: 'Clone' })
+    .click();
+  await expect.poll(async () => (await stored()).length).toBe(2);
+
+  // Undo the clone, redo it, undo again.
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => (await stored()).length).toBe(1);
+  await page.keyboard.press('Control+y');
+  await expect.poll(async () => (await stored()).length).toBe(2);
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => (await stored()).length).toBe(1);
+
+  // A note on the line (Note tab of its settings).
+  await page.mouse.dblclick(...at(0.4, 0.4));
+  const dialog = page.getByRole('dialog', { name: 'Trend line settings' });
+  await dialog.getByRole('tab', { name: 'Note' }).click();
+  await dialog.getByRole('textbox', { name: 'Note' }).fill('Support');
+  await dialog.getByRole('button', { name: 'OK' }).click();
+  await expect.poll(async () => (await stored())[0]?.text).toBe('Support');
+
+  // Objects: rename, then group it.
+  await page.getByRole('tab', { name: 'Objects' }).click();
+  // Row controls appear on hover (no width otherwise, so names get the room).
+  await page.getByRole('button', { name: /^Trend line · Support/ }).hover();
+  await page.getByRole('button', { name: 'Rename Trend line' }).click();
+  await page.getByRole('textbox', { name: 'Rename Trend line' }).fill('Weekly support');
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await stored())[0]?.name).toBe('Weekly support');
+  await page.getByRole('button', { name: '+ New group' }).click();
+  await page.getByRole('textbox', { name: 'Group name' }).fill('Swing');
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
+  await expect.poll(async () => (await stored())[0]?.group).toBe('Swing');
+  await expect(page.getByRole('listitem', { name: 'Group Swing' })).toContainText('Weekly support');
+  await page.getByRole('button', { name: 'Hide group Swing' }).click();
+  await expect(page.getByRole('button', { name: 'Show group Swing' })).toBeVisible();
+
+  // Chart right-click: a horizontal line at that price.
+  await page.mouse.click(...at(0.8, 0.2), { button: 'right' });
+  await page
+    .getByRole('menu', { name: 'Chart actions' })
+    .getByRole('menuitem', { name: /Horizontal line at/ })
+    .click();
+  await expect.poll(async () => (await stored()).map((d) => d.tool)).toContain('horizontal-line');
+
+  // Ctrl+D duplicates the selected drawing; Ctrl+C / Ctrl+V pastes another copy.
+  const before = (await stored()).length;
+  await page.getByRole('tab', { name: 'Objects' }).click();
+  await page
+    .getByRole('button', { name: /^Horizontal line/ })
+    .first()
+    .click();
+  await page.keyboard.press('Control+d');
+  await expect.poll(async () => (await stored()).length).toBe(before + 1);
+  await page.keyboard.press('Control+c');
+  await page.keyboard.press('Control+v');
+  await expect.poll(async () => (await stored()).length).toBe(before + 2);
+  await page.keyboard.press('Escape');
+
+  // Double-click a candle: the chart style dialog; a new up color is kept.
+  const chartStyle = page.getByRole('dialog', { name: 'Chart style' });
+  for (let fy = 0.1; fy < 0.9 && !(await chartStyle.isVisible()); fy += 0.015) {
+    await page.mouse.dblclick(...at(0.6, fy));
+  }
+  await expect(chartStyle).toBeVisible();
+  await chartStyle.getByLabel('Up color').fill('#00ffaa');
+  await chartStyle.getByLabel('Wick').uncheck();
+  await chartStyle.getByRole('button', { name: 'OK' }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => JSON.parse(localStorage.getItem('workspace:v1') ?? '{}').state?.seriesStyle,
+      ),
+    )
+    .toEqual({ upColor: '#00ffaa', wickVisible: false });
+
+  // Shortcuts sheet, time zone.
+  await page.keyboard.press('?');
+  await expect(page.getByRole('dialog', { name: 'Keyboard shortcuts' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByRole('combobox', { name: 'Time zone' }).selectOption('UTC');
+  await expect(page.getByTestId('clock')).toHaveText(/^\d{2}:\d{2}:\d{2}$/);
+
+  expect(errors).toEqual([]);
+});
+
 test('more drawing tools: pitchfork, brush, callout text, drawing list and hide-all', async ({
   page,
 }) => {

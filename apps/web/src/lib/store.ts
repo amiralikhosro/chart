@@ -9,6 +9,8 @@ import {
   type SeriesKind,
   type ToolId,
 } from '@repo/chart-core';
+import type { SeriesStyle } from '@repo/chart-core';
+import type { ContextMenuState } from '@/components/chart-context-menu';
 import {
   DEFAULT_SYNC,
   GRID_SIZE,
@@ -146,6 +148,15 @@ export interface WorkspaceState {
   drawings: Record<string, Drawing[]>;
   drawingStyle: DrawingStyle;
   magnet: boolean;
+  /** Time zone of chart axes and the clock ('local' or an IANA zone); per device. */
+  timeZone: string;
+  setTimeZone: (zone: string) => void;
+  /** User overrides of the price series' look (all charts; per device). */
+  seriesStyle: SeriesStyle;
+  setSeriesStyle: (style: SeriesStyle) => void;
+  /** Series (candle) settings dialog open (not persisted). */
+  seriesSettingsOpen: boolean;
+  setSeriesSettingsOpen: (open: boolean) => void;
   /** How the magnet snaps when on. */
   magnetMode: 'weak' | 'strong';
   setMagnetMode: (mode: 'weak' | 'strong') => void;
@@ -205,6 +216,9 @@ export interface WorkspaceState {
   toggleMagnet: () => void;
   setActiveTool: (tool: ToolId | null) => void;
   setSelectedDrawing: (id: string | null) => void;
+  /** Open right-click menu on the active chart (not persisted). */
+  contextMenu: ContextMenuState | null;
+  setContextMenu: (menu: ContextMenuState | null) => void;
   /** Drawing whose settings dialog is open (not persisted). */
   drawingSettings: string | null;
   setDrawingSettings: (id: string | null) => void;
@@ -269,6 +283,12 @@ export const useWorkspace = create<WorkspaceState>()(
       drawingStyle: DEFAULT_STYLE,
       magnet: false,
       magnetMode: 'strong',
+      timeZone: 'local',
+      setTimeZone: (timeZone) => set({ timeZone }),
+      seriesStyle: {},
+      setSeriesStyle: (seriesStyle) => set({ seriesStyle }),
+      seriesSettingsOpen: false,
+      setSeriesSettingsOpen: (seriesSettingsOpen) => set({ seriesSettingsOpen }),
       activeTool: null,
       selectedDrawing: null,
       hydrated: false,
@@ -401,6 +421,8 @@ export const useWorkspace = create<WorkspaceState>()(
       setActiveTool: (activeTool) => set({ activeTool }),
       setSelectedDrawing: (selectedDrawing) => set({ selectedDrawing }),
       drawingSettings: null,
+      contextMenu: null,
+      setContextMenu: (contextMenu) => set({ contextMenu }),
       setDrawingSettings: (drawingSettings) => set({ drawingSettings }),
       registerChart: (id, core) => {
         if (core) cores.set(id, core);
@@ -456,6 +478,8 @@ export const useWorkspace = create<WorkspaceState>()(
         grid: s.grid,
         sync: s.sync,
         theme: s.theme,
+        timeZone: s.timeZone,
+        seriesStyle: s.seriesStyle,
         watchlist: s.watchlist,
         watchlists: s.watchlists,
         activeWatchlist: s.activeWatchlist,

@@ -92,15 +92,25 @@ export interface DrawingOptions {
   textColor?: string;
   /** Fibonacci/Gann tools: replaces the default levels. */
   levels?: DrawingLevel[];
+  /** Interval kinds the drawing shows on; all when absent. */
+  visibleOn?: IntervalKind[];
 }
+
+/** Interval kinds for per-timeframe drawing visibility. */
+export const INTERVAL_KINDS = ['minutes', 'hours', 'days', 'weeks', 'months'] as const;
+export type IntervalKind = (typeof INTERVAL_KINDS)[number];
 
 export interface Drawing {
   id: string;
   tool: ToolId;
   points: DrawingPoint[];
   style: DrawingStyle;
-  /** Text tool content. */
+  /** Text of text tools; on every other tool a note shown beside the drawing. */
   text?: string;
+  /** Name in the Objects list (the tool's name when absent). */
+  name?: string;
+  /** Group in the Objects list (drawings sharing a group name are listed together). */
+  group?: string;
   options?: DrawingOptions;
   /** Selectable but not movable. */
   locked?: boolean;
@@ -108,7 +118,7 @@ export interface Drawing {
 }
 
 export type DrawingPatch = Partial<
-  Pick<Drawing, 'style' | 'text' | 'locked' | 'hidden' | 'points' | 'options'>
+  Pick<Drawing, 'style' | 'text' | 'locked' | 'hidden' | 'points' | 'options' | 'name' | 'group'>
 >;
 
 export type DrawingEvent =
@@ -118,6 +128,20 @@ export type DrawingEvent =
   /** The active tool finished a drawing (the UI usually returns to the cursor). */
   | { type: 'tool-finished'; id: string }
   /** The user asked for a drawing's settings (double-click on it). */
-  | { type: 'settings'; id: string };
+  | { type: 'settings'; id: string }
+  /** Double-click on a bar of the price series: open the series (candle) settings. */
+  | { type: 'series-settings' }
+  /**
+   * Right-click: on a drawing (`id`), or on the empty chart (`id` null), with the viewport
+   * position for a menu and the price/time under the pointer.
+   */
+  | {
+      type: 'context';
+      id: string | null;
+      clientX: number;
+      clientY: number;
+      price: number | null;
+      time: number | null;
+    };
 
 export const DEFAULT_STYLE: DrawingStyle = { color: '#2f8cf0', width: 2, dash: 'solid' };

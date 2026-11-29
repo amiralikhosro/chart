@@ -18,9 +18,16 @@ export function AlertsPanel({ onCreate }: { onCreate: () => void }) {
 
   if (!session) {
     return (
-      <p className="p-4 text-sm text-fg-muted">
-        Sign in to create alerts that run 24/7 on the server.
-      </p>
+      <div className="flex flex-col items-start gap-3 p-4 text-sm text-fg-muted">
+        <p>Alerts run 24/7 on the server, so they belong to an account.</p>
+        <button
+          type="button"
+          onClick={() => window.dispatchEvent(new Event('open-sign-in'))}
+          className="h-8 rounded-md bg-accent px-3 font-medium text-accent-fg hover:bg-accent/90"
+        >
+          Sign in to create alerts
+        </button>
+      </div>
     );
   }
   return (

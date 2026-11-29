@@ -8,6 +8,12 @@ export function AccountMenu() {
   const [dialog, setDialog] = useState(false);
   const [menu, setMenu] = useState(false);
   const root = useRef<HTMLDivElement>(null);
+  // Other places (empty states) can ask for the sign-in dialog.
+  useEffect(() => {
+    const open = () => setDialog(true);
+    window.addEventListener('open-sign-in', open);
+    return () => window.removeEventListener('open-sign-in', open);
+  }, []);
 
   useEffect(() => {
     if (!menu) return;

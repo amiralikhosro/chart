@@ -3,7 +3,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { TOOL_GROUPS, TOOLS, type ToolGroup, type ToolId } from '@repo/chart-core';
 import { useWorkspace } from '@/lib/store';
+import { shortcutOf } from '@/lib/shortcuts';
 import { ToolIcon } from './tool-icons';
+
+/** "Trend line (Alt+T)". */
+const withShortcut = (tool: ToolId, label: string) => {
+  const k = shortcutOf(tool);
+  return k ? `${label} (${k})` : label;
+};
 
 const btn =
   'grid size-9 place-items-center rounded-md text-fg-muted hover:bg-surface-raised hover:text-fg focus-visible:outline-2 focus-visible:outline-accent';
@@ -80,7 +87,7 @@ export function DrawingToolbar() {
               className={`${btn} ${active ? 'bg-surface-raised text-accent' : ''}`}
               aria-pressed={active}
               aria-label={TOOLS.find((t) => t.id === current)!.label}
-              title={TOOLS.find((t) => t.id === current)!.label}
+              title={withShortcut(current, TOOLS.find((t) => t.id === current)!.label)}
               onClick={() => (active ? setActiveTool(null) : pick(current, group))}
             >
               <ToolIcon tool={current} />
@@ -116,7 +123,10 @@ export function DrawingToolbar() {
                       }`}
                     >
                       <ToolIcon tool={t.id} />
-                      {t.label}
+                      <span className="flex-1">{t.label}</span>
+                      {shortcutOf(t.id) && (
+                        <span className="text-xs text-fg-muted">{shortcutOf(t.id)}</span>
+                      )}
                     </button>
                   </li>
                 ))}

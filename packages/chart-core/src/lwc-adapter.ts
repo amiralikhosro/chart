@@ -5,6 +5,7 @@ import {
   LineType,
   CandlestickSeries,
   ColorType,
+  TickMarkType,
   HistogramSeries,
   LineSeries,
   LineStyle,
@@ -27,6 +28,7 @@ import type {
   ChartCore,
   ChartOptions,
   ChartTheme,
+  SeriesStyle,
   MarkerSpec,
   PriceLineDrag,
   ScaleOptions,
@@ -41,11 +43,13 @@ import { paneContentElement } from '@tradingview/lwc-toolkit/dom/pane-element';
 import { DrawingLayer } from './drawings/lwc-layer';
 import { ProfileLayer, type ProfileData } from './profile-layer';
 import { ScriptDrawingsLayer } from './script-drawings-layer';
+import { CountdownLayer } from './countdown-layer';
 import type {
   DrawingEvent,
   DrawingPatch,
   DrawingStyle,
   Drawing,
+  IntervalKind,
   MagnetMode,
   ToolId,
 } from './drawings/model';
@@ -81,6 +85,7 @@ export class LwcChart implements ChartCore {
   private bars: Bar[] = [];
   private byTime = new Map<number, Bar>();
   private theme: ChartTheme;
+  private seriesStyle: SeriesStyle = {};
   private precision = 2;
   private readonly studies = new Map<string, StudyState>();
   /** Bumped whenever history is replaced or prepended (see planStudyUpdate). */
@@ -99,23 +104,18 @@ export class LwcChart implements ChartCore {
   private readonly container: HTMLElement;
   private readonly unbindLineDrag: () => void;
   private readonly heikinAshi: ChartOptions['heikinAshi'];
+  private readonly countdown: CountdownLayer;
   private scale: ScaleOptions = { mode: 'normal', invert: false };
 
   constructor(container: HTMLElement, options: ChartOptions) {
     this.theme = options.theme;
     this.heikinAshi = options.heikinAshi;
-    const timeZone = options.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
-    const fmt = new Intl.DateTimeFormat(undefined, {
-      timeZone,
-      dateStyle: 'medium',
-      timeStyle: 'short',
-    });
     this.chart = createChart(container, {
       autoSize: true,
-      localization: { timeFormatter: (t: number) => fmt.format(new Date(t * 1000)) },
       timeScale: { timeVisible: true, secondsVisible: false, rightOffset: 8 },
       crosshair: { mode: 0 },
     });
+    this.setTimeZone(options.timeZone ?? 'local');
     this.applyTheme();
     this.series = this.createSeries();
     this.drawings = new DrawingLayer(this.layerColors());
@@ -126,6 +126,8 @@ export class LwcChart implements ChartCore {
     this.series.attachPrimitive(this.drawings);
     this.profile = new ProfileLayer(this.profileColors());
     this.series.attachPrimitive(this.profile);
+    this.countdown = new CountdownLayer();
+    this.series.attachPrimitive(this.countdown);
     this.container = container;
     this.unbindLineDrag = this.bindLineDrag();
   }
@@ -217,6 +219,79 @@ export class LwcChart implements ChartCore {
     };
   }
 
+  /**
+   * Time zone of the time axis and crosshair label ('local' = the browser's). Tick labels
+   * are formatted in it too; the default formatter would show UTC on the axis.
+   */
+  setTimeZone(zone: string): void {
+    const timeZone = zone === 'local' ? Intl.DateTimeFormat().resolvedOptions().timeZone : zone;
+    let full: Intl.DateTimeFormat;
+    try {
+      full = new Intl.DateTimeFormat(undefined, {
+        timeZone,
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      });
+    } catch {
+      return; // unknown zone: keep the current one
+    }
+    const part = (opts: Intl.DateTimeFormatOptions) => {
+      const f = new Intl.DateTimeFormat(undefined, { timeZone, ...opts });
+      return (t: number) => f.format(new Date(t * 1000));
+    };
+    const year = part({ year: 'numeric' });
+    const month = part({ month: 'short' });
+    const day = part({ day: 'numeric' });
+    const time = part({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+    const seconds = part({
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    });
+    this.chart.applyOptions({
+      localization: { timeFormatter: (t: number) => full.format(new Date((t as number) * 1000)) },
+      timeScale: {
+        tickMarkFormatter: (t: Time, type: TickMarkType) => {
+          const s = t as number;
+          switch (type) {
+            case TickMarkType.Year:
+              return year(s);
+            case TickMarkType.Month:
+              return month(s);
+            case TickMarkType.DayOfMonth:
+              return day(s);
+            case TickMarkType.TimeWithSeconds:
+              return seconds(s);
+            default:
+              return time(s);
+          }
+        },
+      },
+    });
+  }
+
+  setDrawingIntervalKind(kind: IntervalKind | null): void {
+    this.drawings.setIntervalKind(kind);
+  }
+
+  resetView(): void {
+    this.chart.priceScale('right').applyOptions({ autoScale: true });
+    this.fitContent();
+  }
+
+  setBarCountdown(closeOf: ((barTime: number) => number) | null): void {
+    this.countdown.setCloseTime(closeOf);
+    this.updateCountdown();
+  }
+
+  private updateCountdown(): void {
+    const last = this.bars.at(-1);
+    this.countdown.setLast(
+      last ? { time: last.time, price: last.close, up: last.close >= last.open } : null,
+    );
+  }
+
   setSeriesKind(kind: SeriesKind): void {
     if (kind === this.kind) return;
     if (kind === 'heikin-ashi' && !this.heikinAshi)
@@ -224,6 +299,7 @@ export class LwcChart implements ChartCore {
     // The drawing layer lives on the price series: move it, or it dies with the old one.
     this.series.detachPrimitive(this.drawings);
     this.series.detachPrimitive(this.profile);
+    this.series.detachPrimitive(this.countdown);
     this.markers?.detach();
     // Add the new series before removing the old one: LWC drops a pane once it is empty,
     // and separate-pane studies would then slide up into the main pane.
@@ -235,6 +311,7 @@ export class LwcChart implements ChartCore {
     this.series.setData(this.toData(this.bars));
     this.series.attachPrimitive(this.drawings);
     this.series.attachPrimitive(this.profile);
+    this.series.attachPrimitive(this.countdown);
     this.priceLines = []; // they died with the old series
     this.setPriceLines(this.priceLineSpecs);
     this.markers = null;
@@ -258,6 +335,7 @@ export class LwcChart implements ChartCore {
       if (this.kind === 'baseline') this.series.applyOptions(this.seriesColors());
     });
     this.drawings.setBars(this.bars);
+    this.updateCountdown();
   }
 
   prependBars(bars: readonly Bar[]): void {
@@ -295,6 +373,7 @@ export class LwcChart implements ChartCore {
     const source = this.kind === 'heikin-ashi' ? this.transformed().slice(-1) : [bar];
     const [point] = this.toData(source, false);
     if (point) this.series.update(point);
+    this.updateCountdown();
   }
 
   setPricePrecision(precision: number): void {
@@ -790,14 +869,56 @@ export class LwcChart implements ChartCore {
 
   private applyTheme(): void {
     const t = this.theme;
+    this.countdown?.setColors({ up: t.up, down: t.down, text: '#ffffff' });
     this.chart.applyOptions({
-      layout: { background: { type: ColorType.Solid, color: t.background }, textColor: t.text },
+      layout: {
+        background: { type: ColorType.Solid, color: t.background },
+        textColor: t.text,
+        // A quiet divider between panes (the default is a bright line).
+        panes: { separatorColor: t.grid, separatorHoverColor: t.line },
+      },
       grid: { vertLines: { color: t.grid }, horzLines: { color: t.grid } },
     });
   }
 
+  setSeriesStyle(style: SeriesStyle): void {
+    this.seriesStyle = { ...style };
+    this.series.applyOptions(this.seriesColors() as never);
+  }
+
   private seriesColors() {
-    const t = this.theme;
+    const base: Record<string, unknown> = { ...this.styledColors() };
+    const st = this.seriesStyle;
+    const candle = ['candles', 'heikin-ashi', 'range', 'hollow-candles'].includes(this.kind);
+    if (!candle) {
+      if (st.lineWidth && ('color' in base || 'lineColor' in base)) base.lineWidth = st.lineWidth;
+      return base;
+    }
+    if (st.bodyVisible === false) {
+      base.upColor = 'rgba(0,0,0,0)';
+      base.downColor = 'rgba(0,0,0,0)';
+      // Without bodies the outline carries the candle.
+      base.borderVisible = true;
+      base.borderUpColor = base.wickUpColor;
+      base.borderDownColor = base.wickDownColor;
+    } else if (st.borderVisible !== undefined) {
+      base.borderVisible = st.borderVisible;
+      base.borderUpColor ??= base.wickUpColor;
+      base.borderDownColor ??= base.wickDownColor;
+    }
+    if (st.wickVisible !== undefined) base.wickVisible = st.wickVisible;
+    return base;
+  }
+
+  /** Theme colors with the user's up/down/line colors swapped in. */
+  private styledColors() {
+    const st = this.seriesStyle;
+    const t = {
+      ...this.theme,
+      ...(st.upColor ? { up: st.upColor } : {}),
+      ...(st.downColor ? { down: st.downColor } : {}),
+      ...(st.lineColor ? { line: st.lineColor } : {}),
+    };
     switch (this.kind) {
       case 'hollow-candles':
         // Rising candles drawn as outlines, falling ones filled (like most terminals).

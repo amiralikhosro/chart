@@ -15,7 +15,24 @@ const dot = (cx: number, cy: number) => (
 export function ToolIcon({
   tool,
 }: {
-  tool: ToolId | 'cursor' | 'magnet' | 'trash' | 'eye' | 'eye-off' | 'lock' | 'list' | 'settings';
+  tool:
+    | ToolId
+    | 'cursor'
+    | 'magnet'
+    | 'trash'
+    | 'eye'
+    | 'eye-off'
+    | 'lock'
+    | 'list'
+    | 'settings'
+    | 'bell'
+    | 'camera'
+    | 'sun'
+    | 'moon'
+    | 'compare'
+    | 'replay'
+    | 'script'
+    | 'trade';
 }) {
   const body = (() => {
     switch (tool) {
@@ -220,12 +237,41 @@ export function ToolIcon({
       case 'list':
         return <path {...S} d="M7 5h10M7 10h10M7 15h10M3 5h.5M3 10h.5M3 15h.5" />;
       case 'settings':
+        // A cog (toothed ring), distinct from the theme toggle's sun.
         return (
           <g {...S}>
-            <circle cx="10" cy="10" r="2.6" />
-            <path d="M10 2.5v2.2M10 15.3v2.2M2.5 10h2.2M15.3 10h2.2M4.7 4.7l1.6 1.6M13.7 13.7l1.6 1.6M4.7 15.3l1.6-1.6M13.7 6.3l1.6-1.6" />
+            <circle cx="10" cy="10" r="2.5" />
+            <path d="M8.6 2.5h2.8l.4 2.1 1.6.9 2-.8 1.4 2.4-1.6 1.4v1.9l1.6 1.4-1.4 2.4-2-.8-1.6.9-.4 2.1H8.6l-.4-2.1-1.6-.9-2 .8-1.4-2.4 1.6-1.4V9.1L3.2 7.7l1.4-2.4 2 .8 1.6-.9z" />
           </g>
         );
+      case 'bell':
+        return (
+          <path {...S} d="M5 13.5V9a5 5 0 0110 0v4.5l1.5 1.5h-13zM8.2 16.5a1.9 1.9 0 003.6 0" />
+        );
+      case 'camera':
+        return (
+          <g {...S}>
+            <path d="M2.5 6.5h3l1.5-2h6l1.5 2h3v9h-15z" />
+            <circle cx="10" cy="10.8" r="2.8" />
+          </g>
+        );
+      case 'sun':
+        return (
+          <g {...S}>
+            <circle cx="10" cy="10" r="3.2" />
+            <path d="M10 2v2M10 16v2M2 10h2M16 10h2M4.3 4.3l1.4 1.4M14.3 14.3l1.4 1.4M4.3 15.7l1.4-1.4M14.3 5.7l1.4-1.4" />
+          </g>
+        );
+      case 'compare':
+        return <path {...S} d="M3 15l4-5 3 3 4-6 3 3M14 3h3v3M17 3l-4 4" />;
+      case 'replay':
+        return <path {...S} d="M4 10a6 6 0 106-6H6.5M8.5 1.8L6.2 4l2.3 2.2M9 7.5v5l3.5-2.5z" />;
+      case 'script':
+        return <path {...S} d="M7 5l-4 5 4 5M13 5l4 5-4 5M11 4l-2 12" />;
+      case 'trade':
+        return <path {...S} d="M4 7h11l-3-3M16 13H5l3 3" />;
+      case 'moon':
+        return <path {...S} d="M15.5 12.5A6.5 6.5 0 017.5 4.5a6.5 6.5 0 108 8z" />;
       case 'magnet':
         return <path {...S} d="M5 3v7a5 5 0 0010 0V3M5 6h3M12 6h3" />;
       case 'trash':

@@ -4,6 +4,7 @@ import { Button } from '@repo/ui';
 import { symbolOf } from '@/lib/format';
 import { useWorkspace } from '@/lib/store';
 import { useToasts } from '@/lib/toasts';
+import { ToolIcon } from './tool-icons';
 
 /** Saves a PNG of the active chart and copies a link that opens the same symbol. */
 export function SnapshotButton() {
@@ -35,7 +36,7 @@ export function SnapshotButton() {
       aria-label="Snapshot"
       title="Download a PNG of the chart and copy its link"
     >
-      <span aria-hidden>📷</span>
+      <ToolIcon tool="camera" />
     </Button>
   );
 }
