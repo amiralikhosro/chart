@@ -754,3 +754,22 @@ test('paper trading: ticket with bracket, live P&L, working orders', async ({ pa
   await expect.poll(() => cancelled.length).toBe(1);
   await expect(page.getByRole('cell', { name: 'Stop loss' })).toHaveCount(0);
 });
+
+test('brick chart types: renko and friends replace the time axis and back', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await mockBackend(page);
+  await page.goto('/');
+  await expect(page.getByTestId('legend')).toContainText('BTCUSDT · 1h');
+  for (const label of ['Renko', 'Line break', 'Kagi', 'Point & figure', 'Range']) {
+    await pickChartType(page, label);
+    await expect(page.getByRole('button', { name: `Chart type: ${label}` })).toBeVisible();
+    await expect(page.getByTestId('brick-info')).toBeVisible();
+  }
+  // Line break shows its line count; box sizes come from ATR(14).
+  await pickChartType(page, 'Line break');
+  await expect(page.getByTestId('brick-info')).toHaveText('Line break 3');
+  await pickChartType(page, 'Candles');
+  await expect(page.getByTestId('brick-info')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

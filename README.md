@@ -24,7 +24,7 @@ pnpm dev                      # web :3000, api :4000
 
 ## Features
 
-- Live crypto charts for the whole Binance USDT spot market (the 300 most traded pairs by default): 1m–1M intervals, candles / bars / line / area / Heikin Ashi
+- Live crypto charts for the whole Binance USDT spot market (the 300 most traded pairs by default): 1m–1M intervals, candles / bars / line / area / Heikin Ashi, plus time-independent Renko, line break, Kagi, Point & Figure and range bars (Rust/WASM, box size from ATR(14))
 - Infinite history scroll (paging keeps the viewport), live updates, resync after reconnect
 - Indicators computed in Rust→WASM: Volume, SMA, EMA, WMA, Bollinger Bands, VWAP, RSI, MACD, Stochastic, ATR, OBV
 - 17 drawing tools (lines, ray, arrow, horizontal/vertical/cross lines, rectangle, parallel channel, Fibonacci retracement, price/date ranges, long/short positions, text) with magnet, styles, lock; drawings follow the symbol across intervals

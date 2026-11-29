@@ -200,9 +200,13 @@ export class LwcChart implements ChartCore {
     this.series.detachPrimitive(this.drawings);
     this.series.detachPrimitive(this.profile);
     this.markers?.detach();
-    this.chart.removeSeries(this.series);
+    // Add the new series before removing the old one: LWC drops a pane once it is empty,
+    // and separate-pane studies would then slide up into the main pane.
+    const old = this.series;
     this.kind = kind;
     this.series = this.createSeries();
+    this.chart.removeSeries(old);
+    this.series.setSeriesOrder(0); // under overlay studies, like the original
     this.series.setData(this.toData(this.bars));
     this.series.attachPrimitive(this.drawings);
     this.series.attachPrimitive(this.profile);
@@ -683,12 +687,26 @@ export class LwcChart implements ChartCore {
     switch (this.kind) {
       case 'candles':
       case 'heikin-ashi':
+      case 'range':
         return {
           upColor: t.up,
           downColor: t.down,
           wickUpColor: t.up,
           wickDownColor: t.down,
           borderVisible: false,
+        };
+      // Bricks/columns/lines: bodies only, outlined so adjacent bricks stay distinct.
+      case 'renko':
+      case 'line-break':
+      case 'kagi':
+      case 'pnf':
+        return {
+          upColor: t.up,
+          downColor: t.down,
+          borderVisible: true,
+          borderUpColor: t.background,
+          borderDownColor: t.background,
+          wickVisible: false,
         };
       case 'bars':
         return { upColor: t.up, downColor: t.down };
@@ -703,6 +721,11 @@ export class LwcChart implements ChartCore {
     const def = {
       candles: CandlestickSeries,
       'heikin-ashi': CandlestickSeries,
+      renko: CandlestickSeries,
+      'line-break': CandlestickSeries,
+      kagi: CandlestickSeries,
+      pnf: CandlestickSeries,
+      range: CandlestickSeries,
       bars: BarSeries,
       line: LineSeries,
       area: AreaSeries,

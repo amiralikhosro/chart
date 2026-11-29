@@ -29,7 +29,18 @@ export const StudyRecord = z.object({
     .optional(),
 });
 
-const SeriesKind = z.enum(['candles', 'bars', 'line', 'area', 'heikin-ashi']);
+const SeriesKind = z.enum([
+  'candles',
+  'bars',
+  'line',
+  'area',
+  'heikin-ashi',
+  'renko',
+  'line-break',
+  'kagi',
+  'pnf',
+  'range',
+]);
 const DrawingsByTicker = z.record(z.string().max(64), z.array(DrawingRecord).max(1000));
 
 export const ChartRecord = z.object({

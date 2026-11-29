@@ -2,7 +2,21 @@ import type { Bar } from '@repo/types';
 import type { Drawing, DrawingEvent, DrawingPatch, DrawingStyle, ToolId } from './drawings/model';
 import type { ProfileData } from './profile-layer';
 
-export type SeriesKind = 'candles' | 'bars' | 'line' | 'area' | 'heikin-ashi';
+/**
+ * How the price series is drawn. The brick kinds (`renko` … `range`) are drawn as candles
+ * of bars the app has already transformed (time-independent: see apps/web lib/bricks).
+ */
+export type SeriesKind =
+  | 'candles'
+  | 'bars'
+  | 'line'
+  | 'area'
+  | 'heikin-ashi'
+  | 'renko'
+  | 'line-break'
+  | 'kagi'
+  | 'pnf'
+  | 'range';
 
 /** All theme colors must be rgb()/rgba()/hex — resolve CSS tokens (e.g. oklch) before passing. */
 export interface ChartTheme {

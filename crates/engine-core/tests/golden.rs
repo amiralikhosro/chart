@@ -162,3 +162,49 @@ fn rejects_mismatched_lengths() {
         Err(ec::ParamError::LengthMismatch)
     );
 }
+
+fn assert_bricks(name: &str, got: &ec::Bricks, want: &[Vec<f64>]) {
+    #[allow(clippy::cast_precision_loss)]
+    let time: Vec<f64> = got.time.iter().map(|&t| t as f64).collect();
+    assert_close(&format!("{name}.time"), &time, &want[0]);
+    assert_close(&format!("{name}.open"), &got.open, &want[1]);
+    assert_close(&format!("{name}.high"), &got.high, &want[2]);
+    assert_close(&format!("{name}.low"), &got.low, &want[3]);
+    assert_close(&format!("{name}.close"), &got.close, &want[4]);
+    assert_close(&format!("{name}.volume"), &got.volume, &want[5]);
+}
+
+#[test]
+fn renko() {
+    let x = input();
+    let b = ec::renko(&x.time, &x.close, &x.volume, 1.0).unwrap();
+    assert_bricks("renko", &b, &fixture!("renko_1"));
+}
+
+#[test]
+fn line_break() {
+    let x = input();
+    let b = ec::line_break(&x.time, &x.close, &x.volume, 3).unwrap();
+    assert_bricks("line_break", &b, &fixture!("line_break_3"));
+}
+
+#[test]
+fn kagi() {
+    let x = input();
+    let b = ec::kagi(&x.time, &x.close, &x.volume, 1.0).unwrap();
+    assert_bricks("kagi", &b, &fixture!("kagi_1"));
+}
+
+#[test]
+fn point_and_figure() {
+    let x = input();
+    let b = ec::point_and_figure(&x.time, &x.high, &x.low, &x.close, &x.volume, 0.5, 3).unwrap();
+    assert_bricks("pnf", &b, &fixture!("pnf_05_3"));
+}
+
+#[test]
+fn range_bars() {
+    let x = input();
+    let b = ec::range_bars(&x.time, &x.open, &x.high, &x.low, &x.close, &x.volume, 1.5).unwrap();
+    assert_bricks("range", &b, &fixture!("range_15"));
+}

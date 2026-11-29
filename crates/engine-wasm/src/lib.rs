@@ -121,6 +121,42 @@ pub fn volume_profile(
     Ok(flat(&[&head, &p.rows]))
 }
 
+/// Time-independent chart types. `kind`: `renko` (size = box), `line_break` (size =
+/// lines), `kagi` (size = reversal), `pnf` (size = box, `reversal` boxes), `range`
+/// (size = range). Flattened `[time, open, high, low, close, volume]` × n bricks.
+#[allow(clippy::too_many_arguments)]
+#[wasm_bindgen]
+pub fn bricks(
+    kind: &str,
+    time: &[f64],
+    open: &[f64],
+    high: &[f64],
+    low: &[f64],
+    close: &[f64],
+    volume: &[f64],
+    size: f64,
+    reversal: usize,
+) -> Result<Vec<f64>, JsError> {
+    #[allow(clippy::cast_possible_truncation)]
+    let t: Vec<i64> = time.iter().map(|&s| s as i64).collect();
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let lines = size.max(0.0).round() as usize;
+    let b = match kind {
+        "renko" => ec::renko(&t, close, volume, size),
+        "line_break" => ec::line_break(&t, close, volume, lines),
+        "kagi" => ec::kagi(&t, close, volume, size),
+        "pnf" => ec::point_and_figure(&t, high, low, close, volume, size, reversal),
+        "range" => ec::range_bars(&t, open, high, low, close, volume, size),
+        other => return Err(JsError::new(&format!("unknown chart type {other}"))),
+    }
+    .map_err(|e| js(&e))?;
+    #[allow(clippy::cast_precision_loss)]
+    let times: Vec<f64> = b.time.iter().map(|&t| t as f64).collect();
+    Ok(flat(&[
+        &times, &b.open, &b.high, &b.low, &b.close, &b.volume,
+    ]))
+}
+
 // ---------------------------------------------------------------- ChartScript
 
 #[derive(serde::Serialize)]

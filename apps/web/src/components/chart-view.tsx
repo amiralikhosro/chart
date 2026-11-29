@@ -16,6 +16,7 @@ import { useSymbol } from '@/lib/use-symbol';
 import { useAlertList } from '@/lib/use-alerts';
 import { usePaper, usePaperActions } from '@/lib/use-paper';
 import { tradeLines, orderIdOfLine } from '@/lib/trade-lines';
+import { BrickView, autoParams, isBrickKind, toBricks, type BrickParams } from '@/lib/bricks';
 import { DrawingProperties } from './drawing-properties';
 import { Legend } from './legend';
 import { ReplayControls } from './replay-controls';
@@ -60,6 +61,8 @@ export function ChartView({ id }: { id: string }) {
   const [chart, setChart] = useState<ChartCore | null>(null);
   const [palette, setPalette] = useState<Palette | null>(null);
   const [feedState, setFeedState] = useState<FeedState>({ status: 'loading' });
+  /** Box/reversal/range of the brick chart type in use (null for time-based charts). */
+  const [brickInfo, setBrickInfo] = useState<number | null>(null);
   const [hovered, setHovered] = useState<Bar | null>(null);
   const [last, setLast] = useState<{ bar: Bar; prev?: Bar } | null>(null);
   // Selectors keep the other charts from re-rendering on this one's changes.
@@ -250,8 +253,29 @@ export function ChartView({ id }: { id: string }) {
       fitContent: () => chart.fitContent(),
       onNearStart: (cb: () => void) => chart.onNearStart(cb),
     };
+    // Brick chart types: the feed's time bars become bricks before the chart (and the
+    // studies, which compute on what the chart shows) see them.
+    const brickKind = engine && isBrickKind(seriesKind) ? seriesKind : null;
+    let feedSink: typeof sink = sink;
+    if (brickKind && engine) {
+      let params: BrickParams | null = null;
+      const view = new BrickView((src) => toBricks(engine, brickKind, src, params!), {
+        setBars: sink.setBars,
+        updateBar: sink.updateBar,
+      });
+      feedSink = {
+        ...sink,
+        setBars: (bars) => {
+          params ??= autoParams(engine, brickKind, bars);
+          setBrickInfo(params.size);
+          view.setBars(bars);
+        },
+        prependBars: (bars) => view.prependBars(bars),
+        updateBar: (bar) => view.updateBar(bar),
+      };
+    } else setBrickInfo(null);
     const feed = new ChartFeed(
-      sink,
+      feedSink,
       {
         fetchBars,
         subscribe: (t, i, cb) => rt.subscribe(t, i, cb),
@@ -263,12 +287,21 @@ export function ChartView({ id }: { id: string }) {
     );
     void feed.start();
     return () => feed.dispose();
-    // Only replay on/off matters here, not each step (deliberate dependency).
-  }, [chart, ticker, interval, replay === null]);
+    // Only replay on/off matters here, not each step; the series kind only when it changes
+    // between time bars and bricks or between brick types (deliberate dependencies).
+  }, [
+    chart,
+    ticker,
+    interval,
+    replay === null,
+    isBrickKind(seriesKind) ? seriesKind : 'time',
+    engine,
+  ]);
 
   // Compared symbols: one feed each, same interval, drawn as lines on a percent scale.
   useEffect(() => {
-    if (!chart || !palette || replay) return;
+    // Compared lines live on the time axis; brick charts have none.
+    if (!chart || !palette || replay || isBrickKind(seriesKind)) return;
     const rt = getRealtime();
     const feeds = compare.map((t, i) => {
       const color = palette.study[(i + 2) % palette.study.length]!;
@@ -296,7 +329,7 @@ export function ChartView({ id }: { id: string }) {
       compare.forEach((t) => chart.removeCompare(t));
     };
     // Only replay on/off matters here, not each step (deliberate dependency).
-  }, [chart, palette, compare, interval, replay === null]);
+  }, [chart, palette, compare, interval, replay === null, isBrickKind(seriesKind)]);
 
   // Volume profile of the visible bars (computed in WASM), once per frame at most.
   const profileInst = studies.find((x) => INDICATOR_BY_ID.get(x.type)?.profile);
@@ -442,6 +475,7 @@ export function ChartView({ id }: { id: string }) {
         precision={precision}
         bar={legendBar}
         prev={prev}
+        brick={brickInfo === null ? null : { kind: seriesKind, size: brickInfo }}
       />
       {(feedState.status === 'loading' || !engine) && (
         <p className="pointer-events-none absolute inset-0 grid place-items-center text-sm text-fg-muted">

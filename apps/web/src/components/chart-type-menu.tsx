@@ -10,6 +10,12 @@ export const CHART_TYPES: { kind: SeriesKind; label: string }[] = [
   { kind: 'bars', label: 'Bars' },
   { kind: 'line', label: 'Line' },
   { kind: 'area', label: 'Area' },
+  // Time-independent: bricks from the Rust engine (box size: ATR(14), see lib/bricks).
+  { kind: 'renko', label: 'Renko' },
+  { kind: 'line-break', label: 'Line break' },
+  { kind: 'kagi', label: 'Kagi' },
+  { kind: 'pnf', label: 'Point & figure' },
+  { kind: 'range', label: 'Range' },
 ];
 
 /** Chart type of the active chart, as one compact dropdown. */
@@ -47,7 +53,10 @@ export function ChartTypeMenu() {
           className="absolute left-0 top-9 z-40 w-44 rounded-lg border border-border bg-surface py-1 shadow-2xl"
         >
           {CHART_TYPES.map((t) => (
-            <li key={t.kind}>
+            <li
+              key={t.kind}
+              className={t.kind === 'renko' ? 'mt-1 border-t border-border pt-1' : ''}
+            >
               <button
                 type="button"
                 role="menuitemradio"

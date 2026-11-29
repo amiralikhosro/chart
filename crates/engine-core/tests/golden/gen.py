@@ -31,6 +31,23 @@ Target is TA-Lib compatibility unless noted:
            below) with more volume (above on ties) until >= 70% of the total.
   HA       Heikin Ashi: close=(O+H+L+C)/4; open[0]=(O0+C0)/2, open[i]=(open[i-1]+close[i-1])/2;
            high=max(H, open, close); low=min(L, open, close).
+  BRICKS   Time-independent charts. Each output bar has the time of the source bar that
+           created it + k seconds (k-th created by that bar). Volume accrues to the brick in
+           progress; a bar that creates bricks gives its accrued volume to the first one.
+  RENKO    closes, fixed box. top/bottom = last brick's (first close initially); up brick
+           [top, top+box] when close >= top+box, down [bottom-box, bottom] when
+           close <= bottom-box (repeat within a bar). Completed bricks only. box = 1.0.
+  LBREAK   closes, 3 lines. First line from the first close to the first different close.
+           Continue when close passes the last line's close (open = last close); reverse when
+           it passes the extreme of the last 3 lines (open = last open).
+  KAGI     closes, reversal 1.0 absolute: extend while moving the line's way; new line from
+           the end when price retraces >= reversal. Last line forming.
+  PNF      high/low method, box 0.5, 3-box reversal. X top level floor(H/box+1e-9)*box,
+           O bottom ceil(L/box-1e-9)*box. First column from the first close's level after a
+           one-box move. Extension before reversal; a reversal starts one box beyond.
+  RANGE    range 1.5. Walk each bar O -> nearer extreme (H on ties) -> other -> C; a bar
+           closes at exactly low+range / high-range and the next opens there. A source bar's
+           volume goes to the bar in progress after it is walked. Last bar forming.
 """
 import csv, math, os, random
 
@@ -220,6 +237,154 @@ def volume_profile(h, l, v, rows, va=0.7):
     return lo, hi, out, poc, a, b
 
 
+# ------------------------------------------------------------------ bricks
+
+
+def brick_times(t, srcs):
+    out, prev, k = [], None, 0
+    for s in srcs:
+        k = k + 1 if s == prev else 0
+        out.append(t[s] + k)
+        prev = s
+    return out
+
+
+def as_cols(t, bricks):
+    # bricks: list of [src, open, high, low, close, volume]
+    return {
+        "time": brick_times(t, [b[0] for b in bricks]),
+        "open": [b[1] for b in bricks],
+        "high": [b[2] for b in bricks],
+        "low": [b[3] for b in bricks],
+        "close": [b[4] for b in bricks],
+        "volume": [b[5] for b in bricks],
+    }
+
+
+def span(src, o, c, vol):
+    return [src, o, max(o, c), min(o, c), c, vol]
+
+
+def renko(c, v, box):
+    top = bottom = c[0]
+    out, acc = [], 0.0
+    for i in range(len(c)):
+        acc += v[i]
+        while True:
+            if c[i] >= top + box:
+                o, cl = top, top + box
+            elif c[i] <= bottom - box:
+                o, cl = bottom, bottom - box
+            else:
+                break
+            out.append(span(i, o, cl, acc))
+            acc = 0.0
+            top, bottom = max(o, cl), min(o, cl)
+    return out
+
+
+def line_break(c, v, n):
+    out, acc = [], 0.0
+    for i in range(len(c)):
+        acc += v[i]
+        x = c[i]
+        if not out:
+            if x != c[0]:
+                out.append(span(i, c[0], x, acc))
+                acc = 0.0
+            continue
+        last = out[-1]
+        lo_, hi_ = min(b[3] for b in out[-n:]), max(b[2] for b in out[-n:])
+        rising = last[4] > last[1]
+        opening = None
+        if (rising and x > last[4]) or (not rising and x < last[4]):
+            opening = last[4]
+        elif (rising and x < lo_) or (not rising and x > hi_):
+            opening = last[1]
+        if opening is not None:
+            out.append(span(i, opening, x, acc))
+            acc = 0.0
+    return out
+
+
+def kagi(c, v, rev):
+    out, acc = [], 0.0
+    for i in range(len(c)):
+        acc += v[i]
+        x = c[i]
+        if not out:
+            if x != c[0]:
+                out.append(span(i, c[0], x, acc))
+                acc = 0.0
+            continue
+        cur = out[-1]
+        rising = cur[4] > cur[1]
+        if (rising and x > cur[4]) or (not rising and x < cur[4]):
+            out[-1] = span(cur[0], cur[1], x, cur[5] + acc)
+        elif (rising and cur[4] - x >= rev) or (not rising and x - cur[4] >= rev):
+            out.append(span(i, cur[4], x, acc))
+        else:
+            out[-1][5] += acc
+        acc = 0.0
+    return out
+
+
+def pnf(h, l, c, v, box, reversal):
+    up_lvl = lambda x: math.floor(x / box + 1e-9) * box
+    dn_lvl = lambda x: math.ceil(x / box - 1e-9) * box
+    base = up_lvl(c[0])
+    out, acc = [], 0.0
+    for i in range(len(c)):
+        acc += v[i]
+        u, d = up_lvl(h[i]), dn_lvl(l[i])
+        if not out:
+            if u >= base + box - 1e-9:
+                out.append(span(i, base, u, acc))
+                acc = 0.0
+            elif d <= base - box + 1e-9:
+                out.append(span(i, base, d, acc))
+                acc = 0.0
+            continue
+        col = out[-1]
+        x_col = col[4] > col[1]
+        if x_col and u > col[4] + 1e-9:
+            out[-1] = span(col[0], col[1], u, col[5] + acc)
+        elif not x_col and d < col[4] - 1e-9:
+            out[-1] = span(col[0], col[1], d, col[5] + acc)
+        elif x_col and col[4] - d >= reversal * box - 1e-9:
+            out.append(span(i, col[4] - box, d, acc))
+        elif not x_col and u - col[4] >= reversal * box - 1e-9:
+            out.append(span(i, col[4] + box, u, acc))
+        else:
+            out[-1][5] += acc
+        acc = 0.0
+    return out
+
+
+def range_bars(o, h, l, c, v, rng):
+    out = []  # [src, open, high, low, close, volume]
+    for i in range(len(c)):
+        path = [o[i], h[i], l[i], c[i]] if h[i] - o[i] <= o[i] - l[i] else [o[i], l[i], h[i], c[i]]
+        for p in path:
+            if not out:
+                out.append([i, p, p, p, p, 0.0])
+                continue
+            while True:
+                cur = out[-1]
+                if p > cur[3] + rng + 1e-12:
+                    edge = cur[3] + rng
+                elif p < cur[2] - rng - 1e-12:
+                    edge = cur[2] - rng
+                else:
+                    break
+                cur[2], cur[3], cur[4] = max(cur[2], edge), min(cur[3], edge), edge
+                out.append([i, edge, edge, edge, edge, 0.0])
+            cur = out[-1]
+            cur[2], cur[3], cur[4] = max(cur[2], p), min(cur[3], p), p
+        out[-1][5] += v[i]
+    return out
+
+
 def write(name, cols):
     with open(os.path.join(HERE, f"{name}.csv"), "w", newline="") as f:
         w = csv.writer(f)
@@ -250,4 +415,9 @@ if __name__ == "__main__":
     write("vprofile_24_meta", {"v": [lo_, hi_, float(poc), float(va_lo), float(va_hi)]})
     ho, hh, hl, hc = heikin_ashi(o, h, l, c)
     write("heikin_ashi", {"open": ho, "high": hh, "low": hl, "close": hc})
+    write("renko_1", as_cols(t, renko(c, v, 1.0)))
+    write("line_break_3", as_cols(t, line_break(c, v, 3)))
+    write("kagi_1", as_cols(t, kagi(c, v, 1.0)))
+    write("pnf_05_3", as_cols(t, pnf(h, l, c, v, 0.5, 3)))
+    write("range_15", as_cols(t, range_bars(o, h, l, c, v, 1.5)))
     print("wrote fixtures to", HERE)

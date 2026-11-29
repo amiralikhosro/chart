@@ -12,9 +12,29 @@ interface Props {
   precision: number;
   bar: Bar | null;
   prev: Bar | undefined;
+  /** Brick chart parameter shown next to the symbol (null on time-based charts). */
+  brick?: { kind: string; size: number } | null;
 }
 
-export function Legend({ compare, studies, ticker, interval, name, precision, bar, prev }: Props) {
+const BRICK_LABEL: Record<string, string> = {
+  renko: 'Renko box',
+  'line-break': 'Line break',
+  kagi: 'Kagi reversal',
+  pnf: 'P&F box',
+  range: 'Range',
+};
+
+export function Legend({
+  compare,
+  studies,
+  ticker,
+  interval,
+  name,
+  precision,
+  bar,
+  prev,
+  brick,
+}: Props) {
   const ref = prev?.close ?? bar?.open;
   const change = bar && ref ? ((bar.close - ref) / ref) * 100 : null;
   const tone = change == null ? 'text-fg-muted' : change >= 0 ? 'text-up' : 'text-down';
@@ -25,6 +45,12 @@ export function Legend({ compare, studies, ticker, interval, name, precision, ba
     >
       <span className="font-sans text-sm font-semibold text-fg">
         {symbolOf(ticker)} · {interval}
+        {brick && (
+          <span className="ml-2 font-normal text-fg-muted" data-testid="brick-info">
+            {BRICK_LABEL[brick.kind]}{' '}
+            {brick.kind === 'line-break' ? brick.size : formatPrice(brick.size, precision)}
+          </span>
+        )}
         {name && <span className="ml-2 font-normal text-fg-muted">{name}</span>}
       </span>
       {bar && (

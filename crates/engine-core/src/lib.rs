@@ -7,6 +7,7 @@
 
 mod atr;
 mod bands;
+mod bricks;
 mod ema;
 mod heikin_ashi;
 mod macd;
@@ -19,6 +20,7 @@ mod wma;
 
 pub use atr::atr;
 pub use bands::{Bands, bollinger};
+pub use bricks::{Bricks, kagi, line_break, point_and_figure, range_bars, renko};
 pub use ema::Ema;
 pub use heikin_ashi::{Ohlc, heikin_ashi};
 pub use macd::{Macd, macd};
@@ -42,6 +44,8 @@ pub trait Indicator {
 pub enum ParamError {
     ZeroPeriod,
     LengthMismatch,
+    /// A size (box, reversal, range) that is not a positive finite number.
+    NonPositive,
 }
 
 impl std::fmt::Display for ParamError {
@@ -49,6 +53,7 @@ impl std::fmt::Display for ParamError {
         match self {
             Self::ZeroPeriod => f.write_str("period must be greater than zero"),
             Self::LengthMismatch => f.write_str("input series must have equal lengths"),
+            Self::NonPositive => f.write_str("size must be a positive number"),
         }
     }
 }
