@@ -10,7 +10,9 @@ const btn =
 
 /** Left vertical toolbar: cursor, one button per tool group (remembers the last tool), magnet. */
 export function DrawingToolbar() {
-  const { activeTool, setActiveTool, magnet, toggleMagnet } = useWorkspace();
+  const { activeTool, setActiveTool, magnet, toggleMagnet, magnetMode, setMagnetMode } =
+    useWorkspace();
+  const [magnetMenu, setMagnetMenu] = useState(false);
   const [lastInGroup, setLastInGroup] = useState<Partial<Record<ToolGroup, ToolId>>>({});
   const [open, setOpen] = useState<ToolGroup | null>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -29,6 +31,19 @@ export function DrawingToolbar() {
       window.removeEventListener('keydown', esc);
     };
   }, [open]);
+
+  useEffect(() => {
+    if (!magnetMenu) return;
+    const close = (e: MouseEvent) =>
+      !root.current?.contains(e.target as Node) && setMagnetMenu(false);
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setMagnetMenu(false);
+    window.addEventListener('mousedown', close);
+    window.addEventListener('keydown', esc);
+    return () => {
+      window.removeEventListener('mousedown', close);
+      window.removeEventListener('keydown', esc);
+    };
+  }, [magnetMenu]);
 
   const pick = (tool: ToolId, group: ToolGroup) => {
     setLastInGroup((m) => ({ ...m, [group]: tool }));
@@ -111,16 +126,65 @@ export function DrawingToolbar() {
         );
       })}
       <span className="my-1 h-px w-6 bg-border" aria-hidden />
-      <button
-        type="button"
-        className={`${btn} ${magnet ? 'bg-surface-raised text-accent' : ''}`}
-        aria-pressed={magnet}
-        aria-label="Magnet"
-        title="Magnet: snap to open/high/low/close"
-        onClick={toggleMagnet}
-      >
-        <ToolIcon tool="magnet" />
-      </button>
+      <div className="relative flex">
+        <button
+          type="button"
+          className={`${btn} ${magnet ? 'bg-surface-raised text-accent' : ''}`}
+          aria-pressed={magnet}
+          aria-label={`Magnet (${magnetMode})`}
+          title={`${magnetMode === 'strong' ? 'Strong' : 'Weak'} magnet: snap points to open/high/low/close. Hold Ctrl/⌘ to invert while drawing.`}
+          onClick={toggleMagnet}
+        >
+          <ToolIcon tool="magnet" />
+          {magnet && (
+            <span aria-hidden className="absolute bottom-0.5 left-1 text-[8px] font-bold">
+              {magnetMode === 'strong' ? 'S' : 'W'}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          aria-label="Magnet mode"
+          aria-expanded={magnetMenu}
+          onClick={() => setMagnetMenu((o) => !o)}
+          className="absolute -right-0.5 bottom-0.5 h-3 w-2 text-[8px] leading-none text-fg-muted hover:text-fg"
+        >
+          ▸
+        </button>
+        {magnetMenu && (
+          <ul
+            role="menu"
+            aria-label="Magnet mode"
+            className="absolute left-10 top-0 z-40 w-64 rounded-lg border border-border bg-surface py-1 shadow-2xl"
+            onKeyDown={(e) => e.key === 'Escape' && setMagnetMenu(false)}
+          >
+            {(
+              [
+                ['weak', 'Weak magnet', 'Snaps when the pointer is near a bar’s O/H/L/C'],
+                ['strong', 'Strong magnet', 'Always snaps to the nearest O/H/L/C'],
+              ] as const
+            ).map(([mode, label, hint]) => (
+              <li key={mode}>
+                <button
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={magnet && magnetMode === mode}
+                  onClick={() => {
+                    setMagnetMode(mode);
+                    setMagnetMenu(false);
+                  }}
+                  className={`flex w-full flex-col px-3 py-1.5 text-left text-sm hover:bg-surface-raised ${
+                    magnet && magnetMode === mode ? 'text-accent' : ''
+                  }`}
+                >
+                  {label}
+                  <span className="text-xs text-fg-muted">{hint}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
       <HideAllButton />
     </nav>
   );

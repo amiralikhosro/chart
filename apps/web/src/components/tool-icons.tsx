@@ -15,7 +15,7 @@ const dot = (cx: number, cy: number) => (
 export function ToolIcon({
   tool,
 }: {
-  tool: ToolId | 'cursor' | 'magnet' | 'trash' | 'eye' | 'eye-off' | 'lock' | 'list';
+  tool: ToolId | 'cursor' | 'magnet' | 'trash' | 'eye' | 'eye-off' | 'lock' | 'list' | 'settings';
 }) {
   const body = (() => {
     switch (tool) {
@@ -219,6 +219,13 @@ export function ToolIcon({
         return <path {...S} d="M5 9h10v8H5zM7 9V6a3 3 0 016 0v3" />;
       case 'list':
         return <path {...S} d="M7 5h10M7 10h10M7 15h10M3 5h.5M3 10h.5M3 15h.5" />;
+      case 'settings':
+        return (
+          <g {...S}>
+            <circle cx="10" cy="10" r="2.6" />
+            <path d="M10 2.5v2.2M10 15.3v2.2M2.5 10h2.2M15.3 10h2.2M4.7 4.7l1.6 1.6M13.7 13.7l1.6 1.6M4.7 15.3l1.6-1.6M13.7 6.3l1.6-1.6" />
+          </g>
+        );
       case 'magnet':
         return <path {...S} d="M5 3v7a5 5 0 0010 0V3M5 6h3M12 6h3" />;
       case 'trash':

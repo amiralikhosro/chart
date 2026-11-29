@@ -15,6 +15,28 @@ export const DrawingRecord = z.object({
     dash: z.enum(['solid', 'dashed', 'dotted']),
   }),
   text: z.string().max(500).optional(),
+  /** Per-drawing settings (fill, extension, labels, text size/color, Fib/Gann levels). */
+  options: z
+    .object({
+      fillColor: z.string().max(32).optional(),
+      fillOpacity: z.number().min(0).max(1).optional(),
+      extendLeft: z.boolean().optional(),
+      extendRight: z.boolean().optional(),
+      showLabels: z.boolean().optional(),
+      fontSize: z.number().min(8).max(48).optional(),
+      textColor: z.string().max(32).optional(),
+      levels: z
+        .array(
+          z.object({
+            value: z.number().finite().min(-100).max(100),
+            enabled: z.boolean(),
+            color: z.string().max(32).optional(),
+          }),
+        )
+        .max(24)
+        .optional(),
+    })
+    .optional(),
   locked: z.boolean().optional(),
   hidden: z.boolean().optional(),
 });
@@ -110,6 +132,8 @@ const LayoutStateV2 = z.object({
   drawings: DrawingsByTicker,
   drawingStyle: DrawingRecord.shape.style,
   magnet: z.boolean(),
+  /** How the magnet snaps when on (older layouts: strong). */
+  magnetMode: z.enum(['weak', 'strong']).default('strong'),
 });
 
 /** v1 (Phase 1): one chart. Upgraded on read. */
@@ -156,6 +180,7 @@ export const LayoutState = z.union([
     drawings: v1.drawings,
     drawingStyle: v1.drawingStyle,
     magnet: v1.magnet,
+    magnetMode: 'strong',
   })),
 ]);
 export type LayoutState = z.output<typeof LayoutState>;

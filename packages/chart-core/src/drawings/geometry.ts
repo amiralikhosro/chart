@@ -86,8 +86,12 @@ export function distToRectBorder(p: Px, r: Rect): number {
 export const FIB_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1] as const;
 
 /** Fibonacci retracement prices from the first point (level 1) to the second (level 0). */
-export function fibPrices(p1: number, p2: number): { level: number; price: number }[] {
-  return FIB_LEVELS.map((level) => ({ level, price: p2 + (p1 - p2) * level }));
+export function fibPrices(
+  p1: number,
+  p2: number,
+  levels: readonly number[] = FIB_LEVELS,
+): { level: number; price: number }[] {
+  return levels.map((level) => ({ level, price: p2 + (p1 - p2) * level }));
 }
 
 /**

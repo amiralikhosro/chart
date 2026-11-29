@@ -1,5 +1,12 @@
 import type { Bar } from '@repo/types';
-import type { Drawing, DrawingEvent, DrawingPatch, DrawingStyle, ToolId } from './drawings/model';
+import type {
+  Drawing,
+  DrawingEvent,
+  DrawingPatch,
+  DrawingStyle,
+  MagnetMode,
+  ToolId,
+} from './drawings/model';
 import type { ProfileData } from './profile-layer';
 
 /**
@@ -182,7 +189,8 @@ export interface ChartCore {
   /** Select a drawing (emits a 'select' event); null clears the selection. */
   selectDrawing(id: string | null): void;
   setDrawingStyle(style: DrawingStyle): void;
-  setMagnet(on: boolean): void;
+  /** Magnet for drawing points (`true` = strong, `false` = off). */
+  setMagnet(mode: MagnetMode | boolean): void;
   onDrawingEvent(callback: (e: DrawingEvent) => void): Unsubscribe;
   // Multi-chart sync. Only user-caused changes are reported, so syncing two charts can't
   // loop; programmatic changes (setBars, prepend, the setters below) are not echoed.

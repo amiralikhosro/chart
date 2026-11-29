@@ -71,6 +71,7 @@ export function ChartView({ id }: { id: string }) {
   const theme = useWorkspace((s) => s.theme);
   const activeTool = useWorkspace((s) => s.activeTool);
   const magnet = useWorkspace((s) => s.magnet);
+  const magnetMode = useWorkspace((s) => s.magnetMode);
   const drawingStyle = useWorkspace((s) => s.drawingStyle);
   const hydrated = useWorkspace((s) => s.hydrated);
   const layoutRevision = useWorkspace((s) => s.layoutRevision);
@@ -122,6 +123,7 @@ export function ChartView({ id }: { id: string }) {
           emitted.current = e.drawings;
           s.setDrawings(tickerRef.current, e.drawings);
         } else if (e.type === 'select') s.setSelectedDrawing(e.id);
+        else if (e.type === 'settings') s.setDrawingSettings(e.id);
         else s.setActiveTool(null); // tool finished: back to the cursor
       }),
       // Sync out: only user-caused moves are reported by chart-core (no echo loops).
@@ -218,8 +220,8 @@ export function ChartView({ id }: { id: string }) {
   }, [chart, activeTool, isActive]);
 
   useEffect(() => {
-    chart?.setMagnet(magnet);
-  }, [chart, magnet]);
+    chart?.setMagnet(magnet ? magnetMode : 'off');
+  }, [chart, magnet, magnetMode]);
 
   useEffect(() => {
     chart?.setDrawingStyle(drawingStyle);

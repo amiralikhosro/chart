@@ -41,7 +41,14 @@ import { paneContentElement } from '@tradingview/lwc-toolkit/dom/pane-element';
 import { DrawingLayer } from './drawings/lwc-layer';
 import { ProfileLayer, type ProfileData } from './profile-layer';
 import { ScriptDrawingsLayer } from './script-drawings-layer';
-import type { DrawingEvent, DrawingPatch, DrawingStyle, Drawing, ToolId } from './drawings/model';
+import type {
+  DrawingEvent,
+  DrawingPatch,
+  DrawingStyle,
+  Drawing,
+  MagnetMode,
+  ToolId,
+} from './drawings/model';
 
 type AnySeries = ISeriesApi<SeriesType>;
 
@@ -55,6 +62,10 @@ interface StudyState {
   /** What the series currently show; null before the first send. */
   rendered: StudySnapshot | null;
 }
+
+/** Bars shown when a chart (re)loads, and empty slots kept right of the last one. */
+const INITIAL_BARS = 180;
+const RIGHT_PAD_BARS = 5;
 
 /** Series key of the invisible series a drawing-only script draws on. */
 const ANCHOR_ID = '__anchor';
@@ -108,7 +119,10 @@ export class LwcChart implements ChartCore {
     this.applyTheme();
     this.series = this.createSeries();
     this.drawings = new DrawingLayer(this.layerColors());
-    this.drawings.setDisplayedBars(() => this.transformed());
+    // The magnet snaps to what is drawn: Heikin Ashi values only when that's the chart type.
+    this.drawings.setDisplayedBars(() =>
+      this.kind === 'heikin-ashi' ? this.transformed() : this.bars,
+    );
     this.series.attachPrimitive(this.drawings);
     this.profile = new ProfileLayer(this.profileColors());
     this.series.attachPrimitive(this.profile);
@@ -436,8 +450,8 @@ export class LwcChart implements ChartCore {
     this.drawings.setDefaultStyle(style);
   }
 
-  setMagnet(on: boolean): void {
-    this.drawings.setMagnet(on);
+  setMagnet(mode: MagnetMode | boolean): void {
+    this.drawings.setMagnet(mode);
   }
 
   onDrawingEvent(callback: (e: DrawingEvent) => void): Unsubscribe {
@@ -550,8 +564,19 @@ export class LwcChart implements ChartCore {
     };
   }
 
+  /**
+   * Initial view: the latest bars at a readable width. Fitting a whole long history packs
+   * 1000 candles (or renko bricks) into ~1px each; older bars are a scroll away.
+   */
   fitContent(): void {
-    this.quietly(() => this.chart.timeScale().fitContent());
+    const n = this.bars.length;
+    this.quietly(() =>
+      n > INITIAL_BARS
+        ? this.chart
+            .timeScale()
+            .setVisibleLogicalRange({ from: n - INITIAL_BARS, to: n - 1 + RIGHT_PAD_BARS })
+        : this.chart.timeScale().fitContent(),
+    );
   }
 
   onNearStart(callback: () => void, threshold = 50): Unsubscribe {

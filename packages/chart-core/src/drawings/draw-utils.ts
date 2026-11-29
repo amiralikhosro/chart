@@ -21,7 +21,7 @@ export interface DrawContext {
   data: DrawingPoint[];
   rect: Rect;
   style: DrawingStyle;
-  drawing: Pick<Drawing, 'text'>;
+  drawing: Pick<Drawing, 'text' | 'options'>;
   formatPrice(price: number): string;
   /** Bars between two logical positions, for measurement labels. */
   barsBetween(a: DrawingPoint, b: DrawingPoint): number;
@@ -36,7 +36,7 @@ export interface HitContext {
   p: Px;
   rect: Rect;
   tol: number;
-  drawing: Pick<Drawing, 'text'>;
+  drawing: Pick<Drawing, 'text' | 'options'>;
   data: DrawingPoint[];
   priceToY(price: number): number | null;
 }
@@ -154,4 +154,62 @@ export function fillPolygon(ctx: CanvasRenderingContext2D, pts: readonly Px[], c
   for (const p of pts.slice(1)) ctx.lineTo(p.x, p.y);
   ctx.closePath();
   ctx.fill();
+}
+
+// ---------------------------------------------------------------- per-drawing options
+
+type WithOptions = { drawing: Pick<Drawing, 'text' | 'options'> };
+
+/** Fill for shapes: the drawing's fill color/opacity, else the line color at `alpha`. */
+export function fillOf(c: DrawContext, alpha: number): string {
+  const o = c.drawing.options;
+  return withAlpha(o?.fillColor ?? c.style.color, o?.fillOpacity ?? alpha);
+}
+
+/** Labels are on unless the drawing turned them off. */
+export function labelsOn(c: WithOptions): boolean {
+  return c.drawing.options?.showLabels !== false;
+}
+
+/** The enabled levels of a Fib/Gann tool: the drawing's own, else the tool's defaults. */
+export function levelsOf(
+  c: WithOptions,
+  defaults: readonly number[],
+): { value: number; color?: string }[] {
+  const own = c.drawing.options?.levels;
+  return own
+    ? own.filter((l) => l.enabled && Number.isFinite(l.value))
+    : defaults.map((value) => ({ value }));
+}
+
+/**
+ * Extension of a line from `a` to `b`: the tool's default (`start`, `end` = past a / past b)
+ * unless the drawing sets left/right explicitly. Left/right are on screen, so they map to
+ * start/end by which point is further left.
+ */
+export function extensionOf(
+  c: WithOptions & { pts: Px[] },
+  start: boolean,
+  end: boolean,
+): [boolean, boolean] {
+  const o = c.drawing.options;
+  if (o?.extendLeft === undefined && o?.extendRight === undefined) return [start, end];
+  const [a, b] = c.pts;
+  const aIsLeft = !a || !b || a.x <= b.x;
+  const left = o?.extendLeft ?? (aIsLeft ? start : end);
+  const right = o?.extendRight ?? (aIsLeft ? end : start);
+  return aIsLeft ? [left, right] : [right, left];
+}
+
+/** Text size and color of text-carrying tools. */
+export function textStyle(
+  c: DrawContext,
+  size = 12,
+): { font: string; color: string; size: number } {
+  const px = Math.min(48, Math.max(8, c.drawing.options?.fontSize ?? size));
+  return {
+    size: px,
+    font: `${px}px ui-sans-serif, system-ui, sans-serif`,
+    color: c.drawing.options?.textColor ?? c.style.color,
+  };
 }

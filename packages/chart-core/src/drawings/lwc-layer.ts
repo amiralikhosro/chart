@@ -19,6 +19,7 @@ import {
   type DrawingPatch,
   type DrawingPoint,
   type DrawingStyle,
+  type MagnetMode,
   type ToolId,
 } from './model';
 import { TimeMap } from './time-map';
@@ -28,7 +29,8 @@ import { BRUSH_MAX_POINTS, BRUSH_STEP } from './tools-more';
 const ANCHOR_RADIUS = 5;
 const ANCHOR_HIT = 7;
 const BODY_HIT = 5;
-const MAGNET_PX = 12;
+/** Weak magnet: how near (px) an O/H/L/C must be to attract the point. */
+const MAGNET_PX = 16;
 
 export interface LayerColors {
   up: string;
@@ -77,7 +79,11 @@ export class DrawingLayer extends PluginBase {
   private creating: Creating | null = null;
   private drag: Drag | null = null;
   private selected: string | null = null;
-  private magnet = false;
+  private magnet: MagnetMode = 'off';
+  /** Ctrl/⌘ held on the last pointer event: the magnet is inverted while it is. */
+  private invertMagnet = false;
+  /** Where the next point would land (snap target), shown while a tool is active. */
+  private hint: Px | null = null;
   private style: DrawingStyle = DEFAULT_STYLE;
   private colors: LayerColors;
   private readonly listeners = new Set<(e: DrawingEvent) => void>();
@@ -111,6 +117,21 @@ export class DrawingLayer extends PluginBase {
     on('pointermove', this.onPointerMove);
     on('pointerup', this.onPointerUp);
     on('pointercancel', this.onPointerUp);
+    on('pointerleave', () => {
+      if (this.hint) {
+        this.hint = null;
+        this.refresh();
+      }
+    });
+    // Double-click a drawing: ask the app to open its settings.
+    on('dblclick', (e) => {
+      if (this.tool) return;
+      const p = this.panePoint(e);
+      const hit = p && this.hitAt(p);
+      if (!hit) return;
+      this.select(hit.id);
+      this.emit({ type: 'settings', id: hit.id });
+    });
   }
 
   override detached(): void {
@@ -150,6 +171,7 @@ export class DrawingLayer extends PluginBase {
 
   setTool(tool: ToolId | null): void {
     this.tool = tool;
+    this.hint = null;
     this.creating = null;
     if (tool) this.select(null);
     this.refresh();
@@ -159,8 +181,14 @@ export class DrawingLayer extends PluginBase {
     this.style = style;
   }
 
-  setMagnet(on: boolean): void {
-    this.magnet = on;
+  setMagnet(mode: MagnetMode | boolean): void {
+    this.magnet = mode === true ? 'strong' : mode === false ? 'off' : mode;
+  }
+
+  /** The magnet in effect now (Ctrl/⌘ inverts it: off ↔ strong). */
+  private magnetNow(): MagnetMode {
+    if (!this.invertMagnet) return this.magnet;
+    return this.magnet === 'off' ? 'strong' : 'off';
   }
 
   setDrawings(drawings: readonly Drawing[]): void {
@@ -264,12 +292,13 @@ export class DrawingLayer extends PluginBase {
     const time = map.logicalToTime(logical);
     let price: number | null = this.series.coordinateToPrice(px.y);
     if (time === null || price === null) return null;
-    if (snap && this.magnet) {
+    const mode = this.magnetNow();
+    if (snap && mode !== 'off') {
       const i = map.barIndex(logical);
       const bar = i === null ? undefined : this.displayed()[i];
       if (bar) {
         let best: number | null = null;
-        let bestDist = MAGNET_PX;
+        let bestDist = mode === 'strong' ? Infinity : MAGNET_PX;
         for (const v of [bar.open, bar.high, bar.low, bar.close]) {
           const y = this.series.priceToCoordinate(v);
           if (y !== null && Math.abs(y - px.y) <= bestDist) {
@@ -293,7 +322,7 @@ export class DrawingLayer extends PluginBase {
   }
 
   /** Pointer position relative to the price pane, or null outside it. */
-  private panePoint(e: PointerEvent): Px | null {
+  private panePoint(e: MouseEvent): Px | null {
     const el = paneContentElement(this.series.getPane());
     if (!el) return null;
     const r = el.getBoundingClientRect();
@@ -342,6 +371,7 @@ export class DrawingLayer extends PluginBase {
 
   private onPointerDown = (e: PointerEvent): void => {
     if (!e.isPrimary || e.button !== 0 || this.drag) return;
+    this.invertMagnet = e.ctrlKey || e.metaKey;
     const p = this.panePoint(e);
     if (!p) return;
 
@@ -395,6 +425,17 @@ export class DrawingLayer extends PluginBase {
   };
 
   private onPointerMove = (e: PointerEvent): void => {
+    this.invertMagnet = e.ctrlKey || e.metaKey;
+    // With a tool active, show where a click would put the point (the magnet's pick).
+    if (this.tool && !this.creating?.stroke) {
+      const p = this.panePoint(e);
+      const point = p && this.toData(p, true);
+      const hint = point ? this.toPx(point) : null;
+      if (hint?.x !== this.hint?.x || hint?.y !== this.hint?.y) {
+        this.hint = hint;
+        if (!this.creating) this.refresh();
+      }
+    }
     const stroke = this.creating?.stroke;
     if (stroke) {
       if (e.pointerId !== stroke.pointerId) return;
@@ -587,6 +628,17 @@ export class DrawingLayer extends PluginBase {
         ctx.restore();
         if (d.id && d.id === this.selected && def.anchors !== false)
           this.drawAnchors(ctx, pts as Px[], style.color);
+      }
+      // Snap target of the active tool: a ring where the next point will land.
+      if (this.tool && this.hint) {
+        ctx.setLineDash([]);
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = this.style.color;
+        ctx.fillStyle = this.colors.anchorFill;
+        ctx.beginPath();
+        ctx.arc(this.hint.x, this.hint.y, 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
       }
       ctx.restore();
     });

@@ -7,6 +7,7 @@ import { Button } from '@repo/ui';
 import type { ToolId } from '@repo/chart-core';
 import type { Interval } from '@repo/types';
 import { exchangeOf, symbolOf } from '@/lib/format';
+import { DrawingSettings } from './drawing-settings';
 import { ProviderSwitcher } from './provider-switcher';
 import { useWorkspace } from '@/lib/store';
 import { useLayoutSync } from '@/lib/use-layout-sync';
@@ -40,6 +41,8 @@ export function Workspace() {
   const ticker = useWorkspace((s) => s.ticker);
   const interval = useWorkspace((s) => s.interval);
   const [panelOpen, setPanelOpen] = useState(false);
+  const drawingSettings = useWorkspace((s) => s.drawingSettings);
+  const setDrawingSettings = useWorkspace((s) => s.setDrawingSettings);
   const theme = useWorkspace((s) => s.theme);
   const setInterval = useWorkspace((s) => s.setInterval);
   const toggleTheme = useWorkspace((s) => s.toggleTheme);
@@ -97,7 +100,7 @@ export function Workspace() {
         <button
           type="button"
           onClick={() => setSearchOpen(true)}
-          className="flex items-center gap-2 rounded-md px-2 py-1 font-mono text-sm font-semibold hover:bg-surface-raised"
+          className="flex min-w-[9.5rem] items-center justify-between gap-2 rounded-md px-2 py-1 font-mono text-sm font-semibold hover:bg-surface-raised"
           aria-label={`Symbol ${symbolOf(ticker)} on ${exchangeOf(ticker)}, change symbol`}
         >
           {symbolOf(ticker)}
@@ -217,6 +220,9 @@ export function Workspace() {
       <StatusBar />
       <SymbolSearch />
       <Toasts />
+      {drawingSettings && (
+        <DrawingSettings id={drawingSettings} onClose={() => setDrawingSettings(null)} />
+      )}
       {alertDraft && (
         <AlertDialog
           ticker={alertDraft.ticker}

@@ -365,6 +365,88 @@ test('drawing tools: create, style, drag, delete; drawings follow the symbol acr
   expect(errors).toEqual([]);
 });
 
+test('magnet snaps to OHLC; drawing settings: style, extend, levels, coordinates, cancel', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  await mockBackend(page);
+  await page.goto('/');
+  await expect(page.getByTestId('legend')).toContainText(/O\s*\d/);
+  type Stored = {
+    id: string;
+    tool: string;
+    points: { time: number; price: number }[];
+    options?: Record<string, unknown>;
+  };
+  const stored = () =>
+    page.evaluate(
+      () =>
+        (JSON.parse(localStorage.getItem('workspace:v1') ?? '{}').state?.drawings?.[
+          'BINANCE:BTCUSDT'
+        ] ?? []) as Stored[],
+    );
+  const box = (await page.getByTestId('chart').boundingBox())!;
+  const at = (fx: number, fy: number) => [box.x + box.width * fx, box.y + box.height * fy] as const;
+
+  // Strong magnet (the default mode): points land exactly on a bar's open/high/low/close.
+  await page
+    .getByRole('button', { name: /^Magnet/ })
+    .first()
+    .click();
+  await page.getByRole('button', { name: 'Trend line' }).click();
+  for (const [fx, fy] of [
+    [0.4, 0.2],
+    [0.7, 0.8],
+  ] as const)
+    await page.mouse.click(...at(fx, fy));
+  await expect.poll(async () => (await stored()).length).toBe(1);
+  const bars = makeBars(300, HOUR, END + HOUR); // as the mocked /v1/bars serves them
+  for (const p of (await stored())[0]!.points) {
+    const b = bars.find((x) => x.time === p.time);
+    expect(b, `bar at ${p.time}`).toBeDefined();
+    expect([b!.open, b!.high, b!.low, b!.close]).toContain(p.price);
+  }
+
+  // Settings from the properties bar: extend right applies live; Cancel reverts it.
+  await page.getByRole('button', { name: 'Drawing settings' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Trend line settings' });
+  await dialog.getByRole('checkbox', { name: 'Right' }).check();
+  await expect.poll(async () => (await stored())[0]!.options?.extendRight).toBe(true);
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toBeHidden();
+  await expect.poll(async () => (await stored())[0]!.options?.extendRight).toBeUndefined();
+
+  // Again, and keep it with OK; coordinates are editable.
+  await page.getByRole('button', { name: 'Drawing settings' }).click();
+  await dialog.getByRole('checkbox', { name: 'Right' }).check();
+  await dialog.getByRole('tab', { name: 'Coordinates' }).click();
+  await dialog.getByRole('spinbutton', { name: 'Point 1 price' }).fill('123.5');
+  await dialog.getByRole('button', { name: 'OK' }).click();
+  await expect.poll(async () => (await stored())[0]!.points[0]!.price).toBe(123.5);
+  expect((await stored())[0]!.options?.extendRight).toBe(true);
+
+  // Fib levels: turn one off, add one.
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'More fibonacci tools' }).click();
+  await page.getByRole('menuitem', { name: 'Fib retracement' }).click();
+  await page.mouse.click(...at(0.2, 0.3));
+  await page.mouse.click(...at(0.35, 0.7));
+  await expect.poll(async () => (await stored()).length).toBe(2);
+  await page.getByRole('button', { name: 'Drawing settings' }).click();
+  const fib = page.getByRole('dialog', { name: 'Fib retracement settings' });
+  await fib.getByRole('tab', { name: 'Levels' }).click();
+  await fib.getByRole('checkbox', { name: 'Show level 0.5' }).uncheck();
+  await fib.getByRole('button', { name: 'Add level' }).click();
+  await fib.getByRole('button', { name: 'OK' }).click();
+  const levels = (await stored())[1]!.options?.levels as { value: number; enabled: boolean }[];
+  expect(levels.find((l) => l.value === 0.5)?.enabled).toBe(false);
+  expect(levels.at(-1)).toEqual({ value: 1.618, enabled: true });
+
+  expect(errors).toEqual([]);
+});
+
 test('more drawing tools: pitchfork, brush, callout text, drawing list and hide-all', async ({
   page,
 }) => {

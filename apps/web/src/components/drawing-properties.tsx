@@ -125,6 +125,15 @@ export function DrawingProperties() {
       </button>
       <button
         type="button"
+        aria-label="Drawing settings"
+        title="Settings (or double-click the drawing)"
+        onClick={() => useWorkspace.getState().setDrawingSettings(d.id)}
+        className={seg}
+      >
+        <ToolIcon tool="settings" />
+      </button>
+      <button
+        type="button"
         aria-label="Delete drawing"
         title="Delete (Del)"
         onClick={() => chart.deleteDrawing(d.id)}

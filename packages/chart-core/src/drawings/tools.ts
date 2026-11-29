@@ -1,4 +1,5 @@
 import {
+  FIB_LEVELS,
   channelOffset,
   clipLine,
   distToRectBorder,
@@ -8,18 +9,30 @@ import {
   rectFrom,
 } from './geometry';
 import {
+  extensionOf,
+  fillOf,
   label,
+  labelsOn,
+  levelsOf,
   line,
   pct,
   segmentTo,
   signed,
   stroke,
+  textStyle,
   withAlpha,
   type ToolDef,
   type ToolGroup,
 } from './draw-utils';
 import type { ToolId } from './model';
-import { MORE_TOOLS } from './tools-more';
+import {
+  FIB_CHANNEL_LEVELS,
+  FIB_CIRCLE_LEVELS,
+  FIB_EXTENSION_LEVELS,
+  FIB_FAN_LEVELS,
+  GANN_LEVELS,
+  MORE_TOOLS,
+} from './tools-more';
 
 export type { DrawContext, HitContext, ToolDef, ToolGroup } from './draw-utils';
 
@@ -41,7 +54,8 @@ function lineTool(
       const [a, b] = c.pts;
       if (!a || !b) return;
       stroke(c.ctx, c.style);
-      segmentTo(c, a, b, extendStart, extendEnd);
+      const [start, end] = extensionOf(c, extendStart, extendEnd);
+      segmentTo(c, a, b, start, end);
       if (arrow) {
         const angle = Math.atan2(b.y - a.y, b.x - a.x);
         const size = 6 + c.style.width * 2;
@@ -53,10 +67,12 @@ function lineTool(
         c.ctx.stroke();
       }
     },
-    hit({ pts: [a, b], p, rect, tol }) {
+    hit(h) {
+      const [a, b] = h.pts;
       if (!a || !b) return false;
-      const seg = clipLine(a, b, rect, extendStart, extendEnd);
-      return !!seg && distToSegment(p, seg[0], seg[1]) <= tol;
+      const [start, end] = extensionOf(h, extendStart, extendEnd);
+      const seg = clipLine(a, b, h.rect, start, end);
+      return !!seg && distToSegment(h.p, seg[0], seg[1]) <= h.tol;
     },
   };
 }
@@ -73,7 +89,9 @@ function rangeTool(id: ToolId, title: string, showPrice: boolean, showTime: bool
       if (!a || !b || !da || !db) return;
       const r = rectFrom(a, b);
       const up = db.price >= da.price;
-      c.ctx.fillStyle = withAlpha(up ? c.colors.up : c.colors.down, 0.15);
+      c.ctx.fillStyle = c.drawing.options?.fillColor
+        ? fillOf(c, 0.15)
+        : withAlpha(up ? c.colors.up : c.colors.down, c.drawing.options?.fillOpacity ?? 0.15);
       c.ctx.fillRect(r.left, r.top, r.right - r.left, r.bottom - r.top);
       stroke(c.ctx, { ...c.style, dash: 'solid', width: 1 });
       const midX = (r.left + r.right) / 2;
@@ -88,7 +106,7 @@ function rangeTool(id: ToolId, title: string, showPrice: boolean, showTime: bool
         );
       }
       if (showTime) parts.push(`${c.barsBetween(da, db)} bars`);
-      label(c, parts.join(' · '), midX, up ? r.top - 12 : r.bottom + 12, 'center');
+      if (labelsOn(c)) label(c, parts.join(' · '), midX, up ? r.top - 12 : r.bottom + 12, 'center');
     },
     hit: ({ pts: [a, b], p, tol }) => !!a && !!b && inRect(p, rectFrom(a, b), tol),
   };
@@ -191,7 +209,7 @@ export const TOOLS: ToolDef[] = [
       if (!a || !d) return;
       stroke(c.ctx, c.style);
       line(c.ctx, { x: c.rect.left, y: a.y }, { x: c.rect.right, y: a.y });
-      label(c, c.formatPrice(d.price), c.rect.right - 4, a.y - 10, 'right', false);
+      if (labelsOn(c)) label(c, c.formatPrice(d.price), c.rect.right - 4, a.y - 10, 'right', false);
     },
     hit: ({ pts: [a], p, tol }) => !!a && Math.abs(p.y - a.y) <= tol,
   },
@@ -206,7 +224,7 @@ export const TOOLS: ToolDef[] = [
       if (!a || !d) return;
       stroke(c.ctx, c.style);
       line(c.ctx, a, { x: c.rect.right, y: a.y });
-      label(c, c.formatPrice(d.price), a.x + 4, a.y - 10, 'left', false);
+      if (labelsOn(c)) label(c, c.formatPrice(d.price), a.x + 4, a.y - 10, 'left', false);
     },
     hit: ({ pts: [a], p, tol }) => !!a && p.x >= a.x - tol && Math.abs(p.y - a.y) <= tol,
   },
@@ -247,7 +265,7 @@ export const TOOLS: ToolDef[] = [
       const [a, b] = c.pts;
       if (!a || !b) return;
       const r = rectFrom(a, b);
-      c.ctx.fillStyle = withAlpha(c.style.color, 0.12);
+      c.ctx.fillStyle = fillOf(c, 0.12);
       c.ctx.fillRect(r.left, r.top, r.right - r.left, r.bottom - r.top);
       stroke(c.ctx, c.style);
       c.ctx.strokeRect(r.left, r.top, r.right - r.left, r.bottom - r.top);
@@ -269,7 +287,7 @@ export const TOOLS: ToolDef[] = [
       const off = channelOffset(a, b, third);
       const a2 = { x: a.x, y: a.y + off };
       const b2 = { x: b.x, y: b.y + off };
-      c.ctx.fillStyle = withAlpha(c.style.color, 0.1);
+      c.ctx.fillStyle = fillOf(c, 0.1);
       c.ctx.beginPath();
       c.ctx.moveTo(a.x, a.y);
       c.ctx.lineTo(b.x, b.y);
@@ -306,20 +324,34 @@ export const TOOLS: ToolDef[] = [
       const right = Math.max(a.x, b.x);
       stroke(c.ctx, { ...c.style, dash: 'dotted', width: 1 });
       line(c.ctx, a, b);
-      for (const { level, price } of fibPrices(da.price, db.price)) {
+      const levels = levelsOf(c, FIB_LEVELS);
+      for (const { value, color } of levels) {
+        const price = db.price + (da.price - db.price) * value;
         const y = c.priceToY(price);
         if (y === null) continue;
-        stroke(c.ctx, { ...c.style, dash: 'solid', width: 1 });
+        stroke(c.ctx, { ...c.style, color: color ?? c.style.color, dash: 'solid', width: 1 });
         line(c.ctx, { x: left, y }, { x: right, y });
-        label(c, `${level} (${c.formatPrice(price)})`, left - 4, y, 'right', false);
+        if (labelsOn(c))
+          label(c, `${value} (${c.formatPrice(price)})`, left - 4, y, 'right', false);
       }
     },
-    hit({ pts: [a, b], data: [da, db], p, tol, priceToY }) {
+    hit(h) {
+      const {
+        pts: [a, b],
+        data: [da, db],
+        p,
+        tol,
+        priceToY,
+      } = h;
       if (!a || !b || !da || !db) return false;
       const left = Math.min(a.x, b.x) - tol;
       const right = Math.max(a.x, b.x) + tol;
       if (p.x < left || p.x > right) return false;
-      return fibPrices(da.price, db.price).some(({ price }) => {
+      return fibPrices(
+        da.price,
+        db.price,
+        levelsOf(h, FIB_LEVELS).map((l) => l.value),
+      ).some(({ price }) => {
         const y = priceToY(price);
         return y !== null && Math.abs(p.y - y) <= tol;
       });
@@ -339,17 +371,23 @@ export const TOOLS: ToolDef[] = [
     draw(c) {
       const [a] = c.pts;
       if (!a) return;
+      const t = textStyle(c, 13);
       c.ctx.save();
-      c.ctx.font = '13px ui-sans-serif, system-ui, sans-serif';
+      c.ctx.font = t.font;
       c.ctx.textBaseline = 'middle';
-      c.ctx.fillStyle = c.style.color;
+      c.ctx.fillStyle = t.color;
       c.ctx.fillText(c.drawing.text || 'Text', a.x, a.y);
       c.ctx.restore();
     },
     hit({ pts: [a], p, tol, drawing }) {
       if (!a) return false;
-      const width = Math.max(4, (drawing.text || 'Text').length) * 7.2;
-      return inRect(p, { left: a.x, right: a.x + width, top: a.y - 9, bottom: a.y + 9 }, tol);
+      const size = drawing.options?.fontSize ?? 13;
+      const width = Math.max(4, (drawing.text || 'Text').length) * size * 0.56;
+      return inRect(
+        p,
+        { left: a.x, right: a.x + width, top: a.y - size * 0.7, bottom: a.y + size * 0.7 },
+        tol,
+      );
     },
   },
 ];
@@ -369,3 +407,72 @@ export const TOOL_GROUPS: { group: ToolGroup; label: string }[] = [
   { group: 'positions', label: 'Positions' },
   { group: 'annotation', label: 'Annotation' },
 ];
+
+/** Which settings a tool's drawings have (drives the drawing settings dialog). */
+export interface ToolCapabilities {
+  /** Extend left/right. */
+  extend: boolean;
+  /** Fill color and opacity. */
+  fill: boolean;
+  /** Price/level/measure labels that can be turned off. */
+  labels: boolean;
+  /** Editable text with size and color. */
+  text: boolean;
+  /** Default levels when the tool has editable levels. */
+  levels: readonly number[] | null;
+}
+
+const EXTEND = new Set<ToolId>(['trend-line', 'ray', 'extended-line', 'arrow']);
+const FILL = new Set<ToolId>([
+  'rectangle',
+  'ellipse',
+  'circle',
+  'triangle',
+  'parallel-channel',
+  'pitchfork',
+  'schiff-pitchfork',
+  'modified-schiff-pitchfork',
+  'gann-box',
+  'xabcd',
+  'head-shoulders',
+  'price-range',
+  'date-range',
+  'date-price-range',
+  'callout',
+  'price-label',
+]);
+const LABELS = new Set<ToolId>([
+  'horizontal-line',
+  'horizontal-ray',
+  'fib-retracement',
+  'fib-extension',
+  'fib-channel',
+  'fib-fan',
+  'fib-time-zone',
+  'fib-circles',
+  'gann-box',
+  'gann-fan',
+  'xabcd',
+  'abcd',
+  'price-range',
+  'date-range',
+  'date-price-range',
+]);
+const LEVELS: Partial<Record<ToolId, readonly number[]>> = {
+  'fib-retracement': FIB_LEVELS,
+  'fib-extension': FIB_EXTENSION_LEVELS,
+  'fib-channel': FIB_CHANNEL_LEVELS,
+  'fib-fan': FIB_FAN_LEVELS,
+  'fib-circles': FIB_CIRCLE_LEVELS,
+  'gann-box': GANN_LEVELS,
+};
+
+export function toolCapabilities(id: ToolId): ToolCapabilities {
+  return {
+    extend: EXTEND.has(id),
+    fill: FILL.has(id),
+    labels: LABELS.has(id),
+    text: TOOL_BY_ID.get(id)?.defaultText !== undefined,
+    levels: LEVELS[id] ?? null,
+  };
+}

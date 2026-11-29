@@ -1,14 +1,17 @@
 import { clipLine, distToSegment, inRect, rectFrom, type Px } from './geometry';
 import {
+  fillOf,
   fillPolygon,
   label,
+  labelsOn,
+  levelsOf,
   line,
   pct,
   polyline,
   rayFrom,
   signed,
   stroke,
-  withAlpha,
+  textStyle,
   type DrawContext,
   type HitContext,
   type ToolDef,
@@ -138,7 +141,7 @@ function pitchfork(id: ToolId, title: string, kind: ForkKind): ToolDef {
       fillPolygon(
         c.ctx,
         [p1, { x: p1.x + ext.x, y: p1.y + ext.y }, { x: p2.x + ext.x, y: p2.y + ext.y }, p2],
-        withAlpha(c.style.color, 0.08),
+        fillOf(c, 0.08),
       );
       rayFrom(c, f.origin, f.dir);
       rayFrom(c, p1, f.dir);
@@ -161,17 +164,35 @@ function pitchfork(id: ToolId, title: string, kind: ForkKind): ToolDef {
   };
 }
 
+/**
+ * Level labels that would sit on top of each other (a narrow box, tightly spaced levels)
+ * are skipped: only labels at least `gap` px from every one already drawn are kept.
+ */
+function spacedLabels(gap: number) {
+  const placed: number[] = [];
+  return (pos: number) => {
+    if (placed.some((q) => Math.abs(q - pos) < gap)) return false;
+    placed.push(pos);
+    return true;
+  };
+}
+
 // ---------------------------------------------------------------- fibonacci
 
 export const FIB_EXTENSION_LEVELS = [0, 0.382, 0.618, 1, 1.272, 1.618, 2, 2.618] as const;
 export const FIB_TIME_ZONES = [0, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89] as const;
-const FIB_CHANNEL_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.618] as const;
-const FIB_FAN_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786] as const;
-const FIB_CIRCLE_LEVELS = [0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.618] as const;
+export const FIB_CHANNEL_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.618] as const;
+export const FIB_FAN_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786] as const;
+export const FIB_CIRCLE_LEVELS = [0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.618] as const;
 
 /** Trend-based extension: projects the A→B move from C. */
-export function fibExtensionPrices(a: number, b: number, c: number) {
-  return FIB_EXTENSION_LEVELS.map((level) => ({ level, price: c + (b - a) * level }));
+export function fibExtensionPrices(
+  a: number,
+  b: number,
+  c: number,
+  levels: readonly number[] = FIB_EXTENSION_LEVELS,
+) {
+  return levels.map((level) => ({ level, price: c + (b - a) * level }));
 }
 
 function extensionSpan(c: { pts: Px[] }) {
@@ -194,12 +215,16 @@ const fibExtension: ToolDef = {
     polyline(c.ctx, [a, b, ...(p ? [p] : [])]);
     if (!p || !da || !db || !dp) return;
     const span = extensionSpan(c)!;
-    for (const { level, price } of fibExtensionPrices(da.price, db.price, dp.price)) {
+    const levels = levelsOf(c, FIB_EXTENSION_LEVELS);
+    const roomFor = spacedLabels(12);
+    for (const { value: level, color } of levels) {
+      const price = dp.price + (db.price - da.price) * level;
       const y = c.priceToY(price);
       if (y === null) continue;
-      stroke(c.ctx, { ...c.style, dash: 'solid', width: 1 });
+      stroke(c.ctx, { ...c.style, color: color ?? c.style.color, dash: 'solid', width: 1 });
       line(c.ctx, { x: span.left, y }, { x: span.right, y });
-      label(c, `${level} (${c.formatPrice(price)})`, span.right + 4, y, 'left', false);
+      if (labelsOn(c) && roomFor(y))
+        label(c, `${level} (${c.formatPrice(price)})`, span.right + 4, y, 'left', false);
     }
   },
   hit(h) {
@@ -210,7 +235,8 @@ const fibExtension: ToolDef = {
     const span = extensionSpan(h);
     if (!span || !da || !db || !dp || h.p.x < span.left - h.tol || h.p.x > span.right + h.tol)
       return false;
-    return fibExtensionPrices(da.price, db.price, dp.price).some(({ price }) => {
+    const levels = levelsOf(h, FIB_EXTENSION_LEVELS).map((l) => l.value);
+    return fibExtensionPrices(da.price, db.price, dp.price, levels).some(({ price }) => {
       const y = h.priceToY(price);
       return y !== null && Math.abs(h.p.y - y) <= h.tol;
     });
@@ -237,13 +263,18 @@ const fibChannel: ToolDef = {
       return;
     }
     const off = verticalOffset(a, b, p);
-    for (const level of FIB_CHANNEL_LEVELS) {
+    const roomFor = spacedLabels(12);
+    for (const { value: level, color } of levelsOf(c, FIB_CHANNEL_LEVELS)) {
       const a2 = { x: a.x, y: a.y + off * level };
       const b2 = { x: b.x, y: b.y + off * level };
-      stroke(c.ctx, { ...c.style, width: level === 0 || level === 1 ? c.style.width : 1 });
+      stroke(c.ctx, {
+        ...c.style,
+        color: color ?? c.style.color,
+        width: level === 0 || level === 1 ? c.style.width : 1,
+      });
       const seg = clipLine(a2, b2, c.rect, false, true);
       if (seg) line(c.ctx, seg[0], seg[1]);
-      label(c, String(level), a2.x - 4, a2.y, 'right', false);
+      if (labelsOn(c) && roomFor(a2.y)) label(c, String(level), a2.x - 4, a2.y, 'right', false);
     }
   },
   hit(h) {
@@ -251,9 +282,9 @@ const fibChannel: ToolDef = {
     if (!a || !b) return false;
     if (!p) return distToSegment(h.p, a, b) <= h.tol;
     const off = verticalOffset(a, b, p);
-    return FIB_CHANNEL_LEVELS.some(
-      (l) => distToRay(h, { x: a.x, y: a.y + off * l }, sub(b, a)) <= h.tol,
-    );
+    return levelsOf(h, FIB_CHANNEL_LEVELS)
+      .map((l) => l.value)
+      .some((l) => distToRay(h, { x: a.x, y: a.y + off * l }, sub(b, a)) <= h.tol);
   },
 };
 
@@ -265,11 +296,17 @@ const fibFan: ToolDef = {
   draw(c) {
     const [a, b] = c.pts;
     if (!a || !b) return;
-    for (const level of FIB_FAN_LEVELS) {
+    const roomFor = spacedLabels(12);
+    for (const { value: level, color } of levelsOf(c, FIB_FAN_LEVELS)) {
       const target = { x: b.x, y: b.y + (a.y - b.y) * level };
-      stroke(c.ctx, { ...c.style, width: level === 0 ? c.style.width : 1 });
+      stroke(c.ctx, {
+        ...c.style,
+        color: color ?? c.style.color,
+        width: level === 0 ? c.style.width : 1,
+      });
       rayFrom(c, a, sub(target, a));
-      label(c, String(level), b.x + 4, target.y, 'left', false);
+      if (labelsOn(c) && roomFor(target.y))
+        label(c, String(level), b.x + 4, target.y, 'left', false);
     }
     c.ctx.setLineDash([2, 3]);
     c.ctx.lineWidth = 1;
@@ -278,9 +315,9 @@ const fibFan: ToolDef = {
   hit(h) {
     const [a, b] = h.pts;
     if (!a || !b) return false;
-    return FIB_FAN_LEVELS.some(
-      (l) => distToRay(h, a, { x: b.x - a.x, y: (a.y - b.y) * l + b.y - a.y }) <= h.tol,
-    );
+    return levelsOf(h, FIB_FAN_LEVELS)
+      .map((l) => l.value)
+      .some((l) => distToRay(h, a, { x: b.x - a.x, y: (a.y - b.y) * l + b.y - a.y }) <= h.tol);
   },
 };
 
@@ -307,7 +344,7 @@ const fibTimeZone: ToolDef = {
       if (x < c.rect.left - 1 || x > c.rect.right + 1) continue;
       stroke(c.ctx, { ...c.style, width: n === 0 ? c.style.width : 1 });
       line(c.ctx, { x, y: c.rect.top }, { x, y: c.rect.bottom });
-      label(c, String(n), x + 3, c.rect.top + 10, 'left', false);
+      if (labelsOn(c)) label(c, String(n), x + 3, c.rect.top + 10, 'left', false);
     }
   },
   hit(h) {
@@ -331,11 +368,17 @@ const fibCircles: ToolDef = {
     const [a, b] = c.pts;
     if (!a || !b) return;
     const { rx, ry } = circleRadii(a, b);
-    for (const level of FIB_CIRCLE_LEVELS) {
-      stroke(c.ctx, { ...c.style, width: level === 1 ? c.style.width : 1 });
+    const roomFor = spacedLabels(20);
+    for (const { value: level, color } of levelsOf(c, FIB_CIRCLE_LEVELS)) {
+      stroke(c.ctx, {
+        ...c.style,
+        color: color ?? c.style.color,
+        width: level === 1 ? c.style.width : 1,
+      });
       ellipse(c.ctx, a, rx * level, ry * level);
       c.ctx.stroke();
-      label(c, String(level), a.x + rx * level + 3, a.y, 'left', false);
+      if (labelsOn(c) && roomFor(a.x + rx * level))
+        label(c, String(level), a.x + rx * level + 3, a.y, 'left', false);
     }
     c.ctx.setLineDash([2, 3]);
     c.ctx.lineWidth = 1;
@@ -345,7 +388,9 @@ const fibCircles: ToolDef = {
     const [a, b] = h.pts;
     if (!a || !b) return false;
     const { rx, ry } = circleRadii(a, b);
-    return FIB_CIRCLE_LEVELS.some((l) => nearEllipse(h.p, a, rx * l, ry * l, h.tol));
+    return levelsOf(h, FIB_CIRCLE_LEVELS).some(({ value: l }) =>
+      nearEllipse(h.p, a, rx * l, ry * l, h.tol),
+    );
   },
 };
 
@@ -365,16 +410,22 @@ const gannBox: ToolDef = {
     const [a, b] = c.pts;
     if (!a || !b) return;
     const r = rectFrom(a, b);
-    c.ctx.fillStyle = withAlpha(c.style.color, 0.06);
+    c.ctx.fillStyle = fillOf(c, 0.06);
     c.ctx.fillRect(r.left, r.top, r.right - r.left, r.bottom - r.top);
-    for (const level of GANN_LEVELS) {
+    const roomX = spacedLabels(22);
+    const roomY = spacedLabels(12);
+    for (const { value: level, color } of levelsOf(c, GANN_LEVELS)) {
       const x = a.x + (b.x - a.x) * level;
       const y = a.y + (b.y - a.y) * level;
-      stroke(c.ctx, { ...c.style, width: level === 0 || level === 1 ? c.style.width : 1 });
+      stroke(c.ctx, {
+        ...c.style,
+        color: color ?? c.style.color,
+        width: level === 0 || level === 1 ? c.style.width : 1,
+      });
       line(c.ctx, { x, y: r.top }, { x, y: r.bottom });
       line(c.ctx, { x: r.left, y }, { x: r.right, y });
-      label(c, String(level), x, r.top - 8, 'center', false);
-      label(c, String(level), r.left - 4, y, 'right', false);
+      if (labelsOn(c) && roomX(x)) label(c, String(level), x, r.top - 8, 'center', false);
+      if (labelsOn(c) && roomY(y)) label(c, String(level), r.left - 4, y, 'right', false);
     }
     c.ctx.setLineDash([2, 3]);
     c.ctx.lineWidth = 1;
@@ -399,7 +450,7 @@ const gannFan: ToolDef = {
       // r > 1: steeper (more price per bar) — reach B's price sooner.
       const dir = r >= 1 ? { x: dx / r, y: dy } : { x: dx, y: dy * r };
       rayFrom(c, a, dir);
-      label(c, gannName(r), a.x + dir.x + 3, a.y + dir.y, 'left', false);
+      if (labelsOn(c)) label(c, gannName(r), a.x + dir.x + 3, a.y + dir.y, 'left', false);
     }
   },
   hit(h) {
@@ -453,7 +504,7 @@ function waveTool(
       const { pts, data } = c;
       for (const [i, j, k] of opts.fills ?? []) {
         const tri = [pts[i], pts[j], pts[k]];
-        if (tri.every(Boolean)) fillPolygon(c.ctx, tri as Px[], withAlpha(c.style.color, 0.12));
+        if (tri.every(Boolean)) fillPolygon(c.ctx, tri as Px[], fillOf(c, 0.12));
       }
       stroke(c.ctx, c.style);
       polyline(c.ctx, pts);
@@ -476,7 +527,8 @@ function waveTool(
         stroke(c.ctx, { ...c.style, width: 1, dash: 'dashed' });
         line(c.ctx, a, b);
         const m = mid(a, b);
-        label(c, ratio(n1.price - n0.price, d1.price - d0.price), m.x, m.y, 'center');
+        if (labelsOn(c))
+          label(c, ratio(n1.price - n0.price, d1.price - d0.price), m.x, m.y, 'center');
       }
       pointLabels(c, names);
     },
@@ -499,7 +551,7 @@ const ellipseTool: ToolDef = {
     const r = rectFrom(a, b);
     const centre = mid(a, b);
     ellipse(c.ctx, centre, (r.right - r.left) / 2, (r.bottom - r.top) / 2);
-    c.ctx.fillStyle = withAlpha(c.style.color, 0.12);
+    c.ctx.fillStyle = fillOf(c, 0.12);
     c.ctx.fill();
     stroke(c.ctx, c.style);
     c.ctx.stroke();
@@ -525,7 +577,7 @@ const circleTool: ToolDef = {
     if (!a || !b) return;
     const r = Math.hypot(b.x - a.x, b.y - a.y);
     ellipse(c.ctx, a, r, r);
-    c.ctx.fillStyle = withAlpha(c.style.color, 0.12);
+    c.ctx.fillStyle = fillOf(c, 0.12);
     c.ctx.fill();
     stroke(c.ctx, c.style);
     c.ctx.stroke();
@@ -541,7 +593,7 @@ const triangleTool: ToolDef = {
   clicks: 3,
   draw(c) {
     const { pts } = c;
-    if (pts.length === 3) fillPolygon(c.ctx, pts, withAlpha(c.style.color, 0.12));
+    if (pts.length === 3) fillPolygon(c.ctx, pts, fillOf(c, 0.12));
     stroke(c.ctx, c.style);
     polyline(c.ctx, pts.length === 3 ? [...pts, pts[0]!] : pts);
   },
@@ -581,21 +633,24 @@ const brush: ToolDef = {
 
 function textBox(c: DrawContext, text: string, at: Px, align: 'center' | 'left' = 'center') {
   const { ctx } = c;
+  const t = textStyle(c, 12);
+  const h = t.size + 10;
   ctx.save();
   ctx.setLineDash([]);
-  ctx.font = '12px ui-sans-serif, system-ui, sans-serif';
+  ctx.font = t.font;
   const w = ctx.measureText(text).width + 12;
   const left = align === 'center' ? at.x - w / 2 : at.x;
-  ctx.fillStyle = c.style.color;
+  // The box takes the drawing (or fill) color; the text color option colors the text.
+  ctx.fillStyle = c.drawing.options?.fillColor ?? c.style.color;
   ctx.beginPath();
-  ctx.roundRect(left, at.y - 11, w, 22, 4);
+  ctx.roundRect(left, at.y - h / 2, w, h, 4);
   ctx.fill();
-  ctx.fillStyle = '#fff';
+  ctx.fillStyle = c.drawing.options?.textColor ?? '#fff';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   ctx.fillText(text, left + 6, at.y);
   ctx.restore();
-  return { left, right: left + w, top: at.y - 11, bottom: at.y + 11 };
+  return { left, right: left + w, top: at.y - h / 2, bottom: at.y + h / 2 };
 }
 
 const textWidth = (text: string) => text.length * 6.8 + 12;

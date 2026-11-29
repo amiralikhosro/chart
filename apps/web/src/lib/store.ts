@@ -146,6 +146,9 @@ export interface WorkspaceState {
   drawings: Record<string, Drawing[]>;
   drawingStyle: DrawingStyle;
   magnet: boolean;
+  /** How the magnet snaps when on. */
+  magnetMode: 'weak' | 'strong';
+  setMagnetMode: (mode: 'weak' | 'strong') => void;
   /** Not persisted: the active tool, the selected drawing and the active chart's core. */
   activeTool: ToolId | null;
   selectedDrawing: string | null;
@@ -202,6 +205,9 @@ export interface WorkspaceState {
   toggleMagnet: () => void;
   setActiveTool: (tool: ToolId | null) => void;
   setSelectedDrawing: (id: string | null) => void;
+  /** Drawing whose settings dialog is open (not persisted). */
+  drawingSettings: string | null;
+  setDrawingSettings: (id: string | null) => void;
   /** Registers a chart's core; `chart` follows the active one. */
   registerChart: (id: string, core: ChartCore | null) => void;
 }
@@ -262,6 +268,7 @@ export const useWorkspace = create<WorkspaceState>()(
       drawings: {},
       drawingStyle: DEFAULT_STYLE,
       magnet: false,
+      magnetMode: 'strong',
       activeTool: null,
       selectedDrawing: null,
       hydrated: false,
@@ -287,6 +294,7 @@ export const useWorkspace = create<WorkspaceState>()(
           ),
           drawingStyle: l.drawingStyle,
           magnet: l.magnet,
+          magnetMode: l.magnetMode,
           selectedDrawing: null,
           activeTool: null,
           layoutRevision: s.layoutRevision + 1,
@@ -389,8 +397,11 @@ export const useWorkspace = create<WorkspaceState>()(
         }),
       setDrawingStyle: (drawingStyle) => set({ drawingStyle }),
       toggleMagnet: () => set((s) => ({ magnet: !s.magnet })),
+      setMagnetMode: (magnetMode) => set({ magnetMode, magnet: true }),
       setActiveTool: (activeTool) => set({ activeTool }),
       setSelectedDrawing: (selectedDrawing) => set({ selectedDrawing }),
+      drawingSettings: null,
+      setDrawingSettings: (drawingSettings) => set({ drawingSettings }),
       registerChart: (id, core) => {
         if (core) cores.set(id, core);
         else cores.delete(id);
@@ -451,6 +462,7 @@ export const useWorkspace = create<WorkspaceState>()(
         drawings: s.drawings,
         drawingStyle: s.drawingStyle,
         magnet: s.magnet,
+        magnetMode: s.magnetMode,
         layout: s.layout,
       }),
     },
@@ -471,6 +483,7 @@ export function layoutStateOf(s: WorkspaceState): LayoutState {
     drawings: s.drawings,
     drawingStyle: s.drawingStyle,
     magnet: s.magnet,
+    magnetMode: s.magnetMode,
   };
 }
 
@@ -487,4 +500,5 @@ export const DEFAULT_LAYOUT_STATE: LayoutState = {
   drawings: {},
   drawingStyle: DEFAULT_STYLE,
   magnet: false,
+  magnetMode: 'strong',
 };

@@ -138,7 +138,8 @@ class LayoutSync {
         s.activeWatchlist !== prev.activeWatchlist ||
         s.drawings !== prev.drawings ||
         s.drawingStyle !== prev.drawingStyle ||
-        s.magnet !== prev.magnet
+        s.magnet !== prev.magnet ||
+        s.magnetMode !== prev.magnetMode
       ) {
         this.schedule(AUTOSAVE_MS);
       }
