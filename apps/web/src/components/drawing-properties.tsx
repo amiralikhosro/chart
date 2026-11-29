@@ -2,6 +2,7 @@
 
 import { TOOLS, type DrawingStyle } from '@repo/chart-core';
 import { lineFromDrawing } from '@/lib/drawing-alerts';
+import { patchDrawings } from '@/lib/drawing-actions';
 import { useWorkspace } from '@/lib/store';
 import { ToolIcon } from './tool-icons';
 
@@ -9,14 +10,23 @@ export const DRAWING_COLORS = ['#2f8cf0', '#f0b429', '#e5484d', '#30a46c', '#a85
 
 /** Floating bar for the selected drawing: color, width, dash, text, lock, delete. */
 export function DrawingProperties() {
-  const { chart, ticker, drawings, selectedDrawing, setDrawingStyle, setAlertDraft } =
-    useWorkspace();
+  const {
+    chart,
+    ticker,
+    drawings,
+    selectedDrawing,
+    selectedDrawings,
+    setDrawingStyle,
+    setAlertDraft,
+  } = useWorkspace();
+  const many = selectedDrawings.length > 1;
   const d = selectedDrawing ? drawings[ticker]?.find((x) => x.id === selectedDrawing) : undefined;
   if (!chart || !d) return null;
 
   const setStyle = (patch: Partial<DrawingStyle>) => {
     const style = { ...d.style, ...patch };
-    chart.updateDrawing(d.id, { style });
+    if (many) patchDrawings(selectedDrawings, (x) => ({ style: { ...x.style, ...patch } }));
+    else chart.updateDrawing(d.id, { style });
     setDrawingStyle(style); // next drawings use the last style
   };
 
@@ -30,6 +40,14 @@ export function DrawingProperties() {
       // Bottom of the chart, clear of the legend; on phones it spans the chart and scrolls.
       className="absolute bottom-9 left-1/2 z-20 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-1 overflow-x-auto rounded-lg border border-border bg-surface px-2 py-1 shadow-lg"
     >
+      {many && (
+        <span
+          className="whitespace-nowrap px-1 text-xs text-fg-muted"
+          data-testid="selection-count"
+        >
+          {selectedDrawings.length} selected
+        </span>
+      )}
       {DRAWING_COLORS.map((c) => (
         <button
           key={c}
@@ -135,7 +153,11 @@ export function DrawingProperties() {
       <button
         type="button"
         aria-pressed={!!d.locked}
-        onClick={() => chart.updateDrawing(d.id, { locked: !d.locked })}
+        onClick={() =>
+          many
+            ? patchDrawings(selectedDrawings, () => ({ locked: !d.locked }))
+            : chart.updateDrawing(d.id, { locked: !d.locked })
+        }
         className={`${seg} ${d.locked ? 'text-accent' : ''}`}
       >
         {d.locked ? 'Locked' : 'Lock'}
@@ -151,9 +173,9 @@ export function DrawingProperties() {
       </button>
       <button
         type="button"
-        aria-label="Delete drawing"
+        aria-label={many ? 'Delete selected drawings' : 'Delete drawing'}
         title="Delete (Del)"
-        onClick={() => chart.deleteDrawing(d.id)}
+        onClick={() => chart.deleteSelectedDrawings()}
         className={`${seg} hover:text-down`}
       >
         <ToolIcon tool="trash" />

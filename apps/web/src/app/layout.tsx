@@ -5,6 +5,7 @@ import { Providers } from './providers';
 import './globals.css';
 
 export const metadata: Metadata = {
+  // The chart page's tab follows the selected symbol and live price (useDocumentTitle).
   title: 'Charting Platform',
   description: 'Real-time charts, indicators and market analysis.',
 };

@@ -216,6 +216,11 @@ export interface ChartCore {
   selectedDrawing(): string | null;
   /** Select a drawing (emits a 'select' event); null clears the selection. */
   selectDrawing(id: string | null): void;
+  /** Every selected drawing (Shift-click / Shift-drag box / select all), primary first. */
+  selectedDrawings(): string[];
+  selectAllDrawings(): void;
+  /** Delete the selected drawings (locked ones stay), as one change. */
+  deleteSelectedDrawings(): void;
   setDrawingStyle(style: DrawingStyle): void;
   /** Magnet for drawing points (`true` = strong, `false` = off). */
   setMagnet(mode: MagnetMode | boolean): void;

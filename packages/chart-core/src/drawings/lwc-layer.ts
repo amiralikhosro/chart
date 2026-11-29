@@ -52,6 +52,8 @@ interface Creating {
 
 interface Drag {
   id: string;
+  /** Other selected drawings moved along with a body drag (their points at the start). */
+  group: { id: string; original: DrawingPoint[] }[];
   /** Anchor index, or null when moving the whole drawing. */
   anchor: number | null;
   pointerId: number;
@@ -81,6 +83,10 @@ export class DrawingLayer extends PluginBase {
   private creating: Creating | null = null;
   private drag: Drag | null = null;
   private selected: string | null = null;
+  /** Selected besides the primary (Shift-click, box, select all). */
+  private extra = new Set<string>();
+  /** Shift-drag on empty space: the selection box being drawn (pane px). */
+  private box: { pointerId: number; from: Px; to: Px } | null = null;
   private magnet: MagnetMode = 'off';
   /** Ctrl/⌘ held on the last pointer event: the magnet is inverted while it is. */
   private invertMagnet = false;
@@ -139,7 +145,8 @@ export class DrawingLayer extends PluginBase {
         return;
       }
       const hit = this.tool ? null : this.hitAt(p);
-      if (hit) this.select(hit.id);
+      // Keep a multi-selection the drawing belongs to (the menu then acts on all of it).
+      if (hit && !this.selectedIds().includes(hit.id)) this.select(hit.id);
       const at = this.toData(p, false);
       this.emit({
         type: 'context',
@@ -359,6 +366,7 @@ export class DrawingLayer extends PluginBase {
     this.drawings = drawings.map((d) => ({ ...d, points: [...d.points] }));
     this.creating = null;
     this.drag = null;
+    for (const id of this.extra) if (!this.drawings.some((d) => d.id === id)) this.extra.delete(id);
     if (this.selected && !this.drawings.some((d) => d.id === this.selected)) this.select(null);
     this.refresh();
   }
@@ -378,7 +386,30 @@ export class DrawingLayer extends PluginBase {
     const before = this.drawings.length;
     this.drawings = this.drawings.filter((d) => d.id !== id);
     if (this.drawings.length === before) return;
+    this.extra.delete(id);
     if (this.selected === id) this.select(null);
+    this.changed();
+  }
+
+  /** Every selected drawing, primary first. */
+  selectedIds(): string[] {
+    return this.selected ? [this.selected, ...this.extra] : [];
+  }
+
+  /** Select every visible drawing (Ctrl/⌘+A). */
+  selectAll(): void {
+    const ids = this.drawings.filter((d) => this.shown(d)).map((d) => d.id);
+    this.setSelection(ids);
+  }
+
+  /** Delete every selected drawing that isn't locked, as one change. */
+  removeSelected(): void {
+    const ids = new Set(this.selectedIds());
+    const keep = this.drawings.filter((d) => !ids.has(d.id) || d.locked);
+    if (keep.length === this.drawings.length) return;
+    this.drawings = keep;
+    this.extra.clear();
+    this.select(null);
     this.changed();
   }
 
@@ -510,6 +541,17 @@ export class DrawingLayer extends PluginBase {
       : null;
   }
 
+  /** A press inside the chart's plot area but in a pane other than the price series'. */
+  private outsidePricePane(e: PointerEvent): boolean {
+    const el = paneContentElement(this.series.getPane());
+    const chartEl = this.chart.chartElement();
+    if (!el) return false;
+    const c = chartEl.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    const inPlot = e.clientX >= c.left && e.clientX <= c.left + this.chart.timeScale().width();
+    return inPlot && (e.clientY > r.bottom || e.clientY < r.top) && e.clientY < c.bottom - 28;
+  }
+
   // ------------------------------------------------------------ hit testing
 
   private hitAt(p: Px): { id: string; anchor: number | null } | null {
@@ -551,7 +593,12 @@ export class DrawingLayer extends PluginBase {
     if (!e.isPrimary || e.button !== 0 || this.drag) return;
     this.invertMagnet = e.ctrlKey || e.metaKey;
     const p = this.panePoint(e);
-    if (!p) return;
+    if (!p) {
+      // Points are prices: a press in another pane (volume, indicators) can't place one.
+      if (this.tool && this.outsidePricePane(e))
+        this.emit({ type: 'notice', message: 'Place drawing points on the price chart' });
+      return;
+    }
 
     if (this.tool) {
       const point = this.toData(p, true);
@@ -581,10 +628,29 @@ export class DrawingLayer extends PluginBase {
 
     const hit = this.hitAt(p);
     if (!hit) {
+      if (e.shiftKey) {
+        // Shift-drag on empty space: a selection box.
+        this.suspendChart();
+        this.chart.chartElement().setPointerCapture?.(e.pointerId);
+        this.box = { pointerId: e.pointerId, from: p, to: p };
+        return;
+      }
       if (this.selected) this.select(null);
       return;
     }
-    this.select(hit.id);
+    if (e.shiftKey) {
+      this.toggleSelected(hit.id);
+      return;
+    }
+    // A press on a drawing that is part of a multi-selection keeps the selection (to move
+    // all of them); otherwise it selects just that drawing.
+    const inGroup = this.extra.size > 0 && this.selectedIds().includes(hit.id);
+    if (inGroup && hit.id !== this.selected) {
+      this.extra.delete(hit.id);
+      if (this.selected) this.extra.add(this.selected);
+      this.selected = hit.id;
+      this.emitSelect();
+    } else if (!inGroup) this.setSelection([hit.id]);
     const d = this.drawings.find((x) => x.id === hit.id)!;
     if (d.locked) return;
     const logical = this.chart.timeScale().coordinateToLogical(p.x);
@@ -599,6 +665,12 @@ export class DrawingLayer extends PluginBase {
       startLogical: logical,
       startPrice: price,
       original: d.points.map((q) => ({ ...q })),
+      group:
+        hit.anchor === null
+          ? this.drawings
+              .filter((x) => this.extra.has(x.id) && !x.locked)
+              .map((x) => ({ id: x.id, original: x.points.map((q) => ({ ...q })) }))
+          : [],
       moved: false,
     };
   };
@@ -636,6 +708,14 @@ export class DrawingLayer extends PluginBase {
       }
       return;
     }
+    if (this.box && e.pointerId === this.box.pointerId) {
+      const p = this.panePoint(e);
+      if (p) {
+        this.box.to = p;
+        this.refresh();
+      }
+      return;
+    }
     const drag = this.drag;
     if (!drag || e.pointerId !== drag.pointerId) return;
     const el = paneContentElement(this.series.getPane());
@@ -660,12 +740,18 @@ export class DrawingLayer extends PluginBase {
       const dl = Math.round(logical - drag.startLogical);
       const dp = price - drag.startPrice;
       const map = this.timeMap();
-      points = drag.original.map((q) => {
-        const l = map.timeToLogical(q.time);
-        // Keep each point's offset within its slot (brush samples lie between bars).
-        const time = l === null ? q.time : (map.logicalToTime(l + dl) ?? q.time);
-        return { time, price: q.price + dp };
-      });
+      const shift = (orig: DrawingPoint[]) =>
+        orig.map((q) => {
+          const l = map.timeToLogical(q.time);
+          // Keep each point's offset within its slot (brush samples lie between bars).
+          const time = l === null ? q.time : (map.logicalToTime(l + dl) ?? q.time);
+          return { time, price: q.price + dp };
+        });
+      points = shift(drag.original);
+      for (const g of drag.group) {
+        const k = this.drawings.findIndex((x) => x.id === g.id);
+        if (k >= 0) this.drawings[k] = { ...this.drawings[k]!, points: shift(g.original) };
+      }
     }
     this.drawings[i] = { ...d, points };
     drag.moved = true;
@@ -673,6 +759,33 @@ export class DrawingLayer extends PluginBase {
   };
 
   private onPointerUp = (e: PointerEvent): void => {
+    const box = this.box;
+    if (box && e.pointerId === box.pointerId) {
+      this.chart.chartElement().releasePointerCapture?.(e.pointerId);
+      this.box = null;
+      this.resumeChart();
+      const x0 = Math.min(box.from.x, box.to.x);
+      const x1 = Math.max(box.from.x, box.to.x);
+      const y0 = Math.min(box.from.y, box.to.y);
+      const y1 = Math.max(box.from.y, box.to.y);
+      if (x1 - x0 < 3 && y1 - y0 < 3) {
+        this.refresh();
+        return; // a plain Shift-click on empty space
+      }
+      // Drawings with any point inside the box join the selection.
+      const inside = this.drawings
+        .filter((d) => this.shown(d))
+        .filter((d) =>
+          d.points.some((q) => {
+            const px = this.toPx(q);
+            return px !== null && px.x >= x0 && px.x <= x1 && px.y >= y0 && px.y <= y1;
+          }),
+        )
+        .map((d) => d.id);
+      this.setSelection([...new Set([...this.selectedIds(), ...inside])]);
+      this.refresh();
+      return;
+    }
     if (this.drag && e.pointerId === this.drag.pointerId) {
       const moved = this.drag.moved;
       this.chart.chartElement().releasePointerCapture?.(e.pointerId);
@@ -747,10 +860,29 @@ export class DrawingLayer extends PluginBase {
 
   // ------------------------------------------------------------ events
 
+  /** Single selection (null clears everything). */
   private select(id: string | null): void {
-    if (this.selected === id) return;
+    if (this.selected === id && this.extra.size === 0) return;
     this.selected = id;
-    this.emit({ type: 'select', id });
+    this.extra.clear();
+    this.emitSelect();
+  }
+
+  /** Replace the selection; the first id is the primary. */
+  private setSelection(ids: string[]): void {
+    this.selected = ids[0] ?? null;
+    this.extra = new Set(ids.slice(1));
+    this.emitSelect();
+  }
+
+  /** Shift-click: add a drawing to the selection, or take it out. */
+  private toggleSelected(id: string): void {
+    const ids = this.selectedIds();
+    this.setSelection(ids.includes(id) ? ids.filter((x) => x !== id) : [id, ...ids]);
+  }
+
+  private emitSelect(): void {
+    this.emit({ type: 'select', id: this.selected, ids: this.selectedIds() });
     this.refresh();
   }
 
@@ -825,8 +957,24 @@ export class DrawingLayer extends PluginBase {
         ctx.restore();
         if (d.text && def.defaultText === undefined)
           this.drawNote(ctx, pts as Px[], d.text, style, d.options, rect);
-        if (d.id && d.id === this.selected && def.anchors !== false)
+        if (d.id && (d.id === this.selected || this.extra.has(d.id)) && def.anchors !== false)
           this.drawAnchors(ctx, pts as Px[], style.color);
+      }
+      // Shift-drag selection box.
+      if (this.box) {
+        const { from, to } = this.box;
+        ctx.save();
+        ctx.setLineDash([4, 3]);
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = this.colors.text;
+        ctx.fillStyle = 'rgba(128, 160, 255, 0.08)';
+        const x = Math.min(from.x, to.x);
+        const y = Math.min(from.y, to.y);
+        const w = Math.abs(to.x - from.x);
+        const h = Math.abs(to.y - from.y);
+        ctx.fillRect(x, y, w, h);
+        ctx.strokeRect(x + 0.5, y + 0.5, w, h);
+        ctx.restore();
       }
       // While placing a point: change from the first point, next to the pointer.
       const c = this.creating;

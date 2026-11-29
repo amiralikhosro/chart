@@ -82,7 +82,13 @@ export function ChartContextMenu({
       {d && chart
         ? [
             item('Settings…', () => s.setDrawingSettings(d.id), { hint: 'Double-click' }),
-            item('Clone', () => cloneDrawing(d.id), { hint: 'Ctrl+D' }),
+            item(
+              'Clone',
+              () => cloneDrawing(s.selectedDrawings.length ? s.selectedDrawings : d.id),
+              {
+                hint: 'Ctrl+D',
+              },
+            ),
             sep('a'),
             item(d.locked ? 'Unlock' : 'Lock', () =>
               chart.updateDrawing(d.id, { locked: !d.locked }),
@@ -91,7 +97,13 @@ export function ChartContextMenu({
             item('Bring to front', () => moveDrawing(d.id, 'front')),
             item('Send to back', () => moveDrawing(d.id, 'back')),
             sep('b'),
-            item('Delete', () => chart.deleteDrawing(d.id), { danger: true, hint: 'Del' }),
+            item(
+              s.selectedDrawings.length > 1
+                ? `Delete ${s.selectedDrawings.length} drawings`
+                : 'Delete',
+              () => chart.deleteSelectedDrawings(),
+              { danger: true, hint: 'Del' },
+            ),
           ]
         : [
             ...(price !== null && menu.time !== null

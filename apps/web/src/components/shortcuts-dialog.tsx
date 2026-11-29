@@ -11,7 +11,10 @@ const mod =
 const GENERAL: [string, string][] = [
   ['Search symbol', `${mod}K, or just start typing`],
   ['Undo / redo drawing changes', `${mod}Z / ${mod}Y`],
-  ['Delete the selected drawing', 'Del'],
+  ['Delete the selected drawings', 'Del'],
+  ['Add / remove a drawing from the selection', 'Shift+click'],
+  ['Select drawings in an area', 'Shift+drag on the chart'],
+  ['Select all drawings', `${mod}A`],
   ['Copy / paste / duplicate a drawing', `${mod}C / ${mod}V / ${mod}D`],
   ['Cancel drawing / deselect', 'Esc'],
   ['Drawing settings', 'Double-click the drawing'],

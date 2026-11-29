@@ -163,6 +163,8 @@ export interface WorkspaceState {
   /** Not persisted: the active tool, the selected drawing and the active chart's core. */
   activeTool: ToolId | null;
   selectedDrawing: string | null;
+  /** Every selected drawing on the active chart, primary first (not persisted). */
+  selectedDrawings: string[];
   chart: ChartCore | null;
   /** True once persisted state has been loaded (see Workspace). */
   hydrated: boolean;
@@ -215,7 +217,7 @@ export interface WorkspaceState {
   setDrawingStyle: (style: DrawingStyle) => void;
   toggleMagnet: () => void;
   setActiveTool: (tool: ToolId | null) => void;
-  setSelectedDrawing: (id: string | null) => void;
+  setSelectedDrawing: (id: string | null, ids?: string[]) => void;
   /** Open right-click menu on the active chart (not persisted). */
   contextMenu: ContextMenuState | null;
   setContextMenu: (menu: ContextMenuState | null) => void;
@@ -291,6 +293,7 @@ export const useWorkspace = create<WorkspaceState>()(
       setSeriesSettingsOpen: (seriesSettingsOpen) => set({ seriesSettingsOpen }),
       activeTool: null,
       selectedDrawing: null,
+      selectedDrawings: [],
       hydrated: false,
       layoutRevision: 0,
       layout: null,
@@ -316,6 +319,7 @@ export const useWorkspace = create<WorkspaceState>()(
           magnet: l.magnet,
           magnetMode: l.magnetMode,
           selectedDrawing: null,
+          selectedDrawings: [],
           activeTool: null,
           layoutRevision: s.layoutRevision + 1,
         })),
@@ -323,7 +327,12 @@ export const useWorkspace = create<WorkspaceState>()(
         set((s) =>
           s.activeChart === id
             ? s
-            : { ...withCharts(s.charts, id), selectedDrawing: null, activeTool: null },
+            : {
+                ...withCharts(s.charts, id),
+                selectedDrawing: null,
+                selectedDrawings: [],
+                activeTool: null,
+              },
         ),
       setGrid: (grid) =>
         set((s) => {
@@ -419,7 +428,11 @@ export const useWorkspace = create<WorkspaceState>()(
       toggleMagnet: () => set((s) => ({ magnet: !s.magnet })),
       setMagnetMode: (magnetMode) => set({ magnetMode, magnet: true }),
       setActiveTool: (activeTool) => set({ activeTool }),
-      setSelectedDrawing: (selectedDrawing) => set({ selectedDrawing }),
+      setSelectedDrawing: (selectedDrawing, ids) =>
+        set({
+          selectedDrawing,
+          selectedDrawings: ids ?? (selectedDrawing ? [selectedDrawing] : []),
+        }),
       drawingSettings: null,
       contextMenu: null,
       setContextMenu: (contextMenu) => set({ contextMenu }),

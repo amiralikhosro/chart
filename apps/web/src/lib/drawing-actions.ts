@@ -33,34 +33,42 @@ function offsetCopy(d: Drawing): Drawing {
   };
 }
 
-/** A copy of a drawing, on top and selected, just below the original. */
-export function cloneDrawing(id: string) {
-  const d = current().find((x) => x.id === id);
-  if (d) paste(d);
+/** Copies of drawings, on top, just below the originals; the first copy is selected. */
+export function cloneDrawing(id: string | string[]) {
+  const ids = new Set(Array.isArray(id) ? id : [id]);
+  const list = current().filter((x) => ids.has(x.id));
+  if (list.length) paste(list);
 }
 
-let clipboard: Drawing | null = null;
+let clipboard: Drawing[] = [];
 
-/** Ctrl/⌘+C on a selected drawing (kept in memory; pastes onto any symbol). */
-export function copyDrawing(id: string): boolean {
-  const d = current().find((x) => x.id === id);
-  if (!d) return false;
-  clipboard = structuredClone(d);
+/** Ctrl/⌘+C on the selected drawings (kept in memory; pastes onto any symbol). */
+export function copyDrawing(id: string | string[]): boolean {
+  const ids = new Set(Array.isArray(id) ? id : [id]);
+  const list = current().filter((x) => ids.has(x.id));
+  if (!list.length) return false;
+  clipboard = structuredClone(list);
   return true;
 }
 
-/** Ctrl/⌘+V: a copy of the copied drawing on the active symbol. */
+/** Ctrl/⌘+V: copies of the copied drawings on the active symbol. */
 export function pasteDrawing(): boolean {
-  if (!clipboard) return false;
+  if (!clipboard.length) return false;
   paste(clipboard);
-  clipboard = offsetCopy(clipboard); // pasting again steps further down
+  clipboard = clipboard.map(offsetCopy); // pasting again steps further down
   return true;
 }
 
-function paste(d: Drawing) {
-  const copy = offsetCopy(d);
-  apply([...current(), copy]);
-  useWorkspace.getState().chart?.selectDrawing(copy.id);
+function paste(list: Drawing[]) {
+  const copies = list.map(offsetCopy);
+  apply([...current(), ...copies]);
+  useWorkspace.getState().chart?.selectDrawing(copies[0]!.id);
+}
+
+/** One patch to several drawings, as one undo step (style or lock of a multi-selection). */
+export function patchDrawings(ids: string[], patch: (d: Drawing) => Partial<Drawing>) {
+  const set = new Set(ids);
+  apply(current().map((d) => (set.has(d.id) ? { ...d, ...patch(d) } : d)));
 }
 
 /** Drawing order: later ones are painted (and picked) on top. */

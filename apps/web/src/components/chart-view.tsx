@@ -8,6 +8,7 @@ import type { Bar } from '@repo/types';
 import { fetchBars } from '@/lib/api';
 import { ChartFeed, type FeedState } from '@/lib/chart-feed';
 import { resolveColor } from '@/lib/css-color';
+import { useToasts } from '@/lib/toasts';
 import { loadEngine, type Engine } from '@/lib/engine';
 import { heikinAshi, type Palette } from '@/lib/indicators';
 import { getRealtime } from '@/lib/realtime-client';
@@ -128,7 +129,8 @@ export function ChartView({ id }: { id: string }) {
           emitted.current = e.drawings;
           drawingHistory.record(tickerRef.current, s.drawings[tickerRef.current] ?? [], e.drawings);
           s.setDrawings(tickerRef.current, e.drawings);
-        } else if (e.type === 'select') s.setSelectedDrawing(e.id);
+        } else if (e.type === 'select') s.setSelectedDrawing(e.id, e.ids);
+        else if (e.type === 'notice') useToasts.getState().push({ title: e.message, tone: 'info' });
         else if (e.type === 'settings') s.setDrawingSettings(e.id);
         else if (e.type === 'series-settings') {
           s.setActiveChart(id);

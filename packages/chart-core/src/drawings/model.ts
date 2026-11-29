@@ -124,7 +124,10 @@ export type DrawingPatch = Partial<
 export type DrawingEvent =
   /** The drawing list changed (created, edited, moved, deleted). */
   | { type: 'change'; drawings: Drawing[] }
-  | { type: 'select'; id: string | null }
+  /** `id` is the primary selection (handles, properties); `ids` every selected drawing. */
+  | { type: 'select'; id: string | null; ids: string[] }
+  /** Something the user tried can't be done there (e.g. a point outside the price pane). */
+  | { type: 'notice'; message: string }
   /** The active tool finished a drawing (the UI usually returns to the cursor). */
   | { type: 'tool-finished'; id: string }
   /** The user asked for a drawing's settings (double-click on it). */

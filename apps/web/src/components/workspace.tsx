@@ -9,6 +9,7 @@ import { exchangeOf, symbolOf } from '@/lib/format';
 import { DrawingSettings } from './drawing-settings';
 import { SeriesSettings } from './series-settings';
 import { SHORTCUTS } from '@/lib/shortcuts';
+import { useDocumentTitle } from '@/lib/use-document-title';
 import { ShortcutsDialog } from './shortcuts-dialog';
 import { cloneDrawing, copyDrawing, pasteDrawing, stepDrawingHistory } from '@/lib/drawing-actions';
 import { ChartContextMenu } from './chart-context-menu';
@@ -88,10 +89,15 @@ export function Workspace() {
         return;
       }
       // Copy / paste / duplicate drawings (text selections keep the browser's copy).
-      const selected = chart.selectedDrawing();
+      const selected = chart.selectedDrawings();
       const key = e.key.toLowerCase();
       if (mod && !e.shiftKey && !e.altKey) {
-        if (key === 'c' && selected && !window.getSelection()?.toString()) {
+        if (key === 'a') {
+          e.preventDefault();
+          chart.selectAllDrawings();
+          return;
+        }
+        if (key === 'c' && selected.length && !window.getSelection()?.toString()) {
           if (copyDrawing(selected)) e.preventDefault();
           return;
         }
@@ -99,7 +105,7 @@ export function Workspace() {
           if (pasteDrawing()) e.preventDefault();
           return;
         }
-        if (key === 'd' && selected) {
+        if (key === 'd' && selected.length) {
           e.preventDefault();
           cloneDrawing(selected);
           return;
@@ -121,12 +127,13 @@ export function Workspace() {
         s.setReplayPick(null);
       } else if ((e.key === 'Delete' || e.key === 'Backspace') && chart.selectedDrawing()) {
         e.preventDefault();
-        chart.deleteDrawing(chart.selectedDrawing()!);
+        chart.deleteSelectedDrawings();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+  useDocumentTitle(ticker);
   useLayoutSync();
   useAlertStream();
   usePaperStream();

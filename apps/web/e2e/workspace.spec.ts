@@ -564,6 +564,72 @@ test('drawing workflow: context menu, undo/redo, notes, rename and groups, short
   expect(errors).toEqual([]);
 });
 
+test('tab title and favicon; multi-select drawings; points only on the price pane', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await mockBackend(page);
+  await page.goto('/');
+  await expect(page.getByTestId('legend')).toContainText(/O\s*\d/);
+
+  // The tab shows the selected coin with its price and day change; the favicon is ours.
+  await expect(page).toHaveTitle(/^BTCUSDT [\d,.]+ [▲▼] [+-][\d.]+% · /, { timeout: 15_000 });
+  const icon = await page.locator('link[rel="icon"]').first().getAttribute('href');
+  expect(icon).toMatch(/icon/);
+  expect((await page.request.get(icon!)).ok()).toBe(true);
+
+  type Stored = { id: string; tool: string };
+  const stored = () =>
+    page.evaluate(
+      () =>
+        (JSON.parse(localStorage.getItem('workspace:v1') ?? '{}').state?.drawings?.[
+          'BINANCE:BTCUSDT'
+        ] ?? []) as Stored[],
+    );
+  const box = (await page.getByTestId('chart').boundingBox())!;
+  const at = (fx: number, fy: number) => [box.x + box.width * fx, box.y + box.height * fy] as const;
+
+  // Three horizontal lines from the chart menu.
+  for (const fy of [0.2, 0.35, 0.5]) {
+    await page.mouse.click(...at(0.5, fy), { button: 'right' });
+    await page.getByRole('menuitem', { name: /Horizontal line at/ }).click();
+  }
+  await expect.poll(async () => (await stored()).length).toBe(3);
+
+  // Click one, Shift-click another: two selected; Delete removes both.
+  await page.mouse.click(...at(0.3, 0.2));
+  await page.keyboard.down('Shift');
+  await page.mouse.click(...at(0.3, 0.35));
+  await page.keyboard.up('Shift');
+  await expect(page.getByTestId('selection-count')).toHaveText('2 selected');
+  await page.keyboard.press('Delete');
+  await expect.poll(async () => (await stored()).length).toBe(1);
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => (await stored()).length).toBe(3);
+
+  // Shift-drag a box around the points; then Ctrl+A selects everything.
+  await page.keyboard.press('Escape');
+  await page.keyboard.down('Shift');
+  await page.mouse.move(...at(0.05, 0.15));
+  await page.mouse.down();
+  await page.mouse.move(...at(0.95, 0.4), { steps: 5 });
+  await page.mouse.up();
+  await page.keyboard.up('Shift');
+  await expect(page.getByTestId('selection-count')).toHaveText('2 selected');
+  await page.keyboard.press('Control+a');
+  await expect(page.getByTestId('selection-count')).toHaveText('3 selected');
+
+  // A point can't go in the volume pane: say so instead of ignoring the click.
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: /^Trend line/ }).click();
+  await page.mouse.click(...at(0.4, 0.3));
+  await page.mouse.click(...at(0.5, 0.93));
+  await expect(page.getByText('Place drawing points on the price chart')).toBeVisible();
+
+  expect(errors).toEqual([]);
+});
+
 test('more drawing tools: pitchfork, brush, callout text, drawing list and hide-all', async ({
   page,
 }) => {
