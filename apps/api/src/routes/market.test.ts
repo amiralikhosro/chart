@@ -17,6 +17,12 @@ function repo(overrides: Partial<MarketRepo> = {}): MarketRepo {
     screener: vi.fn(async () => ({ rows: [], total: 0 })),
     overview: vi.fn(async () => null),
     exchanges: vi.fn(async () => [{ id: 'LBANK', symbols: 100 }]),
+    depth: vi.fn(async (ticker: string) => ({
+      ticker,
+      bids: [[1, 2]] as [number, number][],
+      asks: [[3, 4]] as [number, number][],
+      time: 1,
+    })),
     ...overrides,
   };
 }
@@ -87,6 +93,15 @@ describe('market routes', () => {
     await a.inject('/v1/screener?exchange=LBANK');
     expect(market.screener).toHaveBeenCalledWith(expect.objectContaining({ exchange: 'LBANK' }));
     expect((await a.inject('/v1/screener?exchange=lb%20ank')).statusCode).toBe(400);
+  });
+
+  it('serves order books and maps upstream failures to 502', async () => {
+    const a = await app(repo());
+    const ok = await a.inject('/v1/depth?ticker=LBANK:BTCUSDT');
+    expect(ok.json()).toMatchObject({ bids: [[1, 2]], asks: [[3, 4]] });
+    expect((await a.inject('/v1/depth?ticker=bad')).statusCode).toBe(400);
+    const down = await app(repo({ depth: async () => Promise.reject(new Error('x')) }));
+    expect((await down.inject('/v1/depth?ticker=LBANK:BTCUSDT')).statusCode).toBe(502);
   });
 
   it('validates overview tickers and 404s unknown ones', async () => {

@@ -877,3 +877,35 @@ test('watchlists: several lists, import, switch, rename, delete', async ({ page 
   await page.getByRole('button', { name: 'Delete watchlist' }).click();
   await expect(list.locator('option')).toHaveCount(1);
 });
+
+test('order book: depth ladder with spread; clicking a price opens the order ticket', async ({
+  page,
+}) => {
+  await mockBackend(page);
+  await page.route('**/v1/depth**', (r) =>
+    r.fulfill({
+      json: {
+        ticker: 'BINANCE:BTCUSDT',
+        bids: [
+          [99.5, 2],
+          [99, 3],
+        ],
+        asks: [
+          [100.5, 1],
+          [101, 4],
+        ],
+        time: 1,
+      },
+    }),
+  );
+  await page.goto('/');
+  await page.getByRole('tab', { name: 'Book' }).click();
+  const book = page.getByRole('region', { name: 'Order book' });
+  await expect(book.getByRole('list', { name: 'Asks' }).getByRole('button')).toHaveCount(2);
+  await expect(page.getByTestId('spread')).toContainText('1.00 (0.995%)');
+  await book.getByRole('list', { name: 'Bids' }).getByRole('button').first().click();
+  await expect(page.getByRole('tab', { name: 'Paper trading' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+});

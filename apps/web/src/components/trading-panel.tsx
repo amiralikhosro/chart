@@ -10,6 +10,7 @@ import { money, useAccountView, usePaper, usePaperActions } from '@/lib/use-pape
 import { useSymbol } from '@/lib/use-symbol';
 import { useWorkspace } from '@/lib/store';
 import { authClient } from '@/lib/auth-client';
+import { useTicketPrefill } from '@/lib/ticket';
 
 const tone = (v: number | null | undefined) =>
   v == null || Math.abs(v) < 0.005 ? 'text-fg-muted' : v > 0 ? 'text-up' : 'text-down';
@@ -111,6 +112,14 @@ function OrderTicket({
   const [slOn, setSlOn] = useState(false);
   const [tp, setTp] = useState('');
   const [sl, setSl] = useState('');
+
+  // A price picked in the order book: a limit order there.
+  const prefill = useTicketPrefill();
+  useEffect(() => {
+    if (prefill.price == null || prefill.seq === 0) return;
+    setType('limit');
+    setPrice(prefill.price.toFixed(precision));
+  }, [prefill.seq]);
 
   // New symbol: start from its price.
   useEffect(() => {

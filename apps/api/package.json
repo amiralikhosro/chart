@@ -4,9 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "tsx watch src/server.ts",
+    "dev": "NODE_USE_ENV_PROXY=1 tsx watch src/server.ts",
     "build": "tsup",
-    "start": "node dist/server.js",
+    "start": "NODE_USE_ENV_PROXY=1 node dist/server.js",
     "lint": "eslint src",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",

@@ -4,6 +4,7 @@ import {
   type Bar,
   type BarsQuery,
   type BarsResponse,
+  type DepthResponse,
   type ExchangeInfo,
   type Quote,
   type ScreenerQuery,
@@ -11,6 +12,7 @@ import {
   type SymbolInfo,
   type SymbolOverview,
 } from '@repo/types';
+import { createDepthSource } from './depth';
 import { PERIOD_SQL, screenerSql } from './screener';
 import { barsSql } from './sql';
 
@@ -20,6 +22,8 @@ export interface MarketRepo {
   quotes(tickers: string[]): Promise<Quote[]>;
   screener(query: ScreenerQuery): Promise<ScreenerResponse>;
   exchanges(): Promise<ExchangeInfo[]>;
+  /** Top of the venue's order book (null for unknown/untracked symbols). */
+  depth(ticker: string): Promise<DepthResponse | null>;
   overview(ticker: string): Promise<SymbolOverview | null>;
 }
 
@@ -49,7 +53,7 @@ const toInfo = (r: SymbolRow): SymbolInfo => ({
 
 type BarRow = Record<keyof Bar, string | number>;
 
-export function createMarketRepo(sql: Sql): MarketRepo {
+export function createMarketRepo(sql: Sql, depthSource = createDepthSource()): MarketRepo {
   return {
     async searchSymbols(q, limit) {
       const pattern = `%${q.replace(/[%_\\]/g, '\\$&')}%`;
@@ -141,6 +145,12 @@ export function createMarketRepo(sql: Sql): MarketRepo {
           updatedAt: Number(r.updated_at),
         })),
       };
+    },
+
+    async depth(ticker) {
+      const [s] = await sql<{ exchange: string; base: string; quote: string }[]>`
+        SELECT exchange, base, quote FROM market.symbols WHERE ticker = ${ticker} AND tier IS NOT NULL`;
+      return s ? ((await depthSource({ ticker, ...s })) ?? null) : null;
     },
 
     async exchanges() {

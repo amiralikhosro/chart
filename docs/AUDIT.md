@@ -43,11 +43,11 @@ Updated with every gap-closing batch. Last audit: 2026-11-29.
 
 ## Trading
 
-| Area                | Status | Notes                                                           |
-| ------------------- | ------ | --------------------------------------------------------------- |
-| Paper trading       | ✅     | Market/limit/stop, brackets/OCO, drag orders on chart, live P&L |
-| Broker integrations | 🔒     | Need broker accounts/keys                                       |
-| Depth of Market     | ❌     | Feasible from public order-book streams                         |
+| Area                | Status | Notes                                                                                 |
+| ------------------- | ------ | ------------------------------------------------------------------------------------- |
+| Paper trading       | ✅     | Market/limit/stop, brackets/OCO, drag orders on chart, live P&L                       |
+| Broker integrations | 🔒     | Need broker accounts/keys                                                             |
+| Depth of Market     | ✅     | 50-level books from each venue (1 s), cumulative ladder, click a price → limit ticket |
 
 ## Social / platform
 

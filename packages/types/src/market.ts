@@ -145,3 +145,15 @@ export const SymbolOverview = z.object({
   historyStart: z.number().int().nullable(),
 });
 export type SymbolOverview = z.infer<typeof SymbolOverview>;
+
+// ------------------------------------------------------------------ order book
+
+export const DepthResponse = z.object({
+  ticker: z.string(),
+  /** [price, size], best first. */
+  bids: z.array(z.tuple([z.number(), z.number()])),
+  asks: z.array(z.tuple([z.number(), z.number()])),
+  /** Fetched at (UNIX ms). */
+  time: z.number(),
+});
+export type DepthResponse = z.infer<typeof DepthResponse>;

@@ -70,6 +70,19 @@ export function marketRoutes(
     return res;
   });
 
+  app.get('/v1/depth', async (req, reply) => {
+    const ticker = TickerParam.safeParse((req.query as { ticker?: string }).ticker);
+    if (!ticker.success) return reply.code(400).send(badRequest(ticker.error));
+    try {
+      const book = await repo.depth(ticker.data);
+      if (!book) return reply.code(404).send({ error: 'not_found', message: 'No order book' });
+      reply.header('cache-control', 'no-store');
+      return book;
+    } catch {
+      return reply.code(502).send({ error: 'upstream', message: 'Order book unavailable' });
+    }
+  });
+
   app.get('/v1/exchanges', async (_req, reply) => {
     reply.header('cache-control', 'public, max-age=300');
     return { exchanges: await repo.exchanges() };
