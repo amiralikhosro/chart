@@ -138,7 +138,8 @@ export interface WorkspaceState {
   activeWatchlist: string;
   searchOpen: boolean;
   /** What picking a symbol in the search does: switch the chart, or add a comparison. */
-  searchMode: 'symbol' | 'compare';
+  /** What picking a result does: open it, compare with it, or add it to the watchlist. */
+  searchMode: 'symbol' | 'compare' | 'watchlist';
   /** Chart waiting for the user to click the bar where bar replay starts. */
   replayPick: string | null;
   /** Drawings per ticker (shared by every chart and interval of that symbol). */

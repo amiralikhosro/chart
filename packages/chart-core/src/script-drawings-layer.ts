@@ -124,7 +124,11 @@ export class ScriptDrawingsLayer extends PluginBase {
       ctx.font = '11px ui-sans-serif, system-ui, sans-serif';
       ctx.textBaseline = 'middle';
       ctx.textAlign = 'center';
-      for (const l of labels) {
+      // Newest first, and a label that would overlap one already drawn is skipped: dense
+      // pivots/patterns at a wide zoom stay readable instead of piling up.
+      const placed: { l: number; r: number; t: number; b: number }[] = [];
+      for (let i = labels.length - 1; i >= 0; i--) {
+        const l = labels[i]!;
         const a = pt(l.t, l.p);
         if (!a || a.x < -100 || a.x > width + 100) continue;
         const text = l.text.replaceAll('{}', fmt.format(l.p));
@@ -135,6 +139,9 @@ export class ScriptDrawingsLayer extends PluginBase {
         const cy = a.y + dir * (h / 2 + 6);
         // Keep the box inside the pane; the pointer still marks the exact point.
         const left = Math.min(Math.max(a.x - w / 2, 2), width - w - 2);
+        const box = { l: left - 2, r: left + w + 2, t: cy - h / 2 - 1, b: cy + h / 2 + 1 };
+        if (placed.some((p) => p.l < box.r && box.l < p.r && p.t < box.b && box.t < p.b)) continue;
+        placed.push(box);
         ctx.fillStyle = l.color;
         ctx.beginPath();
         ctx.roundRect(left, cy - h / 2, w, h, 3);

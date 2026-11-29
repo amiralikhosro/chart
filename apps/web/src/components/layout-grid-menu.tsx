@@ -77,8 +77,16 @@ export function LayoutGridMenu() {
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent) => !root.current?.contains(e.target as Node) && setOpen(false);
+    // Escape closes it too, wherever focus is.
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
     window.addEventListener('mousedown', close);
-    return () => window.removeEventListener('mousedown', close);
+    window.addEventListener('keydown', esc);
+    return () => {
+      window.removeEventListener('mousedown', close);
+      window.removeEventListener('keydown', esc);
+    };
   }, [open]);
 
   return (
@@ -96,7 +104,7 @@ export function LayoutGridMenu() {
         <div
           role="dialog"
           aria-label="Chart layout"
-          className="absolute left-0 top-9 z-40 w-60 rounded-lg border border-border bg-surface p-2 shadow-2xl"
+          className="absolute left-0 top-9 z-40 w-60 max-md:fixed max-md:inset-x-2 max-md:top-12 max-md:w-auto max-md:max-h-[75dvh] max-md:overflow-y-auto rounded-lg border border-border bg-surface p-2 shadow-2xl"
         >
           <div role="group" aria-label="Grid" className="mb-2 grid grid-cols-4 gap-1">
             {GRIDS.map((g) => (

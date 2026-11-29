@@ -27,16 +27,19 @@ const pct = (v: number | null | undefined) =>
 const tone = (v: number | null | undefined) =>
   v == null || v === 0 ? 'text-fg-muted' : v > 0 ? 'text-up' : 'text-down';
 
+/** Null only for an unknown symbol; an API failure throws to the error page (with retry). */
 async function load(slug: string): Promise<SymbolOverview | null> {
-  return fetchOverview(slugToTicker(slug)).catch(() => null);
+  return fetchOverview(slugToTicker(slug));
 }
+
+const marketLabel = (o: SymbolOverview) => (o.market === 'perp' ? 'Perpetual' : 'Spot');
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const o = await load((await params).slug);
   if (!o) return { title: 'Symbol not found · Charting Platform' };
   const p = o.stats ? ` ${price(o.stats.price, o.pricePrecision)} ${o.quote}` : '';
   return {
-    title: `${o.base}/${o.quote} price${p} · Charting Platform`,
+    title: `${o.base}/${o.quote}${o.market === 'perp' ? ' perpetual' : ''} price${p} · Charting Platform`,
     description: `Live ${o.base} to ${o.quote} price, chart, 24h range and volume, and ${o.base} performance over 1 week to 1 year on ${o.exchange}.`,
   };
 }
@@ -89,7 +92,8 @@ export default async function SymbolPage({ params }: Props) {
             {o.base} <span className="text-fg-muted">/ {o.quote}</span>
           </h1>
           <p className="text-sm text-fg-muted">
-            {o.exchange} · Spot{!o.tracked && ' · not updating'}
+            {o.exchange} · {marketLabel(o)}
+            {!o.tracked && ' · not updating'}
           </p>
         </div>
         <div className="flex items-baseline gap-3 tabular-nums">
@@ -168,7 +172,9 @@ export default async function SymbolPage({ params }: Props) {
           About {o.base}/{o.quote}
         </h2>
         <p>
-          {o.base}/{o.quote} is the {o.exchange} spot market for {o.base} priced in {o.quote}.
+          {o.market === 'perp'
+            ? `${o.base}/${o.quote} perpetual is the ${o.exchange} USDT-margined perpetual swap on ${o.base}: no expiry, with periodic funding between longs and shorts.`
+            : `${o.base}/${o.quote} is the ${o.exchange} spot market for ${o.base} priced in ${o.quote}.`}
           {s &&
             ` It last traded at ${price(s.price, d)} ${o.quote}, ${pct(s.changePct)} over 24 hours, on ${compact(s.quoteVolume)} ${o.quote} of volume.`}{' '}
           Open the chart for every interval from one minute to one month, indicators, drawing tools,

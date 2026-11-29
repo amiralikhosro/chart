@@ -39,8 +39,16 @@ export function LayoutMenu() {
         setConfirmDelete(false);
       }
     };
+    // Escape closes it too, wherever focus is.
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
     window.addEventListener('mousedown', close);
-    return () => window.removeEventListener('mousedown', close);
+    window.addEventListener('keydown', esc);
+    return () => {
+      window.removeEventListener('mousedown', close);
+      window.removeEventListener('keydown', esc);
+    };
   }, [open]);
 
   if (!session) {
@@ -85,7 +93,7 @@ export function LayoutMenu() {
         {STATUS[saveStatus]}
       </span>
       {open && (
-        <div className="absolute right-0 top-10 z-40 w-64 rounded-lg border border-border bg-surface p-1 shadow-2xl">
+        <div className="absolute right-0 top-10 z-40 w-64 max-md:fixed max-md:inset-x-2 max-md:top-12 max-md:w-auto max-md:max-h-[75dvh] max-md:overflow-y-auto rounded-lg border border-border bg-surface p-1 shadow-2xl">
           {naming ? (
             <form
               className="p-2"

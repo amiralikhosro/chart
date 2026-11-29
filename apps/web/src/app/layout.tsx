@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import Script from 'next/script';
 import type { ReactNode } from 'react';
 import { Providers } from './providers';
 import './globals.css';
@@ -17,10 +18,10 @@ const THEME_BOOT = `try{var t=JSON.parse(localStorage.getItem('workspace:v1')||'
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en" data-theme="dark" suppressHydrationWarning>
-      <head>
-        <script dangerouslySetInnerHTML={{ __html: THEME_BOOT }} />
-      </head>
       <body>
+        <Script id="theme-boot" strategy="beforeInteractive">
+          {THEME_BOOT}
+        </Script>
         <Providers>{children}</Providers>
       </body>
     </html>

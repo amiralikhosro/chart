@@ -11,6 +11,7 @@ import {
   type AlertLine,
 } from '@repo/types';
 import { alertsApi } from '@/lib/alerts-api';
+import { authClient } from '@/lib/auth-client';
 import { fetchQuotes } from '@/lib/api';
 import { loadEngine } from '@/lib/engine';
 import { symbolOf } from '@/lib/format';
@@ -79,6 +80,8 @@ export function AlertDialog({
   const [secret, setSecret] = useState<string | null>(null);
   const dialogRef = useRef<HTMLFormElement>(null);
   useModal(dialogRef, onClose);
+  const { data: session, isPending: sessionPending } = authClient.useSession();
+  const signedOut = !sessionPending && !session;
   const qc = useQueryClient();
 
   // Prefill with the current price when no level was given.
@@ -191,7 +194,21 @@ export function AlertDialog({
         className="w-[min(400px,92vw)] rounded-lg border border-border bg-surface p-5 shadow-2xl"
       >
         <h2 className="mb-4 text-lg font-semibold">Alert on {symbolOf(ticker)}</h2>
-        {secret ? (
+        {signedOut ? (
+          <>
+            <p className="mb-4 text-sm text-fg-muted">
+              Alerts run on the server around the clock, so they belong to an account. Sign in (top
+              right) to create one.
+            </p>
+            <button
+              type="button"
+              onClick={onClose}
+              className="h-9 w-full rounded-md border border-border text-sm hover:bg-surface-raised"
+            >
+              Close
+            </button>
+          </>
+        ) : secret ? (
           <>
             <p className="mb-2 text-sm">
               Webhook deliveries are signed. Verify <code>X-Signature</code> ={' '}

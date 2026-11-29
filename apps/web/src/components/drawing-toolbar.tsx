@@ -18,8 +18,16 @@ export function DrawingToolbar() {
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent) => !root.current?.contains(e.target as Node) && setOpen(null);
+    // Escape closes it too, wherever focus is.
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(null);
+    };
     window.addEventListener('mousedown', close);
-    return () => window.removeEventListener('mousedown', close);
+    window.addEventListener('keydown', esc);
+    return () => {
+      window.removeEventListener('mousedown', close);
+      window.removeEventListener('keydown', esc);
+    };
   }, [open]);
 
   const pick = (tool: ToolId, group: ToolGroup) => {

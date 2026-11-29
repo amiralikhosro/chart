@@ -897,6 +897,7 @@ function withAlpha(color: string, alpha: number): string {
 }
 
 function studyPriceFormat(spec: StudySpec) {
+  if (spec.format === 'volume') return { type: 'volume' as const, precision: 2 };
   const precision = spec.precision ?? 2;
   return { type: 'price' as const, precision, minMove: 10 ** -precision };
 }

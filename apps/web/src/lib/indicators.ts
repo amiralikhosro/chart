@@ -133,6 +133,7 @@ export const INDICATORS: IndicatorDef[] = [
     params: [],
     compute: (_e, c, p) => ({
       precision: 2,
+      format: 'volume',
       lines: [
         {
           id: 'v',

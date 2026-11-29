@@ -1094,6 +1094,17 @@ test('indicator alerts: generated ChartScript, chosen interval, listed with the 
 
 test('watchlists: several lists, import, switch, rename, delete', async ({ page }) => {
   await mockBackend(page);
+  // Quotes for whatever is asked, except unknown symbols.
+  await page.route('**/v1/quotes**', (r) => {
+    const tickers = (new URL(r.request().url()).searchParams.get('tickers') ?? '').split(',');
+    r.fulfill({
+      json: {
+        quotes: tickers
+          .filter((t) => t && !t.startsWith('FOO:'))
+          .map((ticker) => ({ ticker, price: 1, dayOpen: 1, changePct: 0, time: END })),
+      },
+    });
+  });
   await page.goto('/');
   const list = page.getByRole('combobox', { name: 'Watchlist' });
   await expect(list).toContainText('Watchlist');
@@ -1104,9 +1115,11 @@ test('watchlists: several lists, import, switch, rename, delete', async ({ page 
   await page.getByRole('button', { name: 'Import symbols' }).click();
   await page
     .getByRole('textbox', { name: 'Symbols to import' })
-    .fill('lbank:ethusdt, BYBIT:SOLUSDT junk');
+    .fill('lbank:ethusdt, BYBIT:SOLUSDT junk FOO:BAR');
   await page.keyboard.press('Enter');
+  // Only symbols the server knows are added.
   await expect(list.locator('option:checked')).toHaveText('Alts (2)');
+  await expect(page.getByText(/Unknown, skipped: FOO:BAR/)).toBeVisible();
   await page.getByRole('button', { name: 'Rename watchlist' }).click();
   await page.getByRole('textbox', { name: 'Watchlist name' }).fill('Altcoins');
   await page.keyboard.press('Enter');

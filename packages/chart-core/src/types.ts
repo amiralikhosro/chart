@@ -132,6 +132,8 @@ export interface StudySpec {
   lines: StudyLine[];
   /** Horizontal guide levels (e.g. RSI 30/70), drawn on the first line. */
   levels?: { price: number; color: string }[];
+  /** Axis/label number style: compact for volumes (1.2M, 340K), else `precision` decimals. */
+  format?: 'price' | 'volume';
   /** Lines, labels and boxes drawn by a script. */
   drawings?: ScriptDrawings;
   precision?: number;

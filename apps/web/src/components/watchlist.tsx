@@ -51,7 +51,7 @@ export function Watchlist() {
         <WatchlistPicker />
         <button
           type="button"
-          onClick={() => setSearchOpen(true)}
+          onClick={() => setSearchOpen(true, 'watchlist')}
           className="ml-auto rounded px-1.5 text-fg-muted hover:bg-surface-raised hover:text-fg"
           aria-label="Add symbol"
         >
@@ -109,6 +109,46 @@ export function Watchlist() {
 
 type Edit = { kind: 'new' | 'rename' | 'import'; value: string } | null;
 
+/**
+ * Adds the "EXCHANGE:SYMBOL" entries in `text` (comma, space or line separated) that the
+ * server knows; unknown ones are reported, never added as dead rows.
+ */
+async function importSymbols(text: string) {
+  const found = [...new Set(text.toUpperCase().match(/[A-Z0-9_]+:[A-Z0-9._-]+/g) ?? [])];
+  const toasts = useToasts.getState();
+  if (!found.length) {
+    toasts.push({
+      title: 'Nothing to import',
+      body: 'Use EXCHANGE:SYMBOL, e.g. BINANCE:BTCUSDT',
+      tone: 'error',
+    });
+    return;
+  }
+  try {
+    const known = new Set<string>();
+    for (let i = 0; i < found.length; i += 100) {
+      for (const q of await fetchQuotes(found.slice(i, i + 100))) known.add(q.ticker);
+    }
+    const ok = found.filter((t) => known.has(t));
+    const ws = useWorkspace.getState();
+    ok.forEach((t) => ws.addToWatchlist(t));
+    const skipped = found.filter((t) => !known.has(t));
+    toasts.push({
+      title: `Imported ${ok.length} symbol${ok.length === 1 ? '' : 's'}`,
+      body: skipped.length
+        ? `Unknown, skipped: ${skipped.slice(0, 5).join(', ')}${skipped.length > 5 ? '…' : ''}`
+        : '',
+      tone: ok.length ? 'info' : 'error',
+    });
+  } catch {
+    toasts.push({
+      title: 'Import failed',
+      body: 'Market data is unavailable; try again',
+      tone: 'error',
+    });
+  }
+}
+
 /** Choose, create, rename, delete, import and export watchlists. */
 function WatchlistPicker() {
   const lists = useWorkspace((s) => s.watchlists);
@@ -123,14 +163,7 @@ function WatchlistPicker() {
     const v = edit.value.trim();
     if (edit.kind === 'new' && v) ws().createWatchlist(v.slice(0, 40));
     if (edit.kind === 'rename' && v && current) ws().renameWatchlist(current.id, v.slice(0, 40));
-    if (edit.kind === 'import') {
-      // Accepts "EXCHANGE:SYMBOL" separated by commas, spaces or new lines.
-      const found = v.toUpperCase().match(/[A-Z0-9_]+:[A-Z0-9._-]+/g) ?? [];
-      found.forEach((t) => ws().addToWatchlist(t));
-      useToasts
-        .getState()
-        .push({ title: 'Imported', body: `${found.length} symbols`, tone: 'info' });
-    }
+    if (edit.kind === 'import') void importSymbols(v);
     setEdit(null);
   };
   const exportList = async () => {

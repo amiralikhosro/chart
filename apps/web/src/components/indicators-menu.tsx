@@ -15,11 +15,26 @@ export function IndicatorsMenu() {
     const close = (e: MouseEvent) => {
       if (!root.current?.contains(e.target as Node)) setOpen(false);
     };
+    // Escape closes it too, wherever focus is.
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
     window.addEventListener('mousedown', close);
-    return () => window.removeEventListener('mousedown', close);
+    window.addEventListener('keydown', esc);
+    return () => {
+      window.removeEventListener('mousedown', close);
+      window.removeEventListener('keydown', esc);
+    };
   }, [open]);
 
-  const list = INDICATORS.filter((d) => d.name.toLowerCase().includes(q.toLowerCase()));
+  // Full names and the short ones users know them by ("RSI", "EMA", "BB").
+  const needle = q.trim().toLowerCase();
+  const list = INDICATORS.filter(
+    (d) =>
+      d.name.toLowerCase().includes(needle) ||
+      d.short.toLowerCase().includes(needle) ||
+      d.id.toLowerCase().includes(needle),
+  );
 
   return (
     <div ref={root} className="relative">
@@ -41,7 +56,7 @@ export function IndicatorsMenu() {
         <div
           role="dialog"
           aria-label="Indicators"
-          className="absolute left-0 top-9 z-40 w-80 overflow-hidden rounded-lg border border-border bg-surface shadow-2xl"
+          className="absolute left-0 top-9 z-40 w-80 max-md:fixed max-md:inset-x-2 max-md:top-12 max-md:w-auto max-md:max-h-[75dvh] max-md:overflow-y-auto overflow-hidden rounded-lg border border-border bg-surface shadow-2xl"
           onKeyDown={(e) => e.key === 'Escape' && setOpen(false)}
         >
           <input

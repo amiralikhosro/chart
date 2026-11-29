@@ -39,8 +39,13 @@ export function SymbolSearch() {
     placeholderData: (prev) => prev,
   });
   const items = results.data ?? [];
-  const choose = (ticker: string) =>
-    searchMode === 'compare' ? addCompare(ticker) : setTicker(ticker);
+  const choose = (ticker: string) => {
+    if (searchMode === 'compare') addCompare(ticker);
+    else if (searchMode === 'watchlist') {
+      addToWatchlist(ticker);
+      setSearchOpen(false);
+    } else setTicker(ticker);
+  };
   const settled = results.isSuccess && !results.isPlaceholderData && !results.isFetching;
 
   useEffect(() => {
@@ -110,11 +115,20 @@ export function SymbolSearch() {
               e.preventDefault();
               setActive((a) => Math.max(a - 1, 0));
             } else if (e.key === 'Enter') {
+              // Picking closes the dialog and focus returns to the button that opened it:
+              // without this the same Enter would "click" that button and reopen search.
+              e.preventDefault();
               if (settled && items[active]) choose(items[active].ticker);
               else setPendingEnter(true);
             }
           }}
-          placeholder={searchMode === 'compare' ? 'Compare with…' : 'Search symbol'}
+          placeholder={
+            searchMode === 'compare'
+              ? 'Compare with…'
+              : searchMode === 'watchlist'
+                ? 'Add to watchlist…'
+                : 'Search symbol'
+          }
           aria-label="Search symbol"
           role="combobox"
           aria-expanded="true"

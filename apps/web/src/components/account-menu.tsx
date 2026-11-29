@@ -12,8 +12,16 @@ export function AccountMenu() {
   useEffect(() => {
     if (!menu) return;
     const close = (e: MouseEvent) => !root.current?.contains(e.target as Node) && setMenu(false);
+    // Escape closes it too, wherever focus is.
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenu(false);
+    };
     window.addEventListener('mousedown', close);
-    return () => window.removeEventListener('mousedown', close);
+    window.addEventListener('keydown', esc);
+    return () => {
+      window.removeEventListener('mousedown', close);
+      window.removeEventListener('keydown', esc);
+    };
   }, [menu]);
 
   if (isPending) return <span className="w-16" aria-hidden />;
@@ -46,7 +54,7 @@ export function AccountMenu() {
         {(user.name || user.email).slice(0, 1)}
       </button>
       {menu && (
-        <div className="absolute right-0 top-10 z-40 w-60 rounded-lg border border-border bg-surface p-1 shadow-2xl">
+        <div className="absolute right-0 top-10 z-40 w-60 max-md:fixed max-md:inset-x-2 max-md:top-12 max-md:w-auto max-md:max-h-[75dvh] max-md:overflow-y-auto rounded-lg border border-border bg-surface p-1 shadow-2xl">
           <p className="truncate px-3 py-2 text-sm">
             <span className="block font-medium">{user.name}</span>
             <span className="text-fg-muted">{user.email}</span>

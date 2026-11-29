@@ -75,7 +75,7 @@ export function ProviderSwitcher() {
         <div
           role="menu"
           aria-label={`${pair} providers`}
-          className="absolute left-0 top-8 z-40 w-72 overflow-hidden rounded-lg border border-border bg-surface py-1 shadow-2xl"
+          className="absolute left-0 top-8 z-40 w-72 max-md:fixed max-md:inset-x-2 max-md:top-12 max-md:w-auto max-md:max-h-[75dvh] max-md:overflow-y-auto overflow-hidden rounded-lg border border-border bg-surface py-1 shadow-2xl"
         >
           <p className="px-3 py-1 text-[11px] uppercase tracking-wide text-fg-muted">{pair} on</p>
           {listings.isPending && <p className="px-3 py-2 text-sm text-fg-muted">Loading…</p>}

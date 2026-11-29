@@ -163,7 +163,7 @@ function ParamsForm({
       ref={formRef}
       role="dialog"
       aria-label={`${title} settings`}
-      className="absolute left-0 top-7 z-30 w-64 rounded-lg border border-border bg-surface p-3 text-sm text-fg shadow-2xl"
+      className="fixed left-1/2 top-24 z-50 w-72 max-w-[92vw] -translate-x-1/2 rounded-lg border border-border bg-surface p-3 text-sm text-fg shadow-2xl"
       onSubmit={(e) => {
         e.preventDefault();
         updateStudyParams(

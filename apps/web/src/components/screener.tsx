@@ -304,7 +304,7 @@ export function Screener() {
           ))}
         </div>
         <form
-          className="ml-auto flex items-center gap-2"
+          className="flex flex-wrap items-center gap-2 sm:ml-auto"
           onSubmit={(e) => {
             e.preventDefault();
             set({ q: query.trim() });

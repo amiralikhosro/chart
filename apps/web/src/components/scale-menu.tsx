@@ -14,22 +14,37 @@ const MODES: { mode: ScaleMode; label: string; short: string }[] = [
 /** Price scale of the active chart: mode and inversion. */
 export function ScaleMenu() {
   const scale = useWorkspace((s) => s.charts.find((c) => c.id === s.activeChart)?.scale);
+  // Comparing forces a percent axis (chart-core: every series starts at 0%).
+  const comparing = useWorkspace(
+    (s) => (s.charts.find((c) => c.id === s.activeChart)?.compare.length ?? 0) > 0,
+  );
   const setScale = useWorkspace((s) => s.setScale);
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent) => !root.current?.contains(e.target as Node) && setOpen(false);
+    // Escape closes it too, wherever focus is.
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
     window.addEventListener('mousedown', close);
-    return () => window.removeEventListener('mousedown', close);
+    window.addEventListener('keydown', esc);
+    return () => {
+      window.removeEventListener('mousedown', close);
+      window.removeEventListener('keydown', esc);
+    };
   }, [open]);
   if (!scale) return null;
-  const current = MODES.find((m) => m.mode === scale.mode)!;
+  const current = comparing
+    ? { mode: 'percent' as const, label: 'Percent (while comparing)', short: '%' }
+    : MODES.find((m) => m.mode === scale.mode)!;
   return (
     <div ref={root} className="relative">
       <button
         type="button"
         aria-label={`Price scale: ${current.label}${scale.invert ? ', inverted' : ''}`}
+        title={comparing ? 'Comparing symbols: the axis shows percent change' : undefined}
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
@@ -43,7 +58,7 @@ export function ScaleMenu() {
         <ul
           role="menu"
           aria-label="Price scale"
-          className="absolute left-0 top-9 z-40 w-48 rounded-lg border border-border bg-surface py-1 shadow-2xl"
+          className="absolute left-0 top-9 z-40 w-48 max-md:fixed max-md:inset-x-2 max-md:top-12 max-md:w-auto max-md:max-h-[75dvh] max-md:overflow-y-auto rounded-lg border border-border bg-surface py-1 shadow-2xl"
         >
           {MODES.map((m) => (
             <li key={m.mode}>
