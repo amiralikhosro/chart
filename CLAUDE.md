@@ -22,3 +22,4 @@ See README.md. Verify changes with `pnpm lint typecheck test` (turbo), `pnpm rus
 
 - Market-data DDL lives in `infra/postgres/init.sql` (TimescaleDB); app tables are Drizzle (`apps/api/src/db/schema.ts`) — never mix them.
 - Chart colors must be resolved to rgba before reaching the renderer (`apps/web/src/lib/css-color.ts`); tokens are oklch.
+- TypeScript is pinned to ~6.0 because typescript-eslint 8.x does not support TS 7 yet; revisit when it does.
