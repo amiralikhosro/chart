@@ -9,7 +9,15 @@ import {
   type SeriesKind,
   type ToolId,
 } from '@repo/chart-core';
-import type { Interval, LayoutState } from '@repo/types';
+import {
+  DEFAULT_SYNC,
+  GRID_SIZE,
+  type ChartRecord,
+  type Grid,
+  type Interval,
+  type LayoutState,
+  type SyncOptions,
+} from '@repo/types';
 
 export const DEFAULT_WATCHLIST = [
   'BINANCE:BTCUSDT',
@@ -29,7 +37,19 @@ export interface StudyInstance {
   params: Record<string, number>;
 }
 
+/** One chart of the grid. */
+export type ChartState = ChartRecord & { studies: StudyInstance[]; seriesKind: SeriesKind };
+
 const newUid = () => `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+const newChartId = () => `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+
+const DEFAULT_CHART: ChartState = {
+  id: 'c1',
+  ticker: 'BINANCE:BTCUSDT',
+  interval: '1h',
+  seriesKind: 'candles',
+  studies: [{ uid: 'volume', type: 'volume', params: {} }],
+};
 
 /** v0 stored indicator ids with baked-in params ('rsi14'); v1 stores instances. */
 const V0_STUDIES: Record<string, Omit<StudyInstance, 'uid'>> = {
@@ -46,6 +66,10 @@ const V0_STUDIES: Record<string, Omit<StudyInstance, 'uid'>> = {
   obv: { type: 'obv', params: {} },
 };
 
+/**
+ * Persisted-state migrations (the storage key never changes):
+ * v0 → v1: indicator ids → instances. v1 → v2: one chart → charts[] + grid + sync.
+ */
 export function migrateWorkspace(persisted: unknown, version: number): unknown {
   const state = (persisted ?? {}) as Record<string, unknown>;
   if (version < 1 && Array.isArray(state.studies)) {
@@ -54,23 +78,38 @@ export function migrateWorkspace(persisted: unknown, version: number): unknown {
       return v ? [{ uid: id as string, ...v }] : [];
     });
   }
+  if (version < 2) {
+    const chart: ChartState = {
+      id: 'c1',
+      ticker: (state.ticker as string) ?? DEFAULT_CHART.ticker,
+      interval: (state.interval as Interval) ?? DEFAULT_CHART.interval,
+      seriesKind: (state.seriesKind as SeriesKind) ?? DEFAULT_CHART.seriesKind,
+      studies: (state.studies as StudyInstance[]) ?? DEFAULT_CHART.studies,
+    };
+    for (const k of ['ticker', 'interval', 'seriesKind', 'studies']) delete state[k];
+    Object.assign(state, { charts: [chart], activeChart: 'c1', grid: '1', sync: DEFAULT_SYNC });
+  }
   return state;
 }
 
 export interface WorkspaceState {
+  charts: ChartState[];
+  activeChart: string;
+  grid: Grid;
+  sync: SyncOptions;
+  /** Mirrors of the active chart (convenience for single-chart UI: header, legend, search). */
   ticker: string;
   interval: Interval;
   seriesKind: SeriesKind;
+  studies: StudyInstance[];
   theme: 'dark' | 'light';
   watchlist: string[];
-  /** Indicator instances, in the order added. */
-  studies: StudyInstance[];
   searchOpen: boolean;
-  /** Drawings per ticker (shared by every interval of that symbol). */
+  /** Drawings per ticker (shared by every chart and interval of that symbol). */
   drawings: Record<string, Drawing[]>;
   drawingStyle: DrawingStyle;
   magnet: boolean;
-  /** Not persisted: the active tool, the selected drawing and the live chart. */
+  /** Not persisted: the active tool, the selected drawing and the active chart's core. */
   activeTool: ToolId | null;
   selectedDrawing: string | null;
   chart: ChartCore | null;
@@ -88,7 +127,12 @@ export interface WorkspaceState {
   setSaveStatus: (status: WorkspaceState['saveStatus']) => void;
   /** Replace the workspace with a saved layout (bumps layoutRevision). */
   applyLayout: (state: LayoutState) => void;
+  setActiveChart: (id: string) => void;
+  setGrid: (grid: Grid) => void;
+  setSync: (patch: Partial<SyncOptions>) => void;
+  /** Active chart (and every chart when symbol sync is on). */
   setTicker: (ticker: string) => void;
+  /** Active chart (and every chart when interval sync is on). */
   setInterval: (interval: Interval) => void;
   setSeriesKind: (kind: SeriesKind) => void;
   toggleTheme: () => void;
@@ -103,25 +147,47 @@ export interface WorkspaceState {
   toggleMagnet: () => void;
   setActiveTool: (tool: ToolId | null) => void;
   setSelectedDrawing: (id: string | null) => void;
-  setChart: (chart: ChartCore | null) => void;
+  /** Registers a chart's core; `chart` follows the active one. */
+  registerChart: (id: string, core: ChartCore | null) => void;
 }
+
+/** Live chart cores by chart id (not state: cores are mutable objects). */
+const cores = new Map<string, ChartCore>();
+
+/** Recomputes the active-chart mirrors after `charts`/`activeChart` change. */
+function withCharts(charts: ChartState[], activeChart: string) {
+  const active = charts.find((c) => c.id === activeChart) ?? charts[0]!;
+  return {
+    charts,
+    activeChart: active.id,
+    ticker: active.ticker,
+    interval: active.interval,
+    seriesKind: active.seriesKind,
+    studies: active.studies,
+    chart: cores.get(active.id) ?? null,
+  };
+}
+
+const updateActive = (s: WorkspaceState, patch: (c: ChartState) => ChartState) =>
+  withCharts(
+    s.charts.map((c) => (c.id === s.activeChart ? patch(c) : c)),
+    s.activeChart,
+  );
 
 export const useWorkspace = create<WorkspaceState>()(
   persist(
     (set) => ({
-      ticker: 'BINANCE:BTCUSDT',
-      interval: '1h',
-      seriesKind: 'candles',
+      ...withCharts([DEFAULT_CHART], 'c1'),
+      grid: '1',
+      sync: DEFAULT_SYNC,
       theme: 'dark',
       watchlist: DEFAULT_WATCHLIST,
-      studies: [{ uid: 'volume', type: 'volume', params: {} }],
       searchOpen: false,
       drawings: {},
       drawingStyle: DEFAULT_STYLE,
       magnet: false,
       activeTool: null,
       selectedDrawing: null,
-      chart: null,
       hydrated: false,
       layoutRevision: 0,
       layout: null,
@@ -132,11 +198,10 @@ export const useWorkspace = create<WorkspaceState>()(
       setSaveStatus: (saveStatus) => set({ saveStatus }),
       applyLayout: (l) =>
         set((s) => ({
-          ticker: l.ticker,
-          interval: l.interval,
-          seriesKind: l.seriesKind,
+          ...withCharts(l.charts as ChartState[], l.activeChart),
+          grid: l.grid,
+          sync: l.sync,
           watchlist: l.watchlist,
-          studies: l.studies,
           // Unknown tools (from a newer client) are dropped rather than crashing the chart.
           drawings: Object.fromEntries(
             Object.entries(l.drawings).map(([t, list]) => [
@@ -150,9 +215,50 @@ export const useWorkspace = create<WorkspaceState>()(
           activeTool: null,
           layoutRevision: s.layoutRevision + 1,
         })),
-      setTicker: (ticker) => set({ ticker, searchOpen: false }),
-      setInterval: (interval) => set({ interval }),
-      setSeriesKind: (seriesKind) => set({ seriesKind }),
+      setActiveChart: (id) =>
+        set((s) =>
+          s.activeChart === id
+            ? s
+            : { ...withCharts(s.charts, id), selectedDrawing: null, activeTool: null },
+        ),
+      setGrid: (grid) =>
+        set((s) => {
+          const n = GRID_SIZE[grid];
+          const active = s.charts.find((c) => c.id === s.activeChart)!;
+          // Shrinking keeps the active chart; growing clones it.
+          let charts = s.charts.slice(0, n);
+          if (!charts.includes(active)) charts = [...charts.slice(0, n - 1), active];
+          while (charts.length < n) {
+            charts = [
+              ...charts,
+              {
+                ...active,
+                id: newChartId(),
+                studies: active.studies.map((x) => ({ ...x, uid: newUid() })),
+              },
+            ];
+          }
+          return { grid, ...withCharts(charts, s.activeChart) };
+        }),
+      setSync: (patch) => set((s) => ({ sync: { ...s.sync, ...patch } })),
+      setTicker: (ticker) =>
+        set((s) => ({
+          searchOpen: false,
+          ...withCharts(
+            s.charts.map((c) => (c.id === s.activeChart || s.sync.symbol ? { ...c, ticker } : c)),
+            s.activeChart,
+          ),
+        })),
+      setInterval: (interval) =>
+        set((s) =>
+          withCharts(
+            s.charts.map((c) =>
+              c.id === s.activeChart || s.sync.interval ? { ...c, interval } : c,
+            ),
+            s.activeChart,
+          ),
+        ),
+      setSeriesKind: (seriesKind) => set((s) => updateActive(s, (c) => ({ ...c, seriesKind }))),
       toggleTheme: () => set((s) => ({ theme: s.theme === 'dark' ? 'light' : 'dark' })),
       addToWatchlist: (t) =>
         set((s) => (s.watchlist.includes(t) ? s : { watchlist: [...s.watchlist, t] })),
@@ -169,48 +275,55 @@ export const useWorkspace = create<WorkspaceState>()(
       toggleMagnet: () => set((s) => ({ magnet: !s.magnet })),
       setActiveTool: (activeTool) => set({ activeTool }),
       setSelectedDrawing: (selectedDrawing) => set({ selectedDrawing }),
-      setChart: (chart) => set({ chart }),
+      registerChart: (id, core) => {
+        if (core) cores.set(id, core);
+        else cores.delete(id);
+        set((s) => (s.activeChart === id ? { chart: core } : {}));
+      },
       addStudy: (type, params = {}) => {
         const uid = newUid();
-        set((s) => ({ studies: [...s.studies, { uid, type, params }] }));
+        set((s) =>
+          updateActive(s, (c) => ({ ...c, studies: [...c.studies, { uid, type, params }] })),
+        );
         return uid;
       },
-      removeStudy: (uid) => set((s) => ({ studies: s.studies.filter((x) => x.uid !== uid) })),
+      removeStudy: (uid) =>
+        set((s) =>
+          updateActive(s, (c) => ({ ...c, studies: c.studies.filter((x) => x.uid !== uid) })),
+        ),
       updateStudyParams: (uid, params) =>
-        set((s) => ({ studies: s.studies.map((x) => (x.uid === uid ? { ...x, params } : x)) })),
+        set((s) =>
+          updateActive(s, (c) => ({
+            ...c,
+            studies: c.studies.map((x) => (x.uid === uid ? { ...x, params } : x)),
+          })),
+        ),
     }),
     {
       // Keep the key stable forever; schema changes go through `version` + `migrate`.
       name: 'workspace:v1',
-      version: 1,
+      version: 2,
       migrate: migrateWorkspace,
       storage: createJSONStorage(() => localStorage),
       // Rehydrated in an effect after mount so SSR markup matches the first client render.
       skipHydration: true,
-      onRehydrateStorage: () => () => useWorkspace.setState({ hydrated: true }),
+      onRehydrateStorage: () => () => {
+        // Persisted charts are restored; recompute the active-chart mirrors from them.
+        const s = useWorkspace.getState();
+        useWorkspace.setState({ ...withCharts(s.charts, s.activeChart), hydrated: true });
+      },
       // The active account layout id is remembered per device; the layout itself lives on the server.
-      partialize: ({
-        layout,
-        ticker,
-        interval,
-        seriesKind,
-        theme,
-        watchlist,
-        studies,
-        drawings,
-        drawingStyle,
-        magnet,
-      }) => ({
-        ticker,
-        interval,
-        seriesKind,
-        theme,
-        watchlist,
-        studies,
-        drawings,
-        drawingStyle,
-        magnet,
-        layout,
+      partialize: (s) => ({
+        charts: s.charts,
+        activeChart: s.activeChart,
+        grid: s.grid,
+        sync: s.sync,
+        theme: s.theme,
+        watchlist: s.watchlist,
+        drawings: s.drawings,
+        drawingStyle: s.drawingStyle,
+        magnet: s.magnet,
+        layout: s.layout,
       }),
     },
   ),
@@ -219,11 +332,12 @@ export const useWorkspace = create<WorkspaceState>()(
 /** The account-saved part of the workspace (theme stays per device). */
 export function layoutStateOf(s: WorkspaceState): LayoutState {
   return {
-    ticker: s.ticker,
-    interval: s.interval,
-    seriesKind: s.seriesKind,
+    version: 2,
+    charts: s.charts,
+    activeChart: s.activeChart,
+    grid: s.grid,
+    sync: s.sync,
     watchlist: s.watchlist,
-    studies: s.studies,
     drawings: s.drawings,
     drawingStyle: s.drawingStyle,
     magnet: s.magnet,
@@ -232,11 +346,12 @@ export function layoutStateOf(s: WorkspaceState): LayoutState {
 
 /** A fresh workspace: used after sign-out and for new/replacement account layouts. */
 export const DEFAULT_LAYOUT_STATE: LayoutState = {
-  ticker: 'BINANCE:BTCUSDT',
-  interval: '1h',
-  seriesKind: 'candles',
+  version: 2,
+  charts: [DEFAULT_CHART],
+  activeChart: 'c1',
+  grid: '1',
+  sync: DEFAULT_SYNC,
   watchlist: DEFAULT_WATCHLIST,
-  studies: [{ uid: 'volume', type: 'volume', params: {} }],
   drawings: {},
   drawingStyle: DEFAULT_STYLE,
   magnet: false,

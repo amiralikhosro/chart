@@ -22,18 +22,86 @@ export const StudyRecord = z.object({
   params: z.record(z.string().max(32), z.number().finite()),
 });
 
-/** The part of a workspace that is saved to an account (theme stays per device). */
-export const LayoutState = z.object({
+const SeriesKind = z.enum(['candles', 'bars', 'line', 'area', 'heikin-ashi']);
+const DrawingsByTicker = z.record(z.string().max(64), z.array(DrawingRecord).max(1000));
+
+export const ChartRecord = z.object({
+  id: z.string().max(32),
   ticker: z.string().max(64),
   interval: Interval,
-  seriesKind: z.enum(['candles', 'bars', 'line', 'area', 'heikin-ashi']),
-  watchlist: z.array(z.string().max(64)).max(500),
+  seriesKind: SeriesKind,
   studies: z.array(StudyRecord).max(50),
-  drawings: z.record(z.string().max(64), z.array(DrawingRecord).max(1000)),
+});
+export type ChartRecord = z.infer<typeof ChartRecord>;
+
+export const Grid = z.enum(['1', '1x2', '2x1', '2x2']);
+export type Grid = z.infer<typeof Grid>;
+export const GRID_SIZE: Record<Grid, number> = { '1': 1, '1x2': 2, '2x1': 2, '2x2': 4 };
+
+export const SyncOptions = z.object({
+  symbol: z.boolean(),
+  interval: z.boolean(),
+  crosshair: z.boolean(),
+  time: z.boolean(),
+});
+export type SyncOptions = z.infer<typeof SyncOptions>;
+
+/** v2: several charts. The part of a workspace saved to an account (theme stays per device). */
+const LayoutStateV2 = z.object({
+  version: z.literal(2),
+  charts: z.array(ChartRecord).min(1).max(4),
+  activeChart: z.string().max(32),
+  grid: Grid,
+  sync: SyncOptions,
+  watchlist: z.array(z.string().max(64)).max(500),
+  drawings: DrawingsByTicker,
   drawingStyle: DrawingRecord.shape.style,
   magnet: z.boolean(),
 });
-export type LayoutState = z.infer<typeof LayoutState>;
+
+/** v1 (Phase 1): one chart. Upgraded on read. */
+const LayoutStateV1 = z.object({
+  ticker: z.string().max(64),
+  interval: Interval,
+  seriesKind: SeriesKind,
+  watchlist: z.array(z.string().max(64)).max(500),
+  studies: z.array(StudyRecord).max(50),
+  drawings: DrawingsByTicker,
+  drawingStyle: DrawingRecord.shape.style,
+  magnet: z.boolean(),
+});
+
+export const DEFAULT_SYNC: SyncOptions = {
+  symbol: false,
+  interval: false,
+  crosshair: true,
+  time: false,
+};
+
+/** Accepts v1 or v2; always yields v2, so clients and stored copies compare equal. */
+export const LayoutState = z.union([
+  LayoutStateV2,
+  LayoutStateV1.transform((v1): z.infer<typeof LayoutStateV2> => ({
+    version: 2,
+    charts: [
+      {
+        id: 'c1',
+        ticker: v1.ticker,
+        interval: v1.interval,
+        seriesKind: v1.seriesKind,
+        studies: v1.studies,
+      },
+    ],
+    activeChart: 'c1',
+    grid: '1',
+    sync: DEFAULT_SYNC,
+    watchlist: v1.watchlist,
+    drawings: v1.drawings,
+    drawingStyle: v1.drawingStyle,
+    magnet: v1.magnet,
+  })),
+]);
+export type LayoutState = z.output<typeof LayoutState>;
 
 export const LayoutSummary = z.object({
   id: z.string(),

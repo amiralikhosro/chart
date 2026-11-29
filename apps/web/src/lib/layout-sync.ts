@@ -115,11 +115,11 @@ class LayoutSync {
     this.unsubscribe = useWorkspace.subscribe((s, prev) => {
       if (!s.layout || this.synced === null) return;
       if (
-        s.ticker !== prev.ticker ||
-        s.interval !== prev.interval ||
-        s.seriesKind !== prev.seriesKind ||
+        s.charts !== prev.charts ||
+        s.activeChart !== prev.activeChart ||
+        s.grid !== prev.grid ||
+        s.sync !== prev.sync ||
         s.watchlist !== prev.watchlist ||
-        s.studies !== prev.studies ||
         s.drawings !== prev.drawings ||
         s.drawingStyle !== prev.drawingStyle ||
         s.magnet !== prev.magnet

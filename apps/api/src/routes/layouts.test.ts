@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import type { z } from 'zod';
 import type { Layout, LayoutState } from '@repo/types';
 import { buildApp } from '../app';
 import { MAX_LAYOUTS_PER_USER, type LayoutRepo } from '../layouts/repo';
 
 const ok = async () => undefined;
-const state: LayoutState = {
+/** A v1 (single-chart) layout as an older client sends it; the API upgrades it to v2. */
+const state: z.input<typeof LayoutState> = {
   ticker: 'BINANCE:BTCUSDT',
   interval: '1h',
   seriesKind: 'candles',
@@ -94,7 +96,11 @@ describe('layout routes', () => {
       payload: { version, state: { ...state, interval: '4h' } },
     });
     expect(put.statusCode).toBe(200);
-    expect(put.json()).toMatchObject({ version: 2, state: { interval: '4h' } });
+    // v1 input is upgraded to v2 on the way in.
+    expect(put.json()).toMatchObject({
+      version: 2,
+      state: { version: 2, charts: [{ interval: '4h' }] },
+    });
 
     // A second writer still on version 1 gets the server copy back.
     const stale = await app.inject({

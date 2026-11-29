@@ -294,7 +294,7 @@ test('signed in: the workspace autosaves to the account layout and adopts server
       magnet: false,
     },
   };
-  const puts: { version: number; state?: { interval: string } }[] = [];
+  const puts: { version: number; state?: { charts: { interval: string }[] } }[] = [];
   let conflictOnce = false;
   await page.route('**/v1/layouts/bootstrap', (r) =>
     r.fulfill({
@@ -310,10 +310,15 @@ test('signed in: the workspace autosaves to the account layout and adopts server
     puts.push(body);
     if (conflictOnce) {
       conflictOnce = false;
+      // The stored copy is v2 by now (the client saved it): change its chart's interval.
+      const current = server.state as unknown as { charts: { interval: string }[] };
       server = {
         ...server,
         version: server.version + 5,
-        state: { ...server.state, interval: '1D' },
+        state: {
+          ...current,
+          charts: [{ ...current.charts[0]!, interval: '1D' }],
+        } as unknown as typeof server.state,
       };
       return r.fulfill({ status: 409, json: { error: 'conflict', current: server } });
     }
@@ -327,7 +332,7 @@ test('signed in: the workspace autosaves to the account layout and adopts server
   await expect(page.getByRole('button', { name: 'Layout: My layout' })).toBeVisible();
 
   await page.getByRole('button', { name: '4h', exact: true }).click();
-  await expect.poll(() => puts.at(-1)?.state?.interval, { timeout: 5000 }).toBe('4h');
+  await expect.poll(() => puts.at(-1)?.state?.charts[0]?.interval, { timeout: 5000 }).toBe('4h');
   expect(puts.at(-1)?.version).toBe(1);
   await expect(page.getByTestId('save-status')).toHaveText('Saved');
 
@@ -338,6 +343,50 @@ test('signed in: the workspace autosaves to the account layout and adopts server
   const count = puts.length;
   await page.waitForTimeout(1500);
   expect(puts.length).toBe(count); // adopting the server copy does not echo a save
+
+  expect(errors).toEqual([]);
+});
+
+test('multi-chart: grid, activation, symbol sync on, interval sync off', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  await mockBackend(page);
+  await page.goto('/');
+  await expect(page.getByTestId('realtime-status')).toContainText('Live');
+
+  await page.getByRole('button', { name: 'Chart layout' }).click();
+  await page.getByRole('button', { name: 'Two charts side by side' }).click();
+  await page.getByRole('checkbox', { name: 'Symbol' }).check();
+  await page.keyboard.press('Escape');
+  await page.mouse.click(5, 5);
+
+  const legends = page.getByTestId('legend');
+  await expect(legends).toHaveCount(2);
+  await expect(legends.nth(0)).toContainText('BTCUSDT · 1h');
+  await expect(legends.nth(1)).toContainText('BTCUSDT · 1h');
+
+  // Symbol sync: changing the active chart's symbol changes both.
+  await page.getByTestId('chart').nth(0).click();
+  await page.keyboard.type('ETH');
+  await page.keyboard.press('Enter');
+  await expect(legends.nth(0)).toContainText('ETHUSDT');
+  await expect(legends.nth(1)).toContainText('ETHUSDT');
+
+  // Interval sync off: only the chart activated by the click changes.
+  await page.getByTestId('chart').nth(1).click();
+  await expect(page.locator('[data-chart-id][data-active="true"]')).toHaveCount(1);
+  await page.getByRole('button', { name: '4h', exact: true }).click();
+  await expect(legends.nth(1)).toContainText('ETHUSDT · 4h');
+  await expect(legends.nth(0)).toContainText('ETHUSDT · 1h');
+
+  // Back to one chart keeps the active one; the grid survives a reload.
+  await page.getByRole('button', { name: 'Chart layout' }).click();
+  await page.getByRole('button', { name: 'Four charts' }).click();
+  await page.mouse.click(5, 5);
+  await expect(legends).toHaveCount(4);
+  await page.reload();
+  await expect(page.getByTestId('legend')).toHaveCount(4);
 
   expect(errors).toEqual([]);
 });

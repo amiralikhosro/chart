@@ -1,8 +1,11 @@
 import type { Bar } from '@repo/types';
+import type { Interval } from '@repo/types';
+import type { StudyInstance } from '@/lib/store';
 import { StudyChips } from './study-chips';
 import { formatPct, formatPrice, formatVolume, symbolOf } from '@/lib/format';
 
 interface Props {
+  studies: StudyInstance[];
   ticker: string;
   interval: string;
   name: string | undefined;
@@ -11,7 +14,7 @@ interface Props {
   prev: Bar | undefined;
 }
 
-export function Legend({ ticker, interval, name, precision, bar, prev }: Props) {
+export function Legend({ studies, ticker, interval, name, precision, bar, prev }: Props) {
   const ref = prev?.close ?? bar?.open;
   const change = bar && ref ? ((bar.close - ref) / ref) * 100 : null;
   const tone = change == null ? 'text-fg-muted' : change >= 0 ? 'text-up' : 'text-down';
@@ -44,7 +47,7 @@ export function Legend({ ticker, interval, name, precision, bar, prev }: Props) 
           </span>
         </span>
       )}
-      <StudyChips />
+      <StudyChips studies={studies} interval={interval as Interval} />
     </div>
   );
 }

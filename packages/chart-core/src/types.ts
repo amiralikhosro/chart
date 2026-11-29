@@ -27,6 +27,12 @@ export interface ChartOptions {
   heikinAshi?: (bars: readonly Bar[]) => Bar[];
 }
 
+/** UNIX seconds, inclusive. */
+export interface TimeRange {
+  from: number;
+  to: number;
+}
+
 export interface PriceLineSpec {
   id: string;
   price: number;
@@ -99,6 +105,14 @@ export interface ChartCore {
   setDrawingStyle(style: DrawingStyle): void;
   setMagnet(on: boolean): void;
   onDrawingEvent(callback: (e: DrawingEvent) => void): Unsubscribe;
+  // Multi-chart sync. Only user-caused changes are reported, so syncing two charts can't
+  // loop; programmatic changes (setBars, prepend, the setters below) are not echoed.
+  /** Time under the user's crosshair (null when it leaves the chart). */
+  onCrosshairTime(callback: (time: number | null) => void): Unsubscribe;
+  /** Shows the crosshair at the bar containing `time` (null clears it). */
+  setCrosshairTime(time: number | null): void;
+  onVisibleTimeRangeChange(callback: (range: TimeRange) => void): Unsubscribe;
+  setVisibleTimeRange(range: TimeRange): void;
   /** Labeled horizontal price lines on the price axis (e.g. alert levels). Replaces all. */
   setPriceLines(lines: readonly PriceLineSpec[]): void;
   destroy(): void;

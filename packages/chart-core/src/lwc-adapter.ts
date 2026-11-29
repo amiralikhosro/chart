@@ -25,6 +25,7 @@ import type {
   PriceLineSpec,
   SeriesKind,
   StudySpec,
+  TimeRange,
   Unsubscribe,
 } from './types';
 import { planStudyUpdate, type StudySnapshot } from './study-plan';
@@ -60,6 +61,8 @@ export class LwcChart implements ChartCore {
   private destroyed = false;
   private readonly drawings: DrawingLayer;
   private priceLineSpecs: readonly PriceLineSpec[] = [];
+  /** >0 while the chart moves itself (data loads, sync setters): don't report those. */
+  private programmatic = 0;
   private priceLines: IPriceLine[] = [];
   private readonly heikinAshi: ChartOptions['heikinAshi'];
 
@@ -104,7 +107,7 @@ export class LwcChart implements ChartCore {
     this.generation++;
     this.bars = [...bars];
     this.reindex();
-    this.series.setData(this.toData(this.bars));
+    this.quietly(() => this.series.setData(this.toData(this.bars)));
     this.drawings.setBars(this.bars);
   }
 
@@ -117,13 +120,15 @@ export class LwcChart implements ChartCore {
     this.generation++;
     this.bars = [...older, ...this.bars];
     this.reindex();
-    this.series.setData(this.toData(this.bars));
+    this.quietly(() => {
+      this.series.setData(this.toData(this.bars));
+      if (range) {
+        this.chart
+          .timeScale()
+          .setVisibleLogicalRange({ from: range.from + older.length, to: range.to + older.length });
+      }
+    });
     this.drawings.setBars(this.bars);
-    if (range) {
-      this.chart
-        .timeScale()
-        .setVisibleLogicalRange({ from: range.from + older.length, to: range.to + older.length });
-    }
   }
 
   updateBar(bar: Bar): void {
@@ -189,6 +194,71 @@ export class LwcChart implements ChartCore {
     return this.drawings.onEvent(callback);
   }
 
+  onCrosshairTime(callback: (time: number | null) => void): Unsubscribe {
+    const handler = (p: MouseEventParams<Time>) => {
+      if (!p.sourceEvent) return; // set by setCrosshairTime, not the user
+      callback(typeof p.time === 'number' ? p.time : null);
+    };
+    this.chart.subscribeCrosshairMove(handler);
+    return () => this.chart.unsubscribeCrosshairMove(handler);
+  }
+
+  setCrosshairTime(time: number | null): void {
+    if (this.destroyed) return;
+    const bar = time === null ? undefined : this.barAtOrBefore(time);
+    if (!bar) {
+      this.chart.clearCrosshairPosition();
+      return;
+    }
+    // Another chart's interval may differ: snap to the bar that contains `time`.
+    this.chart.setCrosshairPosition(bar.close, bar.time as UTCTimestamp, this.series);
+  }
+
+  onVisibleTimeRangeChange(callback: (range: TimeRange) => void): Unsubscribe {
+    const ts = this.chart.timeScale();
+    const handler = () => {
+      if (this.programmatic > 0) return;
+      const r = ts.getVisibleRange();
+      if (r && typeof r.from === 'number' && typeof r.to === 'number')
+        callback({ from: r.from, to: r.to });
+    };
+    ts.subscribeVisibleTimeRangeChange(handler);
+    return () => ts.unsubscribeVisibleTimeRangeChange(handler);
+  }
+
+  setVisibleTimeRange(range: TimeRange): void {
+    if (this.destroyed || this.bars.length === 0) return;
+    this.quietly(() =>
+      this.chart
+        .timeScale()
+        .setVisibleRange({ from: range.from as UTCTimestamp, to: range.to as UTCTimestamp }),
+    );
+  }
+
+  /** Runs a chart mutation whose visible-range changes must not be reported as user moves. */
+  private quietly(fn: () => void): void {
+    this.programmatic++;
+    try {
+      fn();
+    } finally {
+      // LWC reports range changes asynchronously (next frame): release after it.
+      requestAnimationFrame(() => requestAnimationFrame(() => this.programmatic--));
+    }
+  }
+
+  private barAtOrBefore(time: number): Bar | undefined {
+    const b = this.bars;
+    if (b.length === 0 || time < b[0]!.time) return undefined;
+    let lo = 0;
+    let hi = b.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (b[mid]!.time <= time) lo = mid;
+      else hi = mid - 1;
+    }
+    return b[lo];
+  }
+
   setPriceLines(lines: readonly PriceLineSpec[]): void {
     if (this.destroyed) return;
     for (const l of this.priceLines) this.series.removePriceLine(l);
@@ -217,7 +287,7 @@ export class LwcChart implements ChartCore {
   }
 
   fitContent(): void {
-    this.chart.timeScale().fitContent();
+    this.quietly(() => this.chart.timeScale().fitContent());
   }
 
   onNearStart(callback: () => void, threshold = 50): Unsubscribe {

@@ -2,6 +2,7 @@
 
 import dynamic from 'next/dynamic';
 import { useEffect } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { Button } from '@repo/ui';
 import type { SeriesKind } from '@repo/chart-core';
 import type { Interval } from '@repo/types';
@@ -14,6 +15,7 @@ import { SidePanel } from './side-panel';
 import { Toasts } from './toasts';
 import { AccountMenu } from './account-menu';
 import { DrawingToolbar } from './drawing-toolbar';
+import { LayoutGridMenu } from './layout-grid-menu';
 import { LayoutMenu } from './layout-menu';
 import { IndicatorsMenu } from './indicators-menu';
 import { StatusBar } from './status-bar';
@@ -45,6 +47,26 @@ export function Workspace() {
 
   useEffect(() => {
     void useWorkspace.persist.rehydrate();
+  }, []);
+
+  // One keyboard handler for the workspace, acting on the active chart (not one per chart).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t?.closest('input, textarea, select, [contenteditable="true"]')) return;
+      const s = useWorkspace.getState();
+      const chart = s.chart;
+      if (!chart) return;
+      if (e.key === 'Escape') {
+        chart.cancelDrawing();
+        s.setActiveTool(null);
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && chart.selectedDrawing()) {
+        e.preventDefault();
+        chart.deleteDrawing(chart.selectedDrawing()!);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
   }, []);
   useLayoutSync();
   useAlertStream();
@@ -98,6 +120,7 @@ export function Workspace() {
         </div>
         <span className="mx-2 h-5 w-px bg-border" aria-hidden />
         <IndicatorsMenu />
+        <LayoutGridMenu />
         <Button variant="ghost" onClick={() => setAlertDraft({ ticker })} aria-label="Create alert">
           Alert
         </Button>
@@ -112,7 +135,7 @@ export function Workspace() {
       <div className="grid min-h-0 grid-cols-[auto_1fr_17rem]">
         <DrawingToolbar />
         <main className="min-h-0 min-w-0">
-          <ChartView />
+          <ChartGrid />
         </main>
         <SidePanel />
       </div>
@@ -126,6 +149,35 @@ export function Workspace() {
           onClose={() => setAlertDraft(null)}
         />
       )}
+    </div>
+  );
+}
+
+const GRID_CLASS: Record<string, string> = {
+  '1': 'grid-cols-1 grid-rows-1',
+  '1x2': 'grid-cols-2 grid-rows-1',
+  '2x1': 'grid-cols-1 grid-rows-2',
+  '2x2': 'grid-cols-2 grid-rows-2',
+};
+
+function ChartGrid() {
+  const grid = useWorkspace((s) => s.grid);
+  const ids = useWorkspace(useShallow((s) => s.charts.map((c) => c.id)));
+  const active = useWorkspace((s) => s.activeChart);
+  return (
+    <div className={`grid h-full gap-px bg-border ${GRID_CLASS[grid]}`}>
+      {ids.map((id) => (
+        <div
+          key={id}
+          className={`relative min-h-0 min-w-0 bg-bg ${
+            ids.length > 1 && id === active
+              ? 'outline outline-1 -outline-offset-1 outline-accent'
+              : ''
+          }`}
+        >
+          <ChartView id={id} />
+        </div>
+      ))}
     </div>
   );
 }

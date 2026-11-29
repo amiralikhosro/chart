@@ -2,11 +2,19 @@
 
 import { useState } from 'react';
 import { INDICATOR_BY_ID, instanceLabel, resolveParams, supports } from '@/lib/indicators';
+import type { Interval } from '@repo/types';
 import { useWorkspace, type StudyInstance } from '@/lib/store';
 
 /** Active indicator instances under the legend: open settings, remove. */
-export function StudyChips() {
-  const { studies, removeStudy, interval } = useWorkspace();
+export function StudyChips({
+  studies,
+  interval,
+}: {
+  studies: StudyInstance[];
+  interval: Interval;
+}) {
+  // Chips act on the active chart: pressing inside a chart activates it first.
+  const removeStudy = useWorkspace((s) => s.removeStudy);
   const [editing, setEditing] = useState<string | null>(null);
   if (studies.length === 0) return null;
   return (

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Layout, LayoutState } from '@repo/types';
+import type { Interval, Layout, LayoutState } from '@repo/types';
 
 const api = vi.hoisted(() => ({
   list: vi.fn(),
@@ -18,11 +18,22 @@ const { LayoutHttpError } = await import('./layouts-api');
 
 const A = '00000000-0000-4000-8000-00000000000a';
 const B = '00000000-0000-4000-8000-00000000000b';
-const state = (over: Partial<LayoutState> = {}): LayoutState => ({
+type Over = Partial<LayoutState> & { ticker?: string; interval?: Interval };
+/** A v2 layout whose (single) chart takes `ticker`/`interval` from `over`. */
+const state = ({ ticker, interval, ...rest }: Over = {}): LayoutState => ({
   ...DEFAULT_LAYOUT_STATE,
-  ...over,
+  ...rest,
+  charts: [
+    {
+      ...DEFAULT_LAYOUT_STATE.charts[0]!,
+      ...(ticker ? { ticker } : {}),
+      ...(interval ? { interval } : {}),
+    },
+  ],
 });
-const layout = (id: string, over: Partial<LayoutState> = {}, version = 1): Layout => ({
+const withInterval = (interval: Interval) =>
+  expect.objectContaining({ charts: [expect.objectContaining({ interval })] });
+const layout = (id: string, over: Over = {}, version = 1): Layout => ({
   id,
   name: id === A ? 'A' : 'B',
   version,
@@ -69,7 +80,7 @@ describe('layoutSync', () => {
     useWorkspace.getState().setInterval('4h');
     await vi.advanceTimersByTimeAsync(1100);
     expect(api.save).toHaveBeenCalledTimes(1);
-    expect(api.save).toHaveBeenCalledWith(A, expect.objectContaining({ interval: '4h' }), 1);
+    expect(api.save).toHaveBeenCalledWith(A, withInterval('4h'), 1);
     expect(useWorkspace.getState().layout?.version).toBe(2);
   });
 
@@ -99,7 +110,7 @@ describe('layoutSync', () => {
       }));
     await vi.advanceTimersByTimeAsync(1100);
     await vi.advanceTimersByTimeAsync(10);
-    expect(api.save).toHaveBeenLastCalledWith(A, expect.objectContaining({ interval: '4h' }), 3);
+    expect(api.save).toHaveBeenLastCalledWith(A, withInterval('4h'), 3);
     expect(useWorkspace.getState().interval).toBe('4h');
   });
 
@@ -136,7 +147,7 @@ describe('layoutSync', () => {
     await signIn(layout(A, { ticker: 'BINANCE:ETHUSDT', drawings: { 'BINANCE:ETHUSDT': [] } }));
     await layoutSync.setUser(null);
     expect(useWorkspace.getState()).toMatchObject({
-      ticker: DEFAULT_LAYOUT_STATE.ticker,
+      ticker: 'BINANCE:BTCUSDT',
       layout: null,
     });
   });
@@ -152,7 +163,7 @@ describe('layoutSync', () => {
     await layoutSync.remove();
     expect(api.create).toHaveBeenCalledWith('My layout', DEFAULT_LAYOUT_STATE);
     expect(useWorkspace.getState()).toMatchObject({
-      interval: DEFAULT_LAYOUT_STATE.interval,
+      interval: '1h',
       layout: { id: B },
     });
   });

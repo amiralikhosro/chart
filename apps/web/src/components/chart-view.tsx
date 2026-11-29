@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { createChartCore, type ChartCore, type ChartTheme } from '@repo/chart-core';
+import { createChartCore, type ChartCore, type ChartTheme, type Drawing } from '@repo/chart-core';
 import type { Bar } from '@repo/types';
 import { fetchBars } from '@/lib/api';
 import { ChartFeed, type FeedState } from '@/lib/chart-feed';
@@ -11,6 +11,7 @@ import { heikinAshi, type Palette } from '@/lib/indicators';
 import { getRealtime } from '@/lib/realtime-client';
 import { useWorkspace } from '@/lib/store';
 import { useStudies } from '@/lib/use-studies';
+import { syncBus } from '@/lib/sync-bus';
 import { useSymbol } from '@/lib/use-symbol';
 import { useAlertList } from '@/lib/use-alerts';
 import { DrawingProperties } from './drawing-properties';
@@ -46,7 +47,7 @@ function themeFromCss(el: HTMLElement): { theme: ChartTheme; palette: Palette } 
   };
 }
 
-export function ChartView() {
+export function ChartView({ id }: { id: string }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [engine, setEngine] = useState<Engine | null>(null);
   const [chart, setChart] = useState<ChartCore | null>(null);
@@ -54,20 +55,27 @@ export function ChartView() {
   const [feedState, setFeedState] = useState<FeedState>({ status: 'loading' });
   const [hovered, setHovered] = useState<Bar | null>(null);
   const [last, setLast] = useState<{ bar: Bar; prev?: Bar } | null>(null);
-  const {
-    ticker,
-    interval,
-    seriesKind,
-    theme,
-    studies,
-    activeTool,
-    magnet,
-    drawingStyle,
-    hydrated,
-    layoutRevision,
-  } = useWorkspace();
+  // Selectors keep the other charts from re-rendering on this one's changes.
+  const state = useWorkspace((s) => s.charts.find((c) => c.id === id));
+  const isActive = useWorkspace((s) => s.activeChart === id);
+  const theme = useWorkspace((s) => s.theme);
+  const activeTool = useWorkspace((s) => s.activeTool);
+  const magnet = useWorkspace((s) => s.magnet);
+  const drawingStyle = useWorkspace((s) => s.drawingStyle);
+  const hydrated = useWorkspace((s) => s.hydrated);
+  const layoutRevision = useWorkspace((s) => s.layoutRevision);
+  const sync = useWorkspace((s) => s.sync);
+  const ticker = state?.ticker ?? 'BINANCE:BTCUSDT';
+  const interval = state?.interval ?? '1h';
+  const seriesKind = state?.seriesKind ?? 'candles';
+  const studies = useMemo(() => state?.studies ?? [], [state?.studies]);
+  const drawingsForTicker = useWorkspace((s) => s.drawings[ticker]);
   const tickerRef = useRef(ticker);
   tickerRef.current = ticker;
+  const syncRef = useRef(sync);
+  syncRef.current = sync;
+  /** The drawing list this chart last emitted: don't push it back into the same chart. */
+  const emitted = useRef<Drawing[] | null>(null);
   const symbol = useSymbol(ticker);
   const precision = symbol.data?.pricePrecision ?? 2;
   const study = useStudies({ chart, engine, studies, interval, palette, precision });
@@ -87,31 +95,59 @@ export function ChartView() {
     if (!el || !engine) return;
     const { theme: t, palette: p } = themeFromCss(el);
     const c = createChartCore(el, { theme: t, heikinAshi: (bars) => heikinAshi(engine, bars) });
-    const off = c.onCrosshairBar(setHovered);
-    const store = useWorkspace.getState();
-    const offDrawings = c.onDrawingEvent((e) => {
-      const s = useWorkspace.getState();
-      if (e.type === 'change') s.setDrawings(tickerRef.current, e.drawings);
-      else if (e.type === 'select') s.setSelectedDrawing(e.id);
-      else s.setActiveTool(null); // tool finished: back to the cursor
-    });
+    const offs = [
+      c.onCrosshairBar(setHovered),
+      c.onDrawingEvent((e) => {
+        const s = useWorkspace.getState();
+        if (e.type === 'change') {
+          emitted.current = e.drawings;
+          s.setDrawings(tickerRef.current, e.drawings);
+        } else if (e.type === 'select') s.setSelectedDrawing(e.id);
+        else s.setActiveTool(null); // tool finished: back to the cursor
+      }),
+      // Sync out: only user-caused moves are reported by chart-core (no echo loops).
+      c.onCrosshairTime(
+        (time) => syncRef.current.crosshair && syncBus.emit('crosshair', { from: id, time }),
+      ),
+      c.onVisibleTimeRangeChange(
+        (range) => syncRef.current.time && syncBus.emit('range', { from: id, range }),
+      ),
+      // Sync in.
+      syncBus.on(
+        'crosshair',
+        (e) => e.from !== id && syncRef.current.crosshair && c.setCrosshairTime(e.time),
+      ),
+      syncBus.on(
+        'range',
+        (e) => e.from !== id && syncRef.current.time && c.setVisibleTimeRange(e.range),
+      ),
+    ];
     setChart(c);
-    store.setChart(c);
+    useWorkspace.getState().registerChart(id, c);
     setPalette(p);
     return () => {
-      off();
-      offDrawings();
-      useWorkspace.getState().setChart(null);
+      offs.forEach((off) => off());
+      useWorkspace.getState().registerChart(id, null);
       c.destroy();
       setChart(null);
     };
-  }, [engine]);
+  }, [engine, id]);
 
-  // Drawings belong to the symbol (every interval shows them). Push them only when the
-  // symbol, the persisted state or the loaded layout changes — the chart itself is the
-  // source of edits.
+  // Drawings belong to the symbol: every chart and interval of it shows them. Push when
+  // the symbol, the loaded layout, or another chart's edit changes the list — but never
+  // the list this chart just emitted (that would reset its in-progress interaction).
   useEffect(() => {
     if (!chart || !hydrated) return;
+    const list = drawingsForTicker ?? [];
+    const mine = emitted.current;
+    if (mine && (mine === drawingsForTicker || (mine.length === 0 && !drawingsForTicker))) return;
+    emitted.current = null;
+    chart.setDrawings(list);
+  }, [chart, drawingsForTicker, hydrated]);
+
+  useEffect(() => {
+    if (!chart || !hydrated) return;
+    emitted.current = null;
     chart.setDrawings(useWorkspace.getState().drawings[ticker] ?? []);
     useWorkspace.getState().setSelectedDrawing(null);
   }, [chart, ticker, hydrated, layoutRevision]);
@@ -133,9 +169,10 @@ export function ChartView() {
     );
   }, [chart, palette, alerts.data, ticker]);
 
+  // Tools act on the active chart only.
   useEffect(() => {
-    chart?.setDrawingTool(activeTool);
-  }, [chart, activeTool]);
+    chart?.setDrawingTool(isActive ? activeTool : null);
+  }, [chart, activeTool, isActive]);
 
   useEffect(() => {
     chart?.setMagnet(magnet);
@@ -144,24 +181,6 @@ export function ChartView() {
   useEffect(() => {
     chart?.setDrawingStyle(drawingStyle);
   }, [chart, drawingStyle]);
-
-  // Delete removes the selected drawing; Escape abandons a drawing / leaves the tool.
-  useEffect(() => {
-    if (!chart) return;
-    const onKey = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement | null;
-      if (t?.closest('input, textarea, select, [contenteditable="true"]')) return;
-      if (e.key === 'Escape') {
-        chart.cancelDrawing();
-        useWorkspace.getState().setActiveTool(null);
-      } else if ((e.key === 'Delete' || e.key === 'Backspace') && chart.selectedDrawing()) {
-        e.preventDefault();
-        chart.deleteDrawing(chart.selectedDrawing()!);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [chart]);
 
   // One feed per chart + ticker + interval. The wrapper mirrors the bars for studies/legend.
   useEffect(() => {
@@ -233,10 +252,17 @@ export function ChartView() {
   const prev = useMemo(() => (hovered ? undefined : last?.prev), [hovered, last]);
 
   return (
-    <div className="relative h-full w-full">
+    <div
+      className={`relative h-full w-full ${isActive ? '' : 'opacity-95'}`}
+      data-chart-id={id}
+      data-active={isActive}
+      // Capture: activate before a drawing tool or the chart handles the press.
+      onPointerDownCapture={() => useWorkspace.getState().setActiveChart(id)}
+    >
       <div ref={containerRef} className="h-full w-full" data-testid="chart" />
-      <DrawingProperties />
+      {isActive && <DrawingProperties />}
       <Legend
+        studies={studies}
         ticker={ticker}
         interval={interval}
         name={symbol.data?.name}

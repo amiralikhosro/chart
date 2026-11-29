@@ -19,6 +19,7 @@ export type {
   SeriesKind,
   StudyLine,
   StudySpec,
+  TimeRange,
   Unsubscribe,
 } from './types';
 
