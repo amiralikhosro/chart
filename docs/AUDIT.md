@@ -35,11 +35,11 @@ Updated with every gap-closing batch. Last audit: 2026-11-29.
 
 ## Screeners, watchlists, alerts
 
-| Area       | Status | Notes                                                                                                                                                                                       |
-| ---------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Screener   | 🟡     | Crypto pairs across exchanges, filters, presets, URL state. Missing: saved screens, column sets, more fields                                                                                |
-| Watchlists | 🟡     | Up to 20 lists per layout (create, rename, delete, switch), import/export as text. Missing: sections, flags/colors, symbol details panel                                                    |
-| Alerts     | 🟡     | Price, indicator, script `alert()`; once/every time; in-app + desktop notification + signed webhook; log; 24/7 server-side. Missing: drawing alerts, strategy fill alerts, email, push, SMS |
+| Area       | Status | Notes                                                                                                                                                                                                                       |
+| ---------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Screener   | ✅     | Crypto pairs across exchanges; 24h/1W/1M/3M/YTD/1Y change, range, volume, relative volume; filters, presets, URL state; column picker; saved screens (per browser). Missing: server-synced screens, technical-rating fields |
+| Watchlists | 🟡     | Up to 20 lists per layout (create, rename, delete, switch), import/export as text. Missing: sections, flags/colors, symbol details panel                                                                                    |
+| Alerts     | 🟡     | Price, indicator, script `alert()`; once/every time; in-app + desktop notification + signed webhook; log; 24/7 server-side. Missing: drawing alerts, strategy fill alerts, email, push, SMS                                 |
 
 ## Trading
 

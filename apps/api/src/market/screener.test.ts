@@ -21,6 +21,12 @@ describe('screenerSql', () => {
     expect(params[0]).toBe('LBANK');
   });
 
+  it('filters relative volume on the computed column, before paging', () => {
+    const { text, params } = screenerSql(q({ minRelVolume: 2, limit: 5 }));
+    expect(text).toMatch(/FROM rows\s+WHERE rel_volume >= \$1/);
+    expect(params).toEqual([2, 5, 0]);
+  });
+
   it('escapes LIKE wildcards in the search', () => {
     expect(screenerSql(q({ q: '50%_' })).params[0]).toBe('%50\\%\\_%');
   });

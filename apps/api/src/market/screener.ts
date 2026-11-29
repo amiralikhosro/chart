@@ -7,7 +7,11 @@ const SORT_SQL: Record<ScreenerSort, string> = {
   change: 'change_pct',
   changeWeek: 'change_week',
   changeMonth: 'change_month',
+  change3M: 'change_3m',
+  changeYtd: 'change_ytd',
+  changeYear: 'change_year',
   volume: 'quote_volume',
+  relVolume: 'rel_volume',
   range: 'range_pct',
 };
 
@@ -30,6 +34,10 @@ export const PERIOD_SQL: Record<PerformancePeriod, string> = {
   '1Y': closeAgo("INTERVAL '1 year'"),
 };
 
+/** Average daily base volume over the 30 closed days before today (correlated on `s.id`). */
+const AVG_VOLUME_30D = `(SELECT avg(volume) FROM market.bars_1d
+     WHERE symbol_id = s.id AND ts >= now() - INTERVAL '31 days' AND ts <= now() - INTERVAL '1 day')`;
+
 /**
  * Screener SQL over tracked symbols with stats. Filters become positional parameters;
  * the sort is chosen from a whitelist. Each row carries `count(*) OVER ()` as `total`.
@@ -51,6 +59,8 @@ export function screenerSql(q: ScreenerQuery): { text: string; params: (string |
   if (q.minChange !== undefined) where.push(`st.change_pct_24h >= ${p(q.minChange)}`);
   if (q.maxChange !== undefined) where.push(`st.change_pct_24h <= ${p(q.maxChange)}`);
   if (q.minVolume !== undefined) where.push(`st.quote_volume_24h >= ${p(q.minVolume)}`);
+  const outer: string[] = [];
+  if (q.minRelVolume !== undefined) outer.push(`rel_volume >= ${p(q.minRelVolume)}`);
   const dir = q.dir === 'asc' ? 'ASC' : 'DESC';
   const text = `
     WITH rows AS (
@@ -60,12 +70,17 @@ export function screenerSql(q: ScreenerQuery): { text: string; params: (string |
              extract(epoch FROM st.updated_at)::bigint AS updated_at,
              (st.high_24h - st.low_24h) / nullif(st.low_24h, 0) * 100 AS range_pct,
              (st.price / nullif(${PERIOD_SQL['1W']}, 0) - 1) * 100 AS change_week,
-             (st.price / nullif(${PERIOD_SQL['1M']}, 0) - 1) * 100 AS change_month
+             (st.price / nullif(${PERIOD_SQL['1M']}, 0) - 1) * 100 AS change_month,
+             (st.price / nullif(${PERIOD_SQL['3M']}, 0) - 1) * 100 AS change_3m,
+             (st.price / nullif(${PERIOD_SQL.YTD}, 0) - 1) * 100 AS change_ytd,
+             (st.price / nullif(${PERIOD_SQL['1Y']}, 0) - 1) * 100 AS change_year,
+             st.volume_24h / nullif(${AVG_VOLUME_30D}, 0) AS rel_volume
       FROM market.symbols s
       JOIN market.symbol_stats st ON st.symbol_id = s.id
       WHERE ${where.join(' AND ')}
     )
     SELECT *, count(*) OVER () AS total FROM rows
+    ${outer.length ? `WHERE ${outer.join(' AND ')}` : ''}
     ORDER BY ${SORT_SQL[q.sort]} ${dir} NULLS LAST, ticker
     LIMIT ${p(q.limit)} OFFSET ${p(q.offset)}`;
   return { text, params };

@@ -47,7 +47,11 @@ export const ScreenerSort = z.enum([
   'change',
   'changeWeek',
   'changeMonth',
+  'change3M',
+  'changeYtd',
+  'changeYear',
   'volume',
+  'relVolume',
   'range',
 ]);
 export type ScreenerSort = z.infer<typeof ScreenerSort>;
@@ -69,6 +73,8 @@ export const ScreenerQuery = z.object({
   maxChange: optNum,
   /** Minimum 24h quote volume (USDT). */
   minVolume: optNum,
+  /** Minimum relative volume (24h vs the 30-day daily average). */
+  minRelVolume: optNum,
   sort: ScreenerSort.default('volume'),
   dir: z.enum(['asc', 'desc']).default('desc'),
   limit: z.coerce.number().int().min(1).max(500).default(100),
@@ -89,6 +95,12 @@ export const ScreenerRow = z.object({
   /** Change vs the daily close 7 / 30 days ago, percent; null without that history. */
   changeWeekPct: z.number().nullable(),
   changeMonthPct: z.number().nullable(),
+  /** Change vs 3 months ago, since the end of last year, and vs a year ago, percent. */
+  change3MPct: z.number().nullable(),
+  changeYtdPct: z.number().nullable(),
+  changeYearPct: z.number().nullable(),
+  /** 24h base volume over the average daily volume of the previous 30 days. */
+  relVolume: z.number().nullable(),
   high: z.number(),
   low: z.number(),
   /** 24h volume in the base asset and in the quote asset (USDT). */

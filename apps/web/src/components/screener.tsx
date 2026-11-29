@@ -3,7 +3,7 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ScreenerQuery, type ScreenerRow, type ScreenerSort } from '@repo/types';
 import { formatPct, formatPrice, formatVolume } from '@/lib/format';
 import {
@@ -13,11 +13,18 @@ import {
   screenerSearch,
   symbolPath,
 } from '@/lib/markets-api';
+import {
+  DEFAULT_COLUMNS,
+  MAX_SCREENS,
+  SCREENER_COLUMNS,
+  type ScreenerColumn,
+  useScreenerPrefs,
+} from '@/lib/screener-prefs';
 
 const PAGE = 100;
 
 interface Column {
-  key: string;
+  key: ScreenerColumn;
   label: string;
   sort?: ScreenerSort;
   align?: 'right';
@@ -30,7 +37,7 @@ function Change({ value }: { value: number | null }) {
   return <span className={tone}>{formatPct(value)}</span>;
 }
 
-const COLUMNS: Column[] = [
+const ALL_COLUMNS: Column[] = [
   {
     key: 'name',
     label: 'Symbol',
@@ -74,6 +81,27 @@ const COLUMNS: Column[] = [
     cell: (r) => <Change value={r.changeMonthPct} />,
   },
   {
+    key: 'm3',
+    label: 'Chg 3M',
+    sort: 'change3M',
+    align: 'right',
+    cell: (r) => <Change value={r.change3MPct} />,
+  },
+  {
+    key: 'ytd',
+    label: 'Chg YTD',
+    sort: 'changeYtd',
+    align: 'right',
+    cell: (r) => <Change value={r.changeYtdPct} />,
+  },
+  {
+    key: 'year',
+    label: 'Chg 1Y',
+    sort: 'changeYear',
+    align: 'right',
+    cell: (r) => <Change value={r.changeYearPct} />,
+  },
+  {
     key: 'high',
     label: 'High 24h',
     align: 'right',
@@ -99,7 +127,26 @@ const COLUMNS: Column[] = [
     align: 'right',
     cell: (r) => `$${formatVolume(r.quoteVolume)}`,
   },
+  {
+    key: 'relVolume',
+    label: 'Rel vol',
+    sort: 'relVolume',
+    align: 'right',
+    cell: (r) =>
+      r.relVolume == null ? (
+        <span className="text-fg-muted">—</span>
+      ) : (
+        <span className={r.relVolume >= 2 ? 'font-semibold text-accent' : ''}>
+          {r.relVolume.toFixed(2)}×
+        </span>
+      ),
+  },
 ];
+
+const COLUMN_LABEL = Object.fromEntries(ALL_COLUMNS.map((c) => [c.key, c.label])) as Record<
+  ScreenerColumn,
+  string
+>;
 
 const PRESETS: { label: string; params: Partial<ScreenerQuery> }[] = [
   { label: 'Most traded', params: { sort: 'volume', dir: 'desc' } },
@@ -107,6 +154,14 @@ const PRESETS: { label: string; params: Partial<ScreenerQuery> }[] = [
   { label: 'Losers', params: { sort: 'change', dir: 'asc', maxChange: 0 } },
   { label: 'Most volatile', params: { sort: 'range', dir: 'desc' } },
   { label: 'Weekly leaders', params: { sort: 'changeWeek', dir: 'desc' } },
+  { label: 'Unusual volume', params: { sort: 'relVolume', dir: 'desc' } },
+];
+
+const REL_VOLUME_FLOORS = [
+  { label: 'Any rel vol', value: undefined },
+  { label: 'Rel vol ≥ 1.5×', value: 1.5 },
+  { label: 'Rel vol ≥ 2×', value: 2 },
+  { label: 'Rel vol ≥ 3×', value: 3 },
 ];
 
 const VOLUME_FLOORS = [
@@ -139,12 +194,20 @@ function useScreenerParams() {
     const qs = screenerSearch(merged);
     router.replace(qs ? `${path}?${qs}` : path, { scroll: false });
   };
-  return { params, set };
+  /** Replaces the whole state with a saved query string. */
+  const load = (qs: string) => router.replace(qs ? `${path}?${qs}` : path, { scroll: false });
+  return { params, set, load };
 }
 
 export function Screener() {
-  const { params, set } = useScreenerParams();
+  const { params, set, load } = useScreenerParams();
   const [query, setQuery] = useState(params.q);
+  // Prefs come from localStorage: render the defaults until mounted so SSR markup matches.
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+  const prefColumns = useScreenerPrefs((s) => s.columns);
+  const visible = mounted ? prefColumns : DEFAULT_COLUMNS;
+  const COLUMNS = ALL_COLUMNS.filter((c) => visible.includes(c.key));
   const exchanges = useQuery({
     queryKey: ['exchanges'],
     queryFn: ({ signal }) => fetchExchanges(signal),
@@ -182,6 +245,16 @@ export function Screener() {
           {data ? `${total} pairs` : 'Loading…'} · USDT spot · {params.exchange ?? 'all exchanges'}{' '}
           · updates every 5s
         </p>
+        {mounted && (
+          <div className="ml-auto self-center">
+            <ScreenTools
+              onLoad={(qs) => {
+                load(qs);
+                setQuery(new URLSearchParams(qs).get('q') ?? '');
+              }}
+            />
+          </div>
+        )}
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -231,6 +304,20 @@ export function Screener() {
             {exchanges.data?.map((x) => (
               <option key={x.id} value={x.id}>
                 {x.id} ({x.symbols})
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Minimum relative volume"
+            value={params.minRelVolume ?? ''}
+            onChange={(e) =>
+              set({ minRelVolume: e.target.value ? Number(e.target.value) : undefined })
+            }
+            className="h-7 rounded-md border border-border bg-bg px-1 text-sm"
+          >
+            {REL_VOLUME_FLOORS.map((v) => (
+              <option key={v.label} value={v.value ?? ''}>
+                {v.label}
               </option>
             ))}
           </select>
@@ -357,6 +444,113 @@ export function Screener() {
           </button>
         </div>
       )}
+    </div>
+  );
+}
+
+/** Column picker and saved screens (both kept in this browser). */
+function ScreenTools({ onLoad }: { onLoad: (query: string) => void }) {
+  const { columns, screens, toggleColumn, setColumns, saveScreen, deleteScreen } =
+    useScreenerPrefs();
+  const [name, setName] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const menu =
+    'absolute right-0 z-20 mt-1 rounded-md border border-border bg-surface p-2 text-sm shadow-lg';
+  const trigger =
+    'flex h-7 cursor-pointer list-none items-center rounded-md border border-border px-2.5 text-sm text-fg-muted hover:bg-surface-raised hover:text-fg';
+  const close = (el: HTMLElement) => el.closest('details')?.removeAttribute('open');
+
+  return (
+    <div className="flex items-center gap-2">
+      <details className="relative">
+        <summary className={trigger}>Columns</summary>
+        <div className={`${menu} w-48`} role="group" aria-label="Visible columns">
+          {SCREENER_COLUMNS.filter((c) => c !== 'name').map((c) => (
+            <label
+              key={c}
+              className="flex items-center gap-2 rounded px-1 py-0.5 hover:bg-surface-raised"
+            >
+              <input
+                type="checkbox"
+                checked={columns.includes(c)}
+                onChange={() => toggleColumn(c)}
+              />
+              {COLUMN_LABEL[c]}
+            </label>
+          ))}
+          <button
+            type="button"
+            onClick={() => setColumns(DEFAULT_COLUMNS)}
+            className="mt-1 w-full rounded px-1 py-0.5 text-left text-xs text-fg-muted hover:bg-surface-raised hover:text-fg"
+          >
+            Reset to default
+          </button>
+        </div>
+      </details>
+      <details className="relative">
+        <summary className={trigger}>Screens{screens.length ? ` (${screens.length})` : ''}</summary>
+        <div className={`${menu} w-64`}>
+          {screens.length === 0 && (
+            <p className="px-1 py-1 text-xs text-fg-muted">No saved screens yet.</p>
+          )}
+          <ul aria-label="Saved screens" className="flex flex-col">
+            {screens.map((s) => (
+              <li key={s.name} className="flex items-center gap-1 rounded hover:bg-surface-raised">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    onLoad(s.query);
+                    setColumns(s.columns);
+                    close(e.currentTarget);
+                  }}
+                  className="flex-1 truncate px-1 py-0.5 text-left"
+                >
+                  {s.name}
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Delete screen ${s.name}`}
+                  onClick={() => deleteScreen(s.name)}
+                  className="px-1.5 text-fg-muted hover:text-down"
+                >
+                  ×
+                </button>
+              </li>
+            ))}
+          </ul>
+          <form
+            className="mt-2 flex gap-1 border-t border-border pt-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const ok = saveScreen({
+                name,
+                query: window.location.search.replace(/^\?/, ''),
+                columns,
+              });
+              setError(
+                ok ? null : name.trim() ? `At most ${MAX_SCREENS} screens` : 'Name it first',
+              );
+              if (ok) setName('');
+            }}
+          >
+            <input
+              aria-label="Screen name"
+              placeholder="Save current as…"
+              value={name}
+              maxLength={40}
+              onChange={(e) => setName(e.target.value)}
+              className="h-7 min-w-0 flex-1 rounded-md border border-border bg-bg px-2 outline-none focus:border-accent"
+            />
+            <button
+              type="submit"
+              className="h-7 rounded-md border border-border px-2 hover:bg-surface-raised"
+            >
+              Save
+            </button>
+          </form>
+          {error && <p className="mt-1 px-1 text-xs text-down">{error}</p>}
+        </div>
+      </details>
     </div>
   );
 }

@@ -16,6 +16,10 @@ function row(base: string, i: number, changePct: number) {
     changePct,
     changeWeekPct: changePct * 2,
     changeMonthPct: i === 2 ? null : changePct * 3,
+    change3MPct: changePct * 4,
+    changeYtdPct: changePct * 5,
+    changeYearPct: i === 2 ? null : changePct * 6,
+    relVolume: i === 3 ? 4.5 : 1 + i / 10,
     high: 110 + i,
     low: 90 + i,
     volume: 1000,
@@ -113,6 +117,51 @@ test('screener: sortable live table, presets and search kept in the URL', async 
     'href',
     '/?symbol=BINANCE%3AETHUSDT',
   );
+});
+
+test('screener: column picker and saved screens survive a reload', async ({ page }) => {
+  await mockScreener(page);
+  await page.goto('/screener');
+  await expect(bodyRows(page)).toHaveCount(4);
+  await expect(page.getByRole('columnheader', { name: /Rel vol/ })).toBeVisible();
+  await expect(bodyRows(page).nth(3)).toContainText('4.50×');
+  await expect(page.getByRole('columnheader', { name: /Chg 1Y/ })).toHaveCount(0);
+
+  // Show 1Y change, hide the 24h high.
+  await page.getByText('Columns', { exact: true }).click();
+  const picker = page.getByRole('group', { name: 'Visible columns' });
+  await picker.getByLabel('Chg 1Y').check();
+  await picker.getByLabel('High 24h').uncheck();
+  await expect(page.getByRole('columnheader', { name: /Chg 1Y/ })).toBeVisible();
+  await expect(page.getByRole('columnheader', { name: 'High 24h' })).toHaveCount(0);
+  await page.getByText('Columns', { exact: true }).click();
+
+  // Save a gainers screen, wander off, then load it back.
+  await page.getByRole('button', { name: 'Gainers' }).click();
+  await expect(page).toHaveURL(/minChange=0/);
+  await page.getByText(/^Screens/).click();
+  await page.getByRole('textbox', { name: 'Screen name' }).fill('My gainers');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByRole('list', { name: 'Saved screens' })).toContainText('My gainers');
+  await page.getByText(/^Screens/).click();
+
+  await page.getByRole('button', { name: 'Most traded' }).click();
+  await expect(page).not.toHaveURL(/minChange/);
+  await page.getByText('Columns', { exact: true }).click();
+  await page.getByRole('button', { name: 'Reset to default' }).click();
+  await page.getByText('Columns', { exact: true }).click();
+  await expect(page.getByRole('columnheader', { name: /Chg 1Y/ })).toHaveCount(0);
+
+  await page.reload();
+  await page.getByText(/^Screens \(1\)/).click();
+  await page
+    .getByRole('list', { name: 'Saved screens' })
+    .getByRole('button', { name: 'My gainers', exact: true })
+    .click();
+  await expect(page).toHaveURL(/minChange=0/);
+  await expect(bodyRows(page)).toHaveCount(3);
+  await expect(page.getByRole('columnheader', { name: /Chg 1Y/ })).toBeVisible();
+  await expect(page.getByRole('columnheader', { name: 'High 24h' })).toHaveCount(0);
 });
 
 test('heatmap: tiles sized by volume, colored by change, with a hover card', async ({ page }) => {
