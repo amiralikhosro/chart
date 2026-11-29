@@ -11,6 +11,7 @@ pub mod proxy;
 pub mod stats;
 pub mod store;
 pub mod universe;
+pub mod venue;
 
 use std::collections::HashMap;
 
@@ -20,8 +21,11 @@ pub const EXCHANGE: &str = "BINANCE";
 #[derive(Debug, Clone)]
 pub struct Instrument {
     pub id: i32,
-    /// Exchange symbol, e.g. `BTCUSDT`.
+    /// Our symbol, e.g. `BTCUSDT`.
     pub symbol: String,
+    /// The venue's spelling, e.g. `btc_usdt` on `LBank`.
+    pub native: String,
+    pub venue: venue::Venue,
     /// Canonical ticker, e.g. `BINANCE:BTCUSDT`.
     pub ticker: String,
     /// Days of 1m history to backfill on first sight (per tier).

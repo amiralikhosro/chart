@@ -81,3 +81,38 @@ impl StatsFeed {
         }
     }
 }
+
+/// 24h statistics by polling the venue's all-tickers endpoint (venues without an
+/// all-market stream).
+pub struct PolledStats {
+    pub venue: crate::venue::Venue,
+    pub rest: std::sync::Arc<crate::binance::Rest>,
+    pub pool: PgPool,
+    /// Our symbol → symbol id, tracked symbols only.
+    pub ids: HashMap<String, i32>,
+}
+
+const POLL_EVERY: Duration = Duration::from_secs(15);
+
+impl PolledStats {
+    pub async fn run(self) {
+        let mut every = tokio::time::interval(POLL_EVERY);
+        loop {
+            every.tick().await;
+            match self.venue.tickers(&self.rest).await {
+                Ok(rows) => {
+                    let rows: Vec<(i32, Stats)> = rows
+                        .into_iter()
+                        .filter_map(|(sym, s)| self.ids.get(&sym).map(|&id| (id, s)))
+                        .collect();
+                    if let Err(e) = store::upsert_stats(&self.pool, &rows).await {
+                        tracing::error!(venue = self.venue.exchange(), error = %e, "stats upsert failed");
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!(venue = self.venue.exchange(), error = %e, "ticker poll failed");
+                }
+            }
+        }
+    }
+}

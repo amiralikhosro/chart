@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ScreenerRow } from '@repo/types';
 import { formatPct, formatPrice, formatVolume } from '@/lib/format';
-import { fetchScreener, symbolPath } from '@/lib/markets-api';
+import { fetchExchanges, fetchScreener, symbolPath } from '@/lib/markets-api';
 import { squarify, type Tile } from '@/lib/treemap';
 
 type Metric = 'changePct' | 'changeWeekPct' | 'changeMonthPct';
@@ -48,13 +48,21 @@ function useSize<T extends HTMLElement>() {
 export function Heatmap() {
   const [count, setCount] = useState<(typeof COUNTS)[number]>(100);
   const [metric, setMetric] = useState<Metric>('changePct');
+  // One exchange at a time: the same coin on several venues would appear several times.
+  const [exchange, setExchange] = useState('BINANCE');
+  const exchanges = useQuery({
+    queryKey: ['exchanges'],
+    queryFn: ({ signal }) => fetchExchanges(signal),
+    staleTime: 300_000,
+  });
   const [hover, setHover] = useState<{ row: ScreenerRow; x: number; y: number } | null>(null);
   const [ref, size] = useSize<HTMLDivElement>();
   const { scale, label } = METRICS.find((m) => m.key === metric)!;
 
   const { data, isError } = useQuery({
-    queryKey: ['heatmap', count],
-    queryFn: ({ signal }) => fetchScreener({ sort: 'volume', dir: 'desc', limit: count }, signal),
+    queryKey: ['heatmap', count, exchange],
+    queryFn: ({ signal }) =>
+      fetchScreener({ sort: 'volume', dir: 'desc', limit: count, exchange }, signal),
     refetchInterval: 10_000,
     placeholderData: keepPreviousData,
   });
@@ -106,6 +114,18 @@ export function Heatmap() {
             </button>
           ))}
         </div>
+        <select
+          aria-label="Exchange"
+          value={exchange}
+          onChange={(e) => setExchange(e.target.value)}
+          className="h-7 rounded-md border border-border bg-bg px-1 text-sm"
+        >
+          {(exchanges.data ?? [{ id: 'BINANCE', symbols: 0 }]).map((x) => (
+            <option key={x.id} value={x.id}>
+              {x.id}
+            </option>
+          ))}
+        </select>
         <Legend scale={scale} />
       </div>
 

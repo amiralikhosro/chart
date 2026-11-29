@@ -6,7 +6,13 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import { ScreenerQuery, type ScreenerRow, type ScreenerSort } from '@repo/types';
 import { formatPct, formatPrice, formatVolume } from '@/lib/format';
-import { chartPath, fetchScreener, screenerSearch, symbolPath } from '@/lib/markets-api';
+import {
+  chartPath,
+  fetchExchanges,
+  fetchScreener,
+  screenerSearch,
+  symbolPath,
+} from '@/lib/markets-api';
 
 const PAGE = 100;
 
@@ -33,6 +39,9 @@ const COLUMNS: Column[] = [
       <Link href={symbolPath(r.ticker)} className="font-mono font-semibold hover:text-accent">
         {r.base}
         <span className="font-normal text-fg-muted">/USDT</span>
+        <span className="ml-1.5 rounded bg-surface-raised px-1 font-sans text-[10px] font-normal text-fg-muted">
+          {r.exchange}
+        </span>
       </Link>
     ),
   },
@@ -136,6 +145,11 @@ function useScreenerParams() {
 export function Screener() {
   const { params, set } = useScreenerParams();
   const [query, setQuery] = useState(params.q);
+  const exchanges = useQuery({
+    queryKey: ['exchanges'],
+    queryFn: ({ signal }) => fetchExchanges(signal),
+    staleTime: 300_000,
+  });
   const { data, isError, isFetching } = useQuery({
     queryKey: ['screener', params],
     queryFn: ({ signal }) => fetchScreener({ ...params, limit: PAGE }, signal),
@@ -165,7 +179,8 @@ export function Screener() {
       <div className="flex flex-wrap items-baseline gap-3">
         <h1 className="text-xl font-semibold">Crypto screener</h1>
         <p className="text-sm text-fg-muted">
-          {data ? `${total} pairs` : 'Loading…'} · USDT spot · updates every 5s
+          {data ? `${total} pairs` : 'Loading…'} · USDT spot · {params.exchange ?? 'all exchanges'}{' '}
+          · updates every 5s
         </p>
       </div>
 
@@ -206,6 +221,19 @@ export function Screener() {
             onBlur={() => query.trim() !== params.q && set({ q: query.trim() })}
             className="h-7 w-40 rounded-md border border-border bg-bg px-2 text-sm outline-none focus:border-accent"
           />
+          <select
+            aria-label="Exchange"
+            value={params.exchange ?? ''}
+            onChange={(e) => set({ exchange: e.target.value || undefined })}
+            className="h-7 rounded-md border border-border bg-bg px-1 text-sm"
+          >
+            <option value="">All exchanges</option>
+            {exchanges.data?.map((x) => (
+              <option key={x.id} value={x.id}>
+                {x.id} ({x.symbols})
+              </option>
+            ))}
+          </select>
           <select
             aria-label="Minimum 24h volume"
             value={params.minVolume ?? ''}

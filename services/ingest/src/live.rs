@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
-use futures_util::StreamExt;
+use futures_util::{SinkExt, StreamExt};
 use redis::aio::ConnectionManager;
 use serde::Serialize;
 use sqlx::PgPool;
@@ -18,8 +18,9 @@ use tokio_tungstenite::tungstenite::Message;
 
 use crate::aggregate::{Aggregator, Derived, FROM_DAY};
 use crate::backfill::Backfiller;
-use crate::binance::{self, Bar, LiveKline};
+use crate::binance::Bar;
 use crate::store::{self, Table};
+use crate::venue::{Venue, WsMsg};
 use crate::{Instrument, channel, proxy};
 
 /// Message published to Redis and forwarded verbatim to browsers by the gateway.
@@ -36,15 +37,21 @@ pub struct BarMsg<'a> {
 const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 /// Base-table writes are batched across symbols at this cadence.
 const FLUSH_EVERY: Duration = Duration::from_secs(1);
+/// Client keepalive cadence for venues that need one (Bybit, OKX drop idle sockets).
+const HEARTBEAT_EVERY: Duration = Duration::from_secs(20);
 
 pub struct Group {
     pub name: String,
-    pub ws_base: String,
+    pub venue: Venue,
     pub pool: PgPool,
     pub redis: ConnectionManager,
     pub backfiller: Arc<Backfiller>,
     pub backfill_done: mpsc::UnboundedReceiver<u64>,
+    /// Instruments by the venue's symbol spelling.
     by_symbol: HashMap<String, Instrument>,
+    /// Newest bar per (symbol, `is_minute`) and whether its close was published: venues
+    /// without a "closed" flag get one when the next bar starts.
+    open_bars: HashMap<(i32, bool), (Bar, bool)>,
     agg: Aggregator,
     /// Unwritten base bars, keyed by (symbol, time): a closed bar and the next one's first
     /// update can both be pending.
@@ -59,7 +66,7 @@ pub struct Group {
 impl Group {
     pub fn new(
         name: String,
-        ws_base: String,
+        venue: Venue,
         pool: PgPool,
         redis: ConnectionManager,
         backfiller: Arc<Backfiller>,
@@ -68,16 +75,17 @@ impl Group {
         let by_symbol = backfiller
             .insts
             .iter()
-            .map(|i| (i.symbol.clone(), i.clone()))
+            .map(|i| (i.native.clone(), i.clone()))
             .collect();
         Self {
             name,
-            ws_base,
+            venue,
             pool,
             redis,
             backfiller,
             backfill_done,
             by_symbol,
+            open_bars: HashMap::new(),
             agg: Aggregator::default(),
             dirty: HashMap::new(),
             latest: HashMap::new(),
@@ -88,12 +96,26 @@ impl Group {
 
     pub async fn run(mut self) {
         let symbols: Vec<String> = self.by_symbol.keys().cloned().collect();
-        let url = binance::stream_url(&self.ws_base, &binance::kline_streams(&symbols));
+        let url = self.venue.ws_url(&symbols);
+        let subscribe = self.venue.subscribe_messages(&symbols);
         let mut backoff = Duration::from_secs(1);
         loop {
             match proxy::connect(&url).await {
-                Ok(ws) => {
-                    tracing::info!(group = %self.name, symbols = symbols.len(), "stream connected");
+                Ok(mut ws) => {
+                    let mut sent = Ok(());
+                    for m in &subscribe {
+                        sent = ws.send(Message::Text(m.clone().into())).await;
+                        if sent.is_err() {
+                            break;
+                        }
+                    }
+                    if let Err(e) = sent {
+                        tracing::warn!(group = %self.name, error = %e, "subscribe failed");
+                        tokio::time::sleep(backoff).await;
+                        backoff = (backoff * 2).min(Duration::from_secs(60));
+                        continue;
+                    }
+                    tracing::info!(group = %self.name, venue = self.venue.exchange(), symbols = symbols.len(), "stream connected");
                     backoff = Duration::from_secs(1);
                     // Subscribed first, then backfilled: no gap between history and live.
                     // Updates missed while disconnected invalidate every running bucket.
@@ -114,14 +136,24 @@ impl Group {
     async fn consume(&mut self, mut ws: proxy::Ws) -> Result<()> {
         let mut tick = tokio::time::interval(FLUSH_EVERY);
         let mut last_msg = tokio::time::Instant::now();
+        let mut last_beat = tokio::time::Instant::now();
+        let mut unparsed = 0;
         loop {
             tokio::select! {
                 msg = ws.next() => {
                     last_msg = tokio::time::Instant::now();
                     match msg {
-                        Some(Ok(Message::Text(text))) => match binance::parse_ws(&text) {
-                            Ok(k) => self.handle(k).await,
-                            Err(e) => tracing::debug!(error = %e, "ignored message"),
+                        Some(Ok(Message::Text(text))) => match self.venue.parse_ws(&text) {
+                            WsMsg::Kline { native, interval, bar, closed } => {
+                                self.handle(&native, interval, bar, closed).await;
+                            }
+                            WsMsg::Reply(reply) => ws.send(Message::Text(reply.into())).await?,
+                            WsMsg::Other => {
+                                if unparsed < 3 {
+                                    unparsed += 1;
+                                    tracing::debug!(group = %self.name, msg = %text.chars().take(300).collect::<String>(), "unrecognized message");
+                                }
+                            }
                         },
                         Some(Ok(Message::Close(frame))) => anyhow::bail!("closed by server: {frame:?}"),
                         Some(Ok(_)) => {}
@@ -140,6 +172,12 @@ impl Group {
                 _ = tick.tick() => {
                     if last_msg.elapsed() > IDLE_TIMEOUT {
                         anyhow::bail!("idle for {IDLE_TIMEOUT:?}");
+                    }
+                    if let Some(beat) = self.venue.heartbeat()
+                        && last_beat.elapsed() >= HEARTBEAT_EVERY
+                    {
+                        last_beat = tokio::time::Instant::now();
+                        ws.send(Message::Text(beat.into())).await?;
                     }
                     self.flush().await;
                     if self.contiguous {
@@ -200,12 +238,41 @@ impl Group {
         }
     }
 
-    async fn handle(&mut self, k: LiveKline) {
-        let Some(inst) = self.by_symbol.get(&k.symbol) else {
+    async fn handle(&mut self, native: &str, interval: &'static str, bar: Bar, closed: bool) {
+        let Some(inst) = self.by_symbol.get(native) else {
             return;
         };
         let (id, ticker) = (inst.id, inst.ticker.clone());
-        let is_minute = k.interval == "1m";
+        let is_minute = interval == "1m";
+        // A new bar while the previous one's close was never published: publish it now.
+        if let Some(&(prev, sent)) = self.open_bars.get(&(id, is_minute))
+            && bar.time > prev.time
+            && !sent
+        {
+            self.process(id, &ticker, interval, prev, true).await;
+        }
+        let prev_time = self.open_bars.get(&(id, is_minute)).map(|(b, _)| b.time);
+        if prev_time.is_some_and(|t| bar.time < t) {
+            return; // stale
+        }
+        self.open_bars.insert((id, is_minute), (bar, closed));
+        self.process(id, &ticker, interval, bar, closed).await;
+    }
+
+    async fn process(
+        &mut self,
+        id: i32,
+        ticker: &str,
+        interval: &'static str,
+        bar: Bar,
+        closed: bool,
+    ) {
+        let k = Kline {
+            interval,
+            bar,
+            closed,
+        };
+        let is_minute = interval == "1m";
         self.dirty.insert((id, is_minute, k.bar.time), k.bar);
         let latest = self.latest.entry((id, is_minute)).or_insert(k.bar.time);
         *latest = (*latest).max(k.bar.time);
@@ -215,13 +282,13 @@ impl Group {
         let mut publish = |interval: &str, bar: Bar, closed: bool| {
             let msg = BarMsg {
                 op: "bar",
-                ticker: &ticker,
+                ticker,
                 interval,
                 closed,
                 bar,
             };
             pipe.cmd("PUBLISH")
-                .arg(channel(&ticker, interval))
+                .arg(channel(ticker, interval))
                 .arg(serde_json::to_string(&msg).unwrap_or_default())
                 .ignore();
         };
@@ -234,4 +301,10 @@ impl Group {
             tracing::warn!(error = %e, "redis publish failed");
         }
     }
+}
+
+struct Kline {
+    interval: &'static str,
+    bar: Bar,
+    closed: bool,
 }

@@ -70,6 +70,11 @@ export function marketRoutes(
     return res;
   });
 
+  app.get('/v1/exchanges', async (_req, reply) => {
+    reply.header('cache-control', 'public, max-age=300');
+    return { exchanges: await repo.exchanges() };
+  });
+
   app.get('/v1/quotes', async (req, reply) => {
     const parsed = QuotesQuery.safeParse(req.query);
     if (!parsed.success) return reply.code(400).send(badRequest(parsed.error));

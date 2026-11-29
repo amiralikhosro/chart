@@ -34,18 +34,16 @@ pub async fn instrument(
     };
     let mut total = 0;
     loop {
-        let bars = rest
-            .klines(&inst.symbol, table.binance_interval(), start)
-            .await?;
-        let Some(last) = bars.last() else { break };
-        let next = last.time * 1000 + table.step_ms();
-        store::upsert_bars(pool, table, inst.id, &bars).await?;
-        store::set_backfilled_through(pool, table, inst.id, last.time).await?;
-        total += bars.len();
-        if bars.len() < 1000 {
-            break;
+        let (bars, next) = inst.venue.klines(rest, &inst.native, table, start).await?;
+        if let Some(last) = bars.last() {
+            store::upsert_bars(pool, table, inst.id, &bars).await?;
+            store::set_backfilled_through(pool, table, inst.id, last.time).await?;
+            total += bars.len();
         }
-        start = next;
+        match next {
+            Some(n) if n > start => start = n,
+            _ => break,
+        }
     }
     Ok(total)
 }

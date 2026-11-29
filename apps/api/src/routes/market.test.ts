@@ -16,6 +16,7 @@ function repo(overrides: Partial<MarketRepo> = {}): MarketRepo {
     quotes: vi.fn(async () => []),
     screener: vi.fn(async () => ({ rows: [], total: 0 })),
     overview: vi.fn(async () => null),
+    exchanges: vi.fn(async () => [{ id: 'LBANK', symbols: 100 }]),
     ...overrides,
   };
 }
@@ -75,6 +76,17 @@ describe('market routes', () => {
     );
     expect((await a.inject('/v1/screener?sort=marketcap')).statusCode).toBe(400);
     expect((await a.inject('/v1/screener?limit=5000')).statusCode).toBe(400);
+  });
+
+  it('lists exchanges and filters the screener by one', async () => {
+    const market = repo();
+    const a = await app(market);
+    expect((await a.inject('/v1/exchanges')).json()).toEqual({
+      exchanges: [{ id: 'LBANK', symbols: 100 }],
+    });
+    await a.inject('/v1/screener?exchange=LBANK');
+    expect(market.screener).toHaveBeenCalledWith(expect.objectContaining({ exchange: 'LBANK' }));
+    expect((await a.inject('/v1/screener?exchange=lb%20ank')).statusCode).toBe(400);
   });
 
   it('validates overview tickers and 404s unknown ones', async () => {

@@ -5,15 +5,12 @@ use anyhow::{Context, Result};
 use ingest::backfill::Backfiller;
 use ingest::binance::Rest;
 use ingest::live::Group;
-use ingest::stats::StatsFeed;
+use ingest::stats::{PolledStats, StatsFeed};
 use ingest::universe::{self, Tier};
-use ingest::{EXCHANGE, Instrument, store};
+use ingest::venue::Venue;
+use ingest::{Instrument, store};
 use sqlx::postgres::PgPoolOptions;
 use tracing_subscriber::EnvFilter;
-
-/// Symbols per WebSocket connection (2 streams each; Binance allows 1024 per connection,
-/// and the URL stays a few KB).
-const GROUP_SIZE: usize = 100;
 
 fn env(key: &str, default: &str) -> String {
     std::env::var(key).unwrap_or_else(|_| default.to_owned())
@@ -48,19 +45,79 @@ async fn main() -> Result<()> {
         .await
         .context("connect redis")?;
 
-    let rest = Arc::new(Rest::new(&env(
-        "BINANCE_REST_URL",
-        "https://data-api.binance.vision",
-    ))?);
-    let ws_base = env("BINANCE_WS_URL", "wss://data-stream.binance.vision");
+    let venues: Vec<Venue> = env("INGEST_VENUES", "binance,lbank,bybit,okx")
+        .split(',')
+        .filter_map(|v| {
+            let parsed = Venue::parse(v);
+            if parsed.is_none() && !v.trim().is_empty() {
+                tracing::warn!(venue = v, "unknown venue ignored");
+            }
+            parsed
+        })
+        .collect();
+    let days_top = env_num("BACKFILL_1M_DAYS", 30);
+    let days_standard = env_num("BACKFILL_1M_DAYS_STANDARD", 7);
+    let day_days = env_num("BACKFILL_1D_DAYS", 1500);
+    let mut tasks = tokio::task::JoinSet::new();
 
-    // Universe: an explicit INGEST_SYMBOLS list (all top tier), or the most traded USDT
-    // pairs. Re-ranked on every start.
-    let tickers = rest.tickers_24h().await.context("ticker/24hr")?;
-    let max = usize::try_from(env_num("INGEST_MAX_SYMBOLS", 300)).unwrap_or(300);
-    let top = usize::try_from(env_num("INGEST_TOP", 50)).unwrap_or(50);
+    for venue in venues {
+        // One venue failing to start (network, API change) must not stop the others.
+        match start_venue(
+            venue,
+            &pool,
+            &redis,
+            &mut tasks,
+            days_top,
+            days_standard,
+            day_days,
+        )
+        .await
+        {
+            Ok(n) => tracing::info!(venue = venue.exchange(), tracked = n, "venue started"),
+            Err(e) => {
+                tracing::error!(venue = venue.exchange(), error = %e, "venue failed to start");
+            }
+        }
+    }
+
+    tokio::select! {
+        _ = tasks.join_next() => tracing::error!("a stream task exited"),
+        _ = tokio::signal::ctrl_c() => tracing::info!("shutting down"),
+    }
+    Ok(())
+}
+
+/// Registers a venue's universe and spawns its stream groups and stats feed.
+#[allow(clippy::too_many_arguments)]
+async fn start_venue(
+    venue: Venue,
+    pool: &sqlx::PgPool,
+    redis: &redis::aio::ConnectionManager,
+    tasks: &mut tokio::task::JoinSet<()>,
+    days_top: i64,
+    days_standard: i64,
+    day_days: i64,
+) -> Result<usize> {
+    let exchange = venue.exchange();
+    let rest = Arc::new(Rest::new(&venue.rest_base())?.paced(venue.pace()));
+    let tickers = venue.tickers(&rest).await.context("tickers")?;
+    let (max_default, top_default) = venue.default_sizes();
+    let size = |key: &str, d: usize| {
+        let venue_key = format!("{key}_{exchange}");
+        let fallback = if venue == Venue::Binance {
+            env_num(key, i64::try_from(d).unwrap_or(0))
+        } else {
+            i64::try_from(d).unwrap_or(0)
+        };
+        usize::try_from(env_num(&venue_key, fallback)).unwrap_or(d)
+    };
+    let (max, top) = (
+        size("INGEST_MAX_SYMBOLS", max_default),
+        size("INGEST_TOP", top_default),
+    );
     let selected = match std::env::var("INGEST_SYMBOLS") {
-        Ok(list) if !list.trim().is_empty() => {
+        // An explicit list pins Binance's symbols (all top tier).
+        Ok(list) if venue == Venue::Binance && !list.trim().is_empty() => {
             let symbols: Vec<String> = list
                 .split(',')
                 .map(|s| s.trim().to_uppercase())
@@ -70,25 +127,25 @@ async fn main() -> Result<()> {
             universe::select(metas, &tickers, usize::MAX, usize::MAX)
         }
         _ => universe::select(
-            rest.universe().await.context("exchangeInfo")?,
+            venue.universe(&rest).await.context("universe")?,
             &tickers,
             max,
             top,
         ),
     };
-    let days_top = env_num("BACKFILL_1M_DAYS", 30);
-    let days_standard = env_num("BACKFILL_1M_DAYS_STANDARD", 7);
 
     let mut instruments = Vec::with_capacity(selected.len());
     let mut ids = HashMap::new();
     for (rank, (meta, tier)) in selected.iter().enumerate() {
         let rank = i32::try_from(rank + 1).unwrap_or(i32::MAX);
-        let id = store::upsert_symbol(&pool, EXCHANGE, meta, *tier, rank).await?;
+        let id = store::upsert_symbol(pool, exchange, meta, *tier, rank, venue.timezone()).await?;
         ids.insert(meta.symbol.clone(), id);
         instruments.push(Instrument {
             id,
-            ticker: format!("{EXCHANGE}:{}", meta.symbol),
+            ticker: format!("{exchange}:{}", meta.symbol),
             symbol: meta.symbol.clone(),
+            native: meta.native.clone(),
+            venue,
             minute_days: if *tier == Tier::Top {
                 days_top
             } else {
@@ -97,27 +154,22 @@ async fn main() -> Result<()> {
         });
     }
     let tracked: Vec<i32> = ids.values().copied().collect();
-    let dropped = store::untrack_others(&pool, EXCHANGE, &tracked).await?;
+    let dropped = store::untrack_others(pool, exchange, &tracked).await?;
     let snapshot: Vec<_> = tickers
         .iter()
         .filter_map(|(sym, s)| ids.get(sym).map(|&id| (id, *s)))
         .collect();
-    store::upsert_stats(&pool, &snapshot).await?;
-    tracing::info!(
-        tracked = instruments.len(),
-        top = selected.iter().filter(|(_, t)| *t == Tier::Top).count(),
-        dropped,
-        "universe registered"
-    );
+    store::upsert_stats(pool, &snapshot).await?;
+    if dropped > 0 {
+        tracing::info!(venue = exchange, dropped, "symbols left the universe");
+    }
 
-    let day_days = env_num("BACKFILL_1D_DAYS", 1500);
-    let mut tasks = tokio::task::JoinSet::new();
-    for (n, chunk) in instruments.chunks(GROUP_SIZE).enumerate() {
+    for (n, chunk) in instruments.chunks(venue.group_size()).enumerate() {
         let (backfiller, done) =
             Backfiller::new(rest.clone(), pool.clone(), chunk.to_vec(), day_days);
         let group = Group::new(
-            format!("g{n}"),
-            ws_base.clone(),
+            format!("{}-{n}", exchange.to_lowercase()),
+            venue,
             pool.clone(),
             redis.clone(),
             backfiller,
@@ -125,11 +177,26 @@ async fn main() -> Result<()> {
         );
         tasks.spawn(group.run());
     }
-    tasks.spawn(StatsFeed { ws_base, pool, ids }.run());
-
-    tokio::select! {
-        _ = tasks.join_next() => tracing::error!("a stream task exited"),
-        _ = tokio::signal::ctrl_c() => tracing::info!("shutting down"),
+    if venue == Venue::Binance {
+        let ws_base = env("BINANCE_WS_URL", "wss://data-stream.binance.vision");
+        tasks.spawn(
+            StatsFeed {
+                ws_base,
+                pool: pool.clone(),
+                ids,
+            }
+            .run(),
+        );
+    } else {
+        tasks.spawn(
+            PolledStats {
+                venue,
+                rest,
+                pool: pool.clone(),
+                ids,
+            }
+            .run(),
+        );
     }
-    Ok(())
+    Ok(instruments.len())
 }

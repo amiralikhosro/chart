@@ -143,7 +143,10 @@ pub fn precision_from_tick(tick: &str) -> u8 {
 
 #[derive(Debug, Clone)]
 pub struct SymbolMeta {
+    /// Our symbol: base + quote, upper case (`BTCUSDT`).
     pub symbol: String,
+    /// The venue's own spelling (`BTCUSDT`, `btc_usdt`, `BTC-USDT`).
+    pub native: String,
     pub base: String,
     pub quote: String,
     pub precision: u8,
@@ -154,6 +157,10 @@ pub struct Rest {
     base: String,
     /// Caps concurrent requests across every backfill task.
     permits: Semaphore,
+    /// Minimum spacing between requests (venues with per-second limits), and when the
+    /// next one may start.
+    pace: Duration,
+    next_slot: tokio::sync::Mutex<tokio::time::Instant>,
 }
 
 /// Binance allows 6000 request weight per minute per IP; slow down well before it.
@@ -169,13 +176,37 @@ impl Rest {
                 .build()?,
             base: base.trim_end_matches('/').to_owned(),
             permits: Semaphore::new(12),
+            pace: Duration::ZERO,
+            next_slot: tokio::sync::Mutex::new(tokio::time::Instant::now()),
         })
     }
 
-    async fn get(&self, path_and_query: &str) -> Result<String> {
+    /// At most one request per `pace` (e.g. 100 ms = 10 requests/s).
+    #[must_use]
+    pub fn paced(mut self, pace: Duration) -> Self {
+        self.pace = pace;
+        self
+    }
+
+    async fn wait_turn(&self) {
+        if self.pace.is_zero() {
+            return;
+        }
+        let at = {
+            let mut next = self.next_slot.lock().await;
+            let now = tokio::time::Instant::now();
+            let at = (*next).max(now);
+            *next = at + self.pace;
+            at
+        };
+        tokio::time::sleep_until(at).await;
+    }
+
+    pub async fn get(&self, path_and_query: &str) -> Result<String> {
         let url = format!("{}{path_and_query}", self.base);
         let _permit = self.permits.acquire().await?;
         for attempt in 0..5u32 {
+            self.wait_turn().await;
             let res = self.http.get(&url).send().await;
             match res {
                 Ok(r) if r.status().is_success() => {
@@ -205,7 +236,7 @@ impl Rest {
                         .and_then(|v| v.to_str().ok())
                         .and_then(|v| v.parse::<u64>().ok())
                         .unwrap_or(30);
-                    tracing::warn!(wait, "binance rate limit; backing off");
+                    tracing::warn!(wait, host = %self.base, "rate limited; backing off");
                     tokio::time::sleep(Duration::from_secs(wait)).await;
                 }
                 Ok(r) => bail!(
@@ -278,6 +309,7 @@ impl Rest {
                     .unwrap_or("0.01");
                 SymbolMeta {
                     precision: precision_from_tick(tick),
+                    native: s.symbol.clone(),
                     symbol: s.symbol,
                     base: s.base_asset,
                     quote: s.quote_asset,

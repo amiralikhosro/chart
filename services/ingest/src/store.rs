@@ -47,13 +47,14 @@ pub async fn upsert_symbol(
     meta: &SymbolMeta,
     tier: Tier,
     rank: i32,
+    timezone: &str,
 ) -> Result<i32> {
     let id = sqlx::query_scalar(
-        "INSERT INTO market.symbols (ticker, exchange, base, quote, name, price_precision, tier, volume_rank)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        "INSERT INTO market.symbols (ticker, exchange, base, quote, name, price_precision, tier, volume_rank, timezone)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
          ON CONFLICT (ticker) DO UPDATE
            SET name = EXCLUDED.name, price_precision = EXCLUDED.price_precision,
-               tier = EXCLUDED.tier, volume_rank = EXCLUDED.volume_rank
+               tier = EXCLUDED.tier, volume_rank = EXCLUDED.volume_rank, timezone = EXCLUDED.timezone
          RETURNING id",
     )
     .bind(format!("{exchange}:{}", meta.symbol))
@@ -64,6 +65,7 @@ pub async fn upsert_symbol(
     .bind(i16::from(meta.precision))
     .bind(tier.as_str())
     .bind(rank)
+    .bind(timezone)
     .fetch_one(pool)
     .await?;
     Ok(id)

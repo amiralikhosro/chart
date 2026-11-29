@@ -7,6 +7,7 @@ const NOW = Math.floor(Date.UTC(2026, 10, 28, 12) / 1000);
 function row(base: string, i: number, changePct: number) {
   return {
     ticker: `BINANCE:${base}USDT`,
+    exchange: 'BINANCE',
     name: `${base} / USDT`,
     base,
     pricePrecision: 2,
@@ -28,10 +29,21 @@ const ROWS = [row('BTC', 0, 1.5), row('ETH', 1, -2.25), row('SOL', 2, 0), row('D
 async function mockScreener(page: Page) {
   const requests: URLSearchParams[] = [];
   await page.route('**/api/auth/get-session**', (r) => r.fulfill({ json: null }));
+  await page.route('**/v1/exchanges', (r) =>
+    r.fulfill({
+      json: {
+        exchanges: [
+          { id: 'BINANCE', symbols: 4 },
+          { id: 'LBANK', symbols: 2 },
+        ],
+      },
+    }),
+  );
   await page.route('**/v1/screener**', (r) => {
     const q = new URL(r.request().url()).searchParams;
     requests.push(q);
     let rows = ROWS.filter((x) => x.ticker.includes((q.get('q') ?? '').toUpperCase()));
+    if (q.get('exchange')) rows = rows.filter((x) => x.exchange === q.get('exchange'));
     if (q.get('minChange')) rows = rows.filter((x) => x.changePct >= Number(q.get('minChange')));
     if (q.get('sort') === 'change') {
       rows = [...rows].sort((a, b) =>
@@ -85,6 +97,12 @@ test('screener: sortable live table, presets and search kept in the URL', async 
   await page.reload();
   await expect(page.getByRole('searchbox', { name: 'Search symbols' })).toHaveValue('eth');
   await expect(bodyRows(page)).toHaveCount(1);
+
+  // Exchange filter (LBank has none of the mocked rows).
+  await page.getByRole('combobox', { name: 'Exchange' }).selectOption('LBANK');
+  await expect(page).toHaveURL(/exchange=LBANK/);
+  await expect(page.getByText('No pairs match these filters.')).toBeVisible();
+  await page.getByRole('combobox', { name: 'Exchange' }).selectOption('');
 
   // Row links: the symbol page and the chart workspace on that symbol.
   await expect(page.getByRole('link', { name: /ETH/ }).first()).toHaveAttribute(

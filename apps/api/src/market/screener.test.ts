@@ -15,6 +15,12 @@ describe('screenerSql', () => {
     expect(text).toMatch(/LIMIT \$5 OFFSET \$6/);
   });
 
+  it('filters by exchange as a parameter', () => {
+    const { text, params } = screenerSql(q({ exchange: 'LBANK' }));
+    expect(text).toContain('s.exchange = $1');
+    expect(params[0]).toBe('LBANK');
+  });
+
   it('escapes LIKE wildcards in the search', () => {
     expect(screenerSql(q({ q: '50%_' })).params[0]).toBe('%50\\%\\_%');
   });

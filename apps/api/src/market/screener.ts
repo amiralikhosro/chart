@@ -45,6 +45,7 @@ export function screenerSql(q: ScreenerQuery): { text: string; params: (string |
     const pattern = p(`%${q.q.replace(/[%_\\]/g, '\\$&')}%`);
     where.push(`(s.ticker ILIKE ${pattern} OR s.name ILIKE ${pattern})`);
   }
+  if (q.exchange) where.push(`s.exchange = ${p(q.exchange)}`);
   if (q.minPrice !== undefined) where.push(`st.price >= ${p(q.minPrice)}`);
   if (q.maxPrice !== undefined) where.push(`st.price <= ${p(q.maxPrice)}`);
   if (q.minChange !== undefined) where.push(`st.change_pct_24h >= ${p(q.minChange)}`);
@@ -53,7 +54,7 @@ export function screenerSql(q: ScreenerQuery): { text: string; params: (string |
   const dir = q.dir === 'asc' ? 'ASC' : 'DESC';
   const text = `
     WITH rows AS (
-      SELECT s.ticker, s.name, s.base, s.price_precision, s.volume_rank,
+      SELECT s.ticker, s.exchange, s.name, s.base, s.price_precision, s.volume_rank,
              st.price, st.change_pct_24h AS change_pct, st.high_24h AS high, st.low_24h AS low,
              st.volume_24h AS volume, st.quote_volume_24h AS quote_volume,
              extract(epoch FROM st.updated_at)::bigint AS updated_at,

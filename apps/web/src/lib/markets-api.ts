@@ -1,4 +1,11 @@
-import { BarsResponse, ScreenerResponse, SymbolOverview, type ScreenerQuery } from '@repo/types';
+import { z } from 'zod';
+import {
+  BarsResponse,
+  ExchangeInfo,
+  ScreenerResponse,
+  SymbolOverview,
+  type ScreenerQuery,
+} from '@repo/types';
 import { API_URL } from './config';
 
 /** URL-safe symbol slug: `BINANCE:BTCUSDT` ↔ `BINANCE-BTCUSDT` (exchanges never contain `-`). */
@@ -25,6 +32,12 @@ export async function fetchScreener(params: ScreenerParams, signal?: AbortSignal
   );
   if (!res.ok) throw new Error(`screener → ${res.status}`);
   return ScreenerResponse.parse(await res.json());
+}
+
+export async function fetchExchanges(signal?: AbortSignal) {
+  const res = await fetch(`${API_URL}/v1/exchanges`, signal ? { signal } : {});
+  if (!res.ok) throw new Error(`exchanges → ${res.status}`);
+  return z.object({ exchanges: z.array(ExchangeInfo) }).parse(await res.json()).exchanges;
 }
 
 /** Server-side fetches (symbol pages, sitemap): revalidated, never throws on 404. */

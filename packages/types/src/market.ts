@@ -57,6 +57,11 @@ const optNum = z.coerce.number().finite().optional();
 export const ScreenerQuery = z.object({
   /** Substring of the ticker or name. */
   q: z.string().trim().max(32).default(''),
+  /** Only this exchange (e.g. `LBANK`); all when omitted. */
+  exchange: z
+    .string()
+    .regex(/^[A-Z0-9_]{2,20}$/)
+    .optional(),
   minPrice: optNum,
   maxPrice: optNum,
   /** 24h change bounds, percent. */
@@ -73,6 +78,7 @@ export type ScreenerQuery = z.infer<typeof ScreenerQuery>;
 
 export const ScreenerRow = z.object({
   ticker: z.string(),
+  exchange: z.string(),
   name: z.string(),
   base: z.string(),
   pricePrecision: z.number().int(),
@@ -98,6 +104,13 @@ export const ScreenerResponse = z.object({
   total: z.number().int(),
 });
 export type ScreenerResponse = z.infer<typeof ScreenerResponse>;
+
+export const ExchangeInfo = z.object({
+  id: z.string(),
+  /** Tracked (live) symbols. */
+  symbols: z.number().int(),
+});
+export type ExchangeInfo = z.infer<typeof ExchangeInfo>;
 
 // ------------------------------------------------------------------ symbol overview
 

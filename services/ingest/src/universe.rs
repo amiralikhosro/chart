@@ -66,15 +66,19 @@ struct Info {
     symbols: Vec<InfoSym>,
 }
 
+/// A base worth charting against USDT: not a USD/EUR peg, not a leveraged token.
+pub fn eligible_base(base: &str) -> bool {
+    !STABLE_BASES.contains(&base)
+        && !["UP", "DOWN", "BULL", "BEAR", "3L", "3S", "5L", "5S"]
+            .iter()
+            .any(|suffix| base.len() > suffix.len() && base.ends_with(suffix))
+}
+
 fn eligible(s: &InfoSym) -> bool {
-    let base = s.base_asset.as_str();
     s.status == "TRADING"
         && s.is_spot_trading_allowed.unwrap_or(true)
         && s.quote_asset == QUOTE
-        && !STABLE_BASES.contains(&base)
-        && !["UP", "DOWN", "BULL", "BEAR"]
-            .iter()
-            .any(|suffix| base.len() > suffix.len() && base.ends_with(suffix))
+        && eligible_base(&s.base_asset)
 }
 
 /// Eligible symbols from an `exchangeInfo` body.
@@ -93,6 +97,7 @@ pub fn parse_exchange_info(body: &str) -> anyhow::Result<Vec<SymbolMeta>> {
                 .unwrap_or("0.01");
             SymbolMeta {
                 precision: precision_from_tick(tick),
+                native: s.symbol.clone(),
                 symbol: s.symbol,
                 base: s.base_asset,
                 quote: s.quote_asset,
@@ -232,6 +237,7 @@ mod tests {
     fn ranks_by_quote_volume_and_tiers() {
         let meta = |s: &str| SymbolMeta {
             symbol: s.into(),
+            native: s.into(),
             base: s.into(),
             quote: QUOTE.into(),
             precision: 2,

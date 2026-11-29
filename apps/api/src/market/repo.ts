@@ -4,6 +4,7 @@ import {
   type Bar,
   type BarsQuery,
   type BarsResponse,
+  type ExchangeInfo,
   type Quote,
   type ScreenerQuery,
   type ScreenerResponse,
@@ -18,6 +19,7 @@ export interface MarketRepo {
   bars(query: BarsQuery, nowSeconds: number): Promise<BarsResponse | null>;
   quotes(tickers: string[]): Promise<Quote[]>;
   screener(query: ScreenerQuery): Promise<ScreenerResponse>;
+  exchanges(): Promise<ExchangeInfo[]>;
   overview(ticker: string): Promise<SymbolOverview | null>;
 }
 
@@ -123,6 +125,7 @@ export function createMarketRepo(sql: Sql): MarketRepo {
         total: Number(rows[0]?.total ?? 0),
         rows: rows.map((r) => ({
           ticker: String(r.ticker),
+          exchange: String(r.exchange),
           name: String(r.name),
           base: String(r.base),
           pricePrecision: Number(r.price_precision),
@@ -138,6 +141,13 @@ export function createMarketRepo(sql: Sql): MarketRepo {
           updatedAt: Number(r.updated_at),
         })),
       };
+    },
+
+    async exchanges() {
+      const rows = await sql<{ exchange: string; n: string }[]>`
+        SELECT exchange, count(*) AS n FROM market.symbols
+        WHERE tier IS NOT NULL GROUP BY exchange ORDER BY count(*) DESC, exchange`;
+      return rows.map((r) => ({ id: r.exchange, symbols: Number(r.n) }));
     },
 
     async overview(ticker) {
