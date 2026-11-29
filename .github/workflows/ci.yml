@@ -17,9 +17,15 @@ jobs:
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with: { node-version-file: .nvmrc, cache: pnpm }
+      # The web app depends on the Rust indicator engine compiled to WASM.
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: wasm32-unknown-unknown }
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with: { tool: wasm-pack }
       - run: pnpm install --frozen-lockfile
       - run: pnpm format:check
-      - run: pnpm exec turbo run lint typecheck test build --filter=!@repo/engine-wasm
+      - run: pnpm exec turbo run lint typecheck test build
 
   rust:
     name: Rust — fmt, clippy, test, wasm
@@ -44,6 +50,11 @@ jobs:
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with: { node-version-file: .nvmrc, cache: pnpm }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: wasm32-unknown-unknown }
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with: { tool: wasm-pack }
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
         working-directory: apps/web

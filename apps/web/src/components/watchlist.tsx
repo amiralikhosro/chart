@@ -91,7 +91,7 @@ export function Watchlist() {
                 type="button"
                 onClick={() => removeFromWatchlist(t)}
                 aria-label={`Remove ${symbolOf(t)}`}
-                className="absolute right-0 top-1/2 hidden -translate-y-1/2 px-1.5 text-fg-muted hover:text-down group-hover:block"
+                className="absolute right-1 top-1/2 hidden -translate-y-1/2 rounded bg-surface-raised px-1.5 text-fg-muted hover:text-down group-hover:block"
               >
                 ×
               </button>

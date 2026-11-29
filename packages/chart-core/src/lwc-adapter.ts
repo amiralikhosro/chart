@@ -3,9 +3,13 @@ import {
   BarSeries,
   CandlestickSeries,
   ColorType,
+  HistogramSeries,
   LineSeries,
+  LineStyle,
   createChart,
   type IChartApi,
+  type IPaneApi,
+  type IPriceLine,
   type ISeriesApi,
   type LogicalRange,
   type MouseEventParams,
@@ -14,9 +18,29 @@ import {
   type UTCTimestamp,
 } from 'lightweight-charts';
 import type { Bar } from '@repo/types';
-import type { ChartCore, ChartOptions, ChartTheme, SeriesKind, Unsubscribe } from './types';
+import type {
+  ChartCore,
+  ChartOptions,
+  ChartTheme,
+  SeriesKind,
+  StudySpec,
+  Unsubscribe,
+} from './types';
+import { planStudyUpdate, type StudySnapshot } from './study-plan';
 
 type AnySeries = ISeriesApi<SeriesType>;
+
+interface StudyState {
+  spec: StudySpec;
+  series: Map<string, AnySeries>;
+  pane: IPaneApi<Time> | null;
+  priceLines: IPriceLine[];
+  /** What the series currently show; null before the first send. */
+  rendered: StudySnapshot | null;
+}
+
+/** Height of a separate study pane relative to the price pane (stretch factor 1). */
+const STUDY_PANE_STRETCH = 0.3;
 
 /** ChartCore backed by Lightweight Charts v5 (Apache-2.0, © TradingView, Inc.). */
 export class LwcChart implements ChartCore {
@@ -27,9 +51,15 @@ export class LwcChart implements ChartCore {
   private byTime = new Map<number, Bar>();
   private theme: ChartTheme;
   private precision = 2;
+  private readonly studies = new Map<string, StudyState>();
+  /** Bumped whenever history is replaced or prepended (see planStudyUpdate). */
+  private generation = 0;
+  private destroyed = false;
+  private readonly heikinAshi: ChartOptions['heikinAshi'];
 
   constructor(container: HTMLElement, options: ChartOptions) {
     this.theme = options.theme;
+    this.heikinAshi = options.heikinAshi;
     const timeZone = options.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
     const fmt = new Intl.DateTimeFormat(undefined, {
       timeZone,
@@ -48,6 +78,8 @@ export class LwcChart implements ChartCore {
 
   setSeriesKind(kind: SeriesKind): void {
     if (kind === this.kind) return;
+    if (kind === 'heikin-ashi' && !this.heikinAshi)
+      throw new Error('heikinAshi transform not provided');
     this.chart.removeSeries(this.series);
     this.kind = kind;
     this.series = this.createSeries();
@@ -55,6 +87,7 @@ export class LwcChart implements ChartCore {
   }
 
   setBars(bars: readonly Bar[]): void {
+    this.generation++;
     this.bars = [...bars];
     this.reindex();
     this.series.setData(this.toData(this.bars));
@@ -66,6 +99,7 @@ export class LwcChart implements ChartCore {
     if (older.length === 0) return;
     // setData resets the viewport; shift the logical range by the number of new bars.
     const range = this.chart.timeScale().getVisibleLogicalRange();
+    this.generation++;
     this.bars = [...older, ...this.bars];
     this.reindex();
     this.series.setData(this.toData(this.bars));
@@ -82,7 +116,9 @@ export class LwcChart implements ChartCore {
     if (last && bar.time === last.time) this.bars[this.bars.length - 1] = bar;
     else this.bars.push(bar);
     this.byTime.set(bar.time, bar);
-    const [point] = this.toData([bar]);
+    // Heikin Ashi is recursive, so the last HA bar depends on the whole history.
+    const source = this.kind === 'heikin-ashi' ? this.transformed().slice(-1) : [bar];
+    const [point] = this.toData(source, false);
     if (point) this.series.update(point);
   }
 
@@ -118,8 +154,123 @@ export class LwcChart implements ChartCore {
     return () => this.chart.unsubscribeCrosshairMove(handler);
   }
 
+  setStudy(spec: StudySpec): void {
+    if (this.destroyed) return;
+    if (spec.lines.some((l) => l.values.length !== this.bars.length)) return; // stale: bars moved on
+    let state = this.studies.get(spec.id);
+    if (!state || !sameShape(state.spec, spec)) {
+      if (state) this.removeStudy(spec.id);
+      state = this.createStudy(spec);
+    }
+    const prevSpec = state.spec;
+    const colorsChanged =
+      prevSpec !== spec &&
+      spec.lines.some((l) => prevSpec.lines.find((p) => p.id === l.id)?.color !== l.color);
+    const next: StudySnapshot = {
+      generation: this.generation,
+      length: this.bars.length,
+      firstTime: this.bars[0]?.time,
+    };
+    const plan = planStudyUpdate(state.rendered, next, colorsChanged);
+
+    if (prevSpec !== spec) {
+      if ((prevSpec.precision ?? 2) !== (spec.precision ?? 2)) {
+        for (const s of state.series.values())
+          s.applyOptions({ priceFormat: studyPriceFormat(spec) });
+      }
+      spec.levels?.forEach((level, i) => {
+        if (prevSpec.levels?.[i]?.color !== level.color)
+          state.priceLines[i]?.applyOptions({ color: level.color });
+      });
+    }
+
+    for (const line of spec.lines) {
+      const series = state.series.get(line.id);
+      if (!series) continue;
+      if (colorsChanged) series.applyOptions({ color: line.color });
+      const point = (i: number) => {
+        const time = this.bars[i]!.time as UTCTimestamp;
+        const v = line.values[i]!;
+        if (!Number.isFinite(v)) return { time };
+        const color = line.colors?.[i];
+        return color ? { time, value: v, color } : { time, value: v };
+      };
+      const last = this.bars.length - 1;
+      if (plan === 'tail') {
+        series.update(point(last));
+      } else if (plan === 'append') {
+        // Replace the previous last point with its final value, then append the new bar.
+        series.update(point(last - 1));
+        series.update(point(last));
+      } else {
+        series.setData(this.bars.map((_, i) => point(i)));
+      }
+    }
+    state.spec = spec;
+    state.rendered = next;
+  }
+
+  removeStudy(id: string): void {
+    const state = this.studies.get(id);
+    if (!state || this.destroyed) return;
+    for (const s of state.series.values()) this.chart.removeSeries(s);
+    if (state.pane) {
+      const index = state.pane.paneIndex();
+      if (index > 0 && this.chart.panes()[index]?.getSeries().length === 0) {
+        this.chart.removePane(index);
+      }
+    }
+    this.studies.delete(id);
+  }
+
   destroy(): void {
+    this.destroyed = true;
     this.chart.remove();
+  }
+
+  private createStudy(spec: StudySpec): StudyState {
+    const pane = spec.pane === 'separate' ? this.chart.addPane() : null;
+    pane?.setStretchFactor(STUDY_PANE_STRETCH);
+    const paneIndex = pane ? pane.paneIndex() : 0;
+    const series = new Map<string, AnySeries>();
+    const priceFormat = studyPriceFormat(spec);
+    for (const line of spec.lines) {
+      const common = {
+        color: line.color,
+        priceFormat,
+        priceLineVisible: false,
+        lastValueVisible: true,
+        title: '',
+      };
+      const s =
+        line.kind === 'histogram'
+          ? this.chart.addSeries(HistogramSeries, common, paneIndex)
+          : this.chart.addSeries(
+              LineSeries,
+              { ...common, lineWidth: line.lineWidth ?? 1, crosshairMarkerVisible: false },
+              paneIndex,
+            );
+      series.set(line.id, s as AnySeries);
+    }
+    const firstLine = series.get(spec.lines[0]?.id ?? '');
+    const priceLines = firstLine
+      ? (spec.levels ?? []).map((level) =>
+          firstLine.createPriceLine({
+            price: level.price,
+            color: level.color,
+            lineStyle: LineStyle.Dashed,
+            lineWidth: 1,
+            axisLabelVisible: false,
+          }),
+        )
+      : [];
+    const state: StudyState = { spec, series, pane, priceLines, rendered: null };
+    this.studies.set(spec.id, state);
+    return state;
+  }
+
+  private transformed(): Bar[] {
+    return this.heikinAshi ? this.heikinAshi(this.bars) : this.bars;
   }
 
   private reindex(): void {
@@ -142,6 +293,7 @@ export class LwcChart implements ChartCore {
     const t = this.theme;
     switch (this.kind) {
       case 'candles':
+      case 'heikin-ashi':
         return {
           upColor: t.up,
           downColor: t.down,
@@ -161,6 +313,7 @@ export class LwcChart implements ChartCore {
   private createSeries(): AnySeries {
     const def = {
       candles: CandlestickSeries,
+      'heikin-ashi': CandlestickSeries,
       bars: BarSeries,
       line: LineSeries,
       area: AreaSeries,
@@ -171,12 +324,34 @@ export class LwcChart implements ChartCore {
     }) as AnySeries;
   }
 
-  private toData(bars: readonly Bar[]) {
-    const ohlc = this.kind === 'candles' || this.kind === 'bars';
-    return bars.map((b) =>
+  /** Series points; `transform` applies the Heikin Ashi transform for full-history calls. */
+  private toData(bars: readonly Bar[], transform = true) {
+    const ohlc = this.kind !== 'line' && this.kind !== 'area';
+    const src =
+      transform && this.kind === 'heikin-ashi' && this.heikinAshi ? this.heikinAshi(bars) : bars;
+    return src.map((b) =>
       ohlc
         ? { time: b.time as UTCTimestamp, open: b.open, high: b.high, low: b.low, close: b.close }
         : { time: b.time as UTCTimestamp, value: b.close },
     );
   }
+}
+
+function studyPriceFormat(spec: StudySpec) {
+  const precision = spec.precision ?? 2;
+  return { type: 'price' as const, precision, minMove: 10 ** -precision };
+}
+
+/**
+ * Whether existing series can be reused. Colors and precision are NOT part of the shape:
+ * they are re-applied in place, so a theme switch never tears down (and reorders) panes.
+ */
+function sameShape(a: StudySpec, b: StudySpec): boolean {
+  const levels = (s: StudySpec) => (s.levels ?? []).map((l) => l.price).join(',');
+  return (
+    a.pane === b.pane &&
+    a.lines.length === b.lines.length &&
+    a.lines.every((l, i) => l.id === b.lines[i]?.id && l.kind === b.lines[i]?.kind) &&
+    levels(a) === levels(b)
+  );
 }

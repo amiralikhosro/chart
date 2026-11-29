@@ -1,6 +1,6 @@
 import type { Bar } from '@repo/types';
 
-export type SeriesKind = 'candles' | 'bars' | 'line' | 'area';
+export type SeriesKind = 'candles' | 'bars' | 'line' | 'area' | 'heikin-ashi';
 
 /** All theme colors must be rgb()/rgba()/hex — resolve CSS tokens (e.g. oklch) before passing. */
 export interface ChartTheme {
@@ -18,6 +18,29 @@ export interface ChartOptions {
   theme: ChartTheme;
   /** Formats axis/crosshair times; data is always UTC seconds. */
   timeZone?: string;
+  /** Bar transform used by the 'heikin-ashi' kind (supplied by the indicator engine). */
+  heikinAshi?: (bars: readonly Bar[]) => Bar[];
+}
+
+export interface StudyLine {
+  id: string;
+  kind: 'line' | 'histogram';
+  color: string;
+  /** One value per chart bar (same order); NaN renders as a gap. */
+  values: ArrayLike<number>;
+  /** Optional per-bar colors (histograms, e.g. volume up/down). */
+  colors?: readonly string[];
+  lineWidth?: 1 | 2 | 3 | 4;
+}
+
+export interface StudySpec {
+  id: string;
+  /** Overlay on the price pane, or a pane of its own below it. */
+  pane: 'overlay' | 'separate';
+  lines: StudyLine[];
+  /** Horizontal guide levels (e.g. RSI 30/70), drawn on the first line. */
+  levels?: { price: number; color: string }[];
+  precision?: number;
 }
 
 export type Unsubscribe = () => void;
@@ -41,5 +64,11 @@ export interface ChartCore {
   onNearStart(callback: () => void, threshold?: number): Unsubscribe;
   /** Bar under the crosshair, or null when the pointer leaves the chart. */
   onCrosshairBar(callback: (bar: Bar | null) => void): Unsubscribe;
+  /**
+   * Create or update a study. Values must align with the chart's current bars; when only
+   * the last bar changed, only the last point is patched.
+   */
+  setStudy(spec: StudySpec): void;
+  removeStudy(id: string): void;
   destroy(): void;
 }

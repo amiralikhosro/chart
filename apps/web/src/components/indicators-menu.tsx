@@ -1,0 +1,82 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import { INDICATORS, supports } from '@/lib/indicators';
+import { useWorkspace } from '@/lib/store';
+
+export function IndicatorsMenu() {
+  const { studies, toggleStudy, interval } = useWorkspace();
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState('');
+  const root = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => {
+      if (!root.current?.contains(e.target as Node)) setOpen(false);
+    };
+    window.addEventListener('mousedown', close);
+    return () => window.removeEventListener('mousedown', close);
+  }, [open]);
+
+  const list = INDICATORS.filter((d) => d.name.toLowerCase().includes(q.toLowerCase()));
+
+  return (
+    <div ref={root} className="relative">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        onClick={() => setOpen((o) => !o)}
+        className="inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-sm font-medium text-fg-muted hover:bg-surface-raised hover:text-fg"
+      >
+        Indicators
+        {studies.length > 0 && (
+          <span className="rounded bg-surface-raised px-1 font-mono text-[11px] text-fg">
+            {studies.length}
+          </span>
+        )}
+      </button>
+      {open && (
+        <div
+          role="dialog"
+          aria-label="Indicators"
+          className="absolute left-0 top-9 z-40 w-80 overflow-hidden rounded-lg border border-border bg-surface shadow-2xl"
+          onKeyDown={(e) => e.key === 'Escape' && setOpen(false)}
+        >
+          <input
+            autoFocus
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Search indicators"
+            aria-label="Search indicators"
+            className="w-full border-b border-border bg-transparent px-3 py-2 text-sm outline-none placeholder:text-fg-muted"
+          />
+          <ul className="max-h-80 overflow-y-auto py-1">
+            {list.map((d) => {
+              const on = studies.includes(d.id);
+              const available = supports(d, interval);
+              return (
+                <li key={d.id}>
+                  <label className="flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm hover:bg-surface-raised">
+                    <input
+                      type="checkbox"
+                      checked={on}
+                      onChange={() => toggleStudy(d.id)}
+                      className="accent-accent"
+                    />
+                    <span className="flex-1">{d.name}</span>
+                    {!available && <span className="text-[11px] text-fg-muted">intraday only</span>}
+                    <span className="text-[11px] text-fg-muted">
+                      {d.pane === 'overlay' ? 'overlay' : 'pane'}
+                    </span>
+                  </label>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}

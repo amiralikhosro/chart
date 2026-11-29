@@ -19,6 +19,13 @@ pnpm gateway                  # realtime WebSocket gateway :4100
 pnpm dev                      # web :3000, api :4000
 ```
 
+## Features (Phase 1)
+
+- Live crypto charts (8 Binance pairs): 1m–1M intervals, candles / bars / line / area / Heikin Ashi
+- Infinite history scroll (paging keeps the viewport), live updates, resync after reconnect
+- Indicators computed in Rust→WASM: Volume, SMA, EMA, WMA, Bollinger Bands, VWAP, RSI, MACD, Stochastic, ATR, OBV
+- Symbol search (type anywhere or ⌘K), live watchlist, OHLC legend, light/dark, persisted workspace
+
 ## Layout
 
 | Path                   | What                                                        |

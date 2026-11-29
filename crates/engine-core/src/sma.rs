@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 
-use crate::{Indicator, ParamError};
+use crate::{Indicator, ParamError, check_period};
 
 /// Simple moving average with an O(1) running sum.
 #[derive(Debug, Clone)]
@@ -14,9 +14,7 @@ impl Sma {
     /// # Errors
     /// Returns [`ParamError::ZeroPeriod`] if `period == 0`.
     pub fn new(period: usize) -> Result<Self, ParamError> {
-        if period == 0 {
-            return Err(ParamError::ZeroPeriod);
-        }
+        check_period(period)?;
         Ok(Self {
             period,
             window: VecDeque::with_capacity(period),

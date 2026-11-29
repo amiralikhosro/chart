@@ -24,5 +24,8 @@ See README.md. Verify changes with `pnpm lint typecheck test` (turbo), `pnpm rus
 - Live bars: ingest streams every interval natively from Binance and publishes `bars:{ticker}:{interval}`; clients replace the bar with the same time — never aggregate live bars in the browser.
 - Backfill progress lives in `market.backfill_state`, not `max(ts)` (live writes the newest bar first).
 - Bucketed queries must snap the lower bound with the same `time_bucket` call (else the oldest bucket is partial).
+- Indicator conventions live in `crates/engine-core/tests/golden/gen.py` (independent Python reference → golden CSVs). Change an indicator ⇒ update the generator, regenerate, keep 1e-9.
+- Study rendering: `packages/chart-core/src/study-plan.ts` decides tail/append/full updates; any history replacement bumps the chart's generation. Don't bypass it.
+- `packages/engine-wasm/turbo.json` lists the Rust crates as build inputs — keep it in sync or turbo serves a stale WASM build from cache.
 - Chart colors must be resolved to rgba before reaching the renderer (`apps/web/src/lib/css-color.ts`); tokens are oklch.
 - TypeScript is pinned to ~6.0 because typescript-eslint 8.x does not support TS 7 yet; revisit when it does.

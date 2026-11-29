@@ -127,6 +127,27 @@ test('workspace: live data, symbol search, history paging, theme', async ({ page
   }
   await expect.poll(() => backend.barRequests.some((u) => u.searchParams.has('to'))).toBe(true);
 
+  // Indicators: Volume is on by default (own pane); adding RSI adds another pane,
+  // removing it from the legend takes the pane away again. Heikin Ashi renders.
+  const panes = () => page.getByTestId('chart').locator('table tr').count();
+  await expect.poll(panes).toBeGreaterThanOrEqual(3); // price + volume panes + time axis
+  const before = await panes();
+  await page.getByRole('button', { name: 'Indicators' }).click();
+  await page
+    .getByRole('dialog', { name: 'Indicators' })
+    .getByText('Relative Strength Index (14)')
+    .click();
+  await page.keyboard.press('Escape');
+  // Each pane also adds a separator row, so assert growth rather than an exact count.
+  await expect.poll(panes).toBeGreaterThan(before);
+  await page.getByRole('button', { name: 'Remove Relative Strength Index (14)' }).click();
+  await expect.poll(panes).toBe(before);
+  await page.getByRole('button', { name: 'Heikin Ashi' }).click();
+  await expect(page.getByRole('button', { name: 'Heikin Ashi' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+
   // Interval + theme persist across reload.
   await page.getByRole('button', { name: '4h', exact: true }).click();
   await page.getByRole('button', { name: /light theme/i }).click();

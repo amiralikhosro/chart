@@ -7,6 +7,7 @@ import type { SeriesKind } from '@repo/chart-core';
 import type { Interval } from '@repo/types';
 import { symbolOf } from '@/lib/format';
 import { useWorkspace } from '@/lib/store';
+import { IndicatorsMenu } from './indicators-menu';
 import { StatusBar } from './status-bar';
 import { SymbolSearch } from './symbol-search';
 import { Watchlist } from './watchlist';
@@ -20,6 +21,7 @@ const KINDS: { kind: SeriesKind; label: string }[] = [
   { kind: 'bars', label: 'Bars' },
   { kind: 'line', label: 'Line' },
   { kind: 'area', label: 'Area' },
+  { kind: 'heikin-ashi', label: 'Heikin Ashi' },
 ];
 
 export function Workspace() {
@@ -83,6 +85,8 @@ export function Workspace() {
             </Button>
           ))}
         </div>
+        <span className="mx-2 h-5 w-px bg-border" aria-hidden />
+        <IndicatorsMenu />
         <div className="ml-auto">
           <Button variant="ghost" onClick={toggleTheme}>
             {theme === 'dark' ? 'Light' : 'Dark'} theme

@@ -233,6 +233,9 @@ importers:
       '@repo/chart-core':
         specifier: workspace:*
         version: link:../../packages/chart-core
+      '@repo/engine-wasm':
+        specifier: workspace:*
+        version: link:../../packages/engine-wasm
       '@repo/types':
         specifier: workspace:*
         version: link:../../packages/types
@@ -288,6 +291,10 @@ importers:
       lightweight-charts:
         specifier: ^5.3.0
         version: 5.3.0
+    devDependencies:
+      vitest:
+        specifier: ^5.1.2
+        version: 5.1.2(@types/node@26.6.11)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15))
 
   packages/engine-wasm: {}
 

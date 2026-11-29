@@ -36,3 +36,14 @@
   --color-up: oklch(0.6 0.16 160);
   --color-down: oklch(0.56 0.21 25);
 }
+
+/* Study (indicator) line palette — distinct from up/down semantics. Plain custom
+   properties, not @theme: no utility uses them, so Tailwind would tree-shake them. */
+:root {
+  --color-study-1: oklch(0.72 0.15 250);
+  --color-study-2: oklch(0.78 0.15 75);
+  --color-study-3: oklch(0.7 0.18 320);
+  --color-study-4: oklch(0.75 0.13 190);
+  --color-study-5: oklch(0.68 0.17 30);
+  --color-study-6: oklch(0.65 0.02 260);
+}
