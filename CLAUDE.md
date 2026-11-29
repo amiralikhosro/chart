@@ -27,5 +27,6 @@ See README.md. Verify changes with `pnpm lint typecheck test` (turbo), `pnpm rus
 - Indicator conventions live in `crates/engine-core/tests/golden/gen.py` (independent Python reference → golden CSVs). Change an indicator ⇒ update the generator, regenerate, keep 1e-9.
 - Study rendering: `packages/chart-core/src/study-plan.ts` decides tail/append/full updates; any history replacement bumps the chart's generation. Don't bypass it.
 - `packages/engine-wasm/turbo.json` lists the Rust crates as build inputs — keep it in sync or turbo serves a stale WASM build from cache.
+- Drawings: model/tools/geometry/time-map in `packages/chart-core/src/drawings/` (pure, unit-tested); `lwc-layer.ts` is the one LWC-specific piece. Points are time/price; `logicalToCoordinate` mis-handles fractional indices, so always go through the layer's `toPx` (interpolates). The layer lives on the price series — `setSeriesKind` must detach/re-attach it.
 - Chart colors must be resolved to rgba before reaching the renderer (`apps/web/src/lib/css-color.ts`); tokens are oklch.
 - TypeScript is pinned to ~6.0 because typescript-eslint 8.x does not support TS 7 yet; revisit when it does.

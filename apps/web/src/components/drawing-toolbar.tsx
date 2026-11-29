@@ -1,0 +1,117 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import { TOOL_GROUPS, TOOLS, type ToolGroup, type ToolId } from '@repo/chart-core';
+import { useWorkspace } from '@/lib/store';
+import { ToolIcon } from './tool-icons';
+
+const btn =
+  'grid size-9 place-items-center rounded-md text-fg-muted hover:bg-surface-raised hover:text-fg focus-visible:outline-2 focus-visible:outline-accent';
+
+/** Left vertical toolbar: cursor, one button per tool group (remembers the last tool), magnet. */
+export function DrawingToolbar() {
+  const { activeTool, setActiveTool, magnet, toggleMagnet } = useWorkspace();
+  const [lastInGroup, setLastInGroup] = useState<Partial<Record<ToolGroup, ToolId>>>({});
+  const [open, setOpen] = useState<ToolGroup | null>(null);
+  const root = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => !root.current?.contains(e.target as Node) && setOpen(null);
+    window.addEventListener('mousedown', close);
+    return () => window.removeEventListener('mousedown', close);
+  }, [open]);
+
+  const pick = (tool: ToolId, group: ToolGroup) => {
+    setLastInGroup((m) => ({ ...m, [group]: tool }));
+    setActiveTool(tool);
+    setOpen(null);
+  };
+
+  return (
+    <nav
+      ref={root}
+      aria-label="Drawing tools"
+      className="flex flex-col items-center gap-0.5 border-r border-border bg-surface px-1 py-2"
+    >
+      <button
+        type="button"
+        className={`${btn} ${activeTool === null ? 'bg-surface-raised text-fg' : ''}`}
+        aria-pressed={activeTool === null}
+        aria-label="Cursor"
+        title="Cursor (Esc)"
+        onClick={() => setActiveTool(null)}
+      >
+        <ToolIcon tool="cursor" />
+      </button>
+      <span className="my-1 h-px w-6 bg-border" aria-hidden />
+      {TOOL_GROUPS.map(({ group, label }) => {
+        const tools = TOOLS.filter((t) => t.group === group);
+        const current = lastInGroup[group] ?? tools[0]!.id;
+        const active = tools.some((t) => t.id === activeTool);
+        return (
+          <div key={group} className="relative flex">
+            <button
+              type="button"
+              className={`${btn} ${active ? 'bg-surface-raised text-accent' : ''}`}
+              aria-pressed={active}
+              aria-label={TOOLS.find((t) => t.id === current)!.label}
+              title={TOOLS.find((t) => t.id === current)!.label}
+              onClick={() => (active ? setActiveTool(null) : pick(current, group))}
+            >
+              <ToolIcon tool={current} />
+            </button>
+            {tools.length > 1 && (
+              <button
+                type="button"
+                aria-label={`More ${label.toLowerCase()} tools`}
+                aria-expanded={open === group}
+                onClick={() => setOpen(open === group ? null : group)}
+                className="absolute -right-0.5 bottom-0.5 h-3 w-2 text-[8px] leading-none text-fg-muted hover:text-fg"
+              >
+                ▸
+              </button>
+            )}
+            {open === group && (
+              <ul
+                role="menu"
+                aria-label={label}
+                className="absolute left-10 top-0 z-40 w-52 rounded-lg border border-border bg-surface py-1 shadow-2xl"
+              >
+                <li className="px-3 py-1 text-[11px] uppercase tracking-wide text-fg-muted">
+                  {label}
+                </li>
+                {tools.map((t) => (
+                  <li key={t.id}>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => pick(t.id, group)}
+                      className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-surface-raised ${
+                        t.id === activeTool ? 'text-accent' : ''
+                      }`}
+                    >
+                      <ToolIcon tool={t.id} />
+                      {t.label}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        );
+      })}
+      <span className="my-1 h-px w-6 bg-border" aria-hidden />
+      <button
+        type="button"
+        className={`${btn} ${magnet ? 'bg-surface-raised text-accent' : ''}`}
+        aria-pressed={magnet}
+        aria-label="Magnet"
+        title="Magnet: snap to open/high/low/close"
+        onClick={toggleMagnet}
+      >
+        <ToolIcon tool="magnet" />
+      </button>
+    </nav>
+  );
+}

@@ -24,6 +24,7 @@ pnpm dev                      # web :3000, api :4000
 - Live crypto charts (8 Binance pairs): 1m–1M intervals, candles / bars / line / area / Heikin Ashi
 - Infinite history scroll (paging keeps the viewport), live updates, resync after reconnect
 - Indicators computed in Rust→WASM: Volume, SMA, EMA, WMA, Bollinger Bands, VWAP, RSI, MACD, Stochastic, ATR, OBV
+- 17 drawing tools (lines, ray, arrow, horizontal/vertical/cross lines, rectangle, parallel channel, Fibonacci retracement, price/date ranges, long/short positions, text) with magnet, styles, lock; drawings follow the symbol across intervals
 - Symbol search (type anywhere or ⌘K), live watchlist, OHLC legend, light/dark, persisted workspace
 
 ## Layout

@@ -1,0 +1,544 @@
+import type { CanvasRenderingTarget2D } from 'fancy-canvas';
+import type {
+  IPrimitivePaneRenderer,
+  IPrimitivePaneView,
+  Logical,
+  PrimitiveHoveredItem,
+  PrimitivePaneViewZOrder,
+  SeriesAttachedParameter,
+  Time,
+} from 'lightweight-charts';
+import { paneContentElement } from '@tradingview/lwc-toolkit/dom/pane-element';
+import { PluginBase } from '@tradingview/lwc-toolkit/plugin-base';
+import type { Bar } from '@repo/types';
+import type { Px, Rect } from './geometry';
+import {
+  DEFAULT_STYLE,
+  type Drawing,
+  type DrawingEvent,
+  type DrawingPatch,
+  type DrawingPoint,
+  type DrawingStyle,
+  type ToolId,
+} from './model';
+import { TimeMap } from './time-map';
+import { TOOL_BY_ID } from './tools';
+
+const ANCHOR_RADIUS = 5;
+const ANCHOR_HIT = 7;
+const BODY_HIT = 5;
+const MAGNET_PX = 12;
+
+export interface LayerColors {
+  up: string;
+  down: string;
+  text: string;
+  labelBg: string;
+  anchorFill: string;
+}
+
+interface Creating {
+  tool: ToolId;
+  points: DrawingPoint[];
+  preview: DrawingPoint | null;
+}
+
+interface Drag {
+  id: string;
+  /** Anchor index, or null when moving the whole drawing. */
+  anchor: number | null;
+  pointerId: number;
+  startLogical: number;
+  startPrice: number;
+  original: DrawingPoint[];
+  moved: boolean;
+}
+
+let seq = 0;
+const newId = () => `d${Date.now().toString(36)}${(seq++).toString(36)}`;
+
+/**
+ * All drawings of one chart, as a single series primitive on the price series:
+ * rendering, hover cursor, creation (click per point with live preview) and dragging.
+ * Pointer handling follows the official vertical-line plugin: listeners on the chart
+ * element, chart scroll/scale suspended only while a gesture owns the pointer.
+ */
+export class DrawingLayer extends PluginBase {
+  private drawings: Drawing[] = [];
+  private bars: readonly Bar[] = [];
+  /** Bars as displayed (e.g. Heikin Ashi), for the magnet. Defaults to `bars`. */
+  private displayed: () => readonly Bar[] = () => this.bars;
+  private map: TimeMap = new TimeMap([]);
+  private mapKey = '';
+  private tool: ToolId | null = null;
+  private creating: Creating | null = null;
+  private drag: Drag | null = null;
+  private selected: string | null = null;
+  private magnet = false;
+  private style: DrawingStyle = DEFAULT_STYLE;
+  private colors: LayerColors;
+  private readonly listeners = new Set<(e: DrawingEvent) => void>();
+  private readonly views: IPrimitivePaneView[];
+  private unsubscribe: (() => void)[] = [];
+  private restoreHandlers: (() => void) | null = null;
+
+  constructor(colors: LayerColors) {
+    super();
+    this.colors = colors;
+    const renderer: IPrimitivePaneRenderer = { draw: (t) => this.draw(t) };
+    this.views = [{ zOrder: (): PrimitivePaneViewZOrder => 'top', renderer: () => renderer }];
+  }
+
+  // ------------------------------------------------------------ lifecycle
+
+  override attached(param: SeriesAttachedParameter<Time>): void {
+    super.attached(param);
+    const el = param.chart.chartElement();
+    const on = <K extends keyof HTMLElementEventMap>(
+      type: K,
+      fn: (e: HTMLElementEventMap[K]) => void,
+      capture = false,
+    ) => {
+      el.addEventListener(type, fn, capture);
+      this.unsubscribe.push(() => el.removeEventListener(type, fn, capture));
+    };
+    // Capture phase: suspend chart scroll/scale before the chart's own handlers see the
+    // press, so a drag on a drawing never also pans the chart.
+    on('pointerdown', this.onPointerDown, true);
+    on('pointermove', this.onPointerMove);
+    on('pointerup', this.onPointerUp);
+    on('pointercancel', this.onPointerUp);
+  }
+
+  override detached(): void {
+    this.endGesture();
+    for (const off of this.unsubscribe) off();
+    this.unsubscribe = [];
+    super.detached();
+  }
+
+  paneViews(): readonly IPrimitivePaneView[] {
+    return this.views;
+  }
+
+  updateAllViews(): void {}
+
+  // ------------------------------------------------------------ public API
+
+  onEvent(cb: (e: DrawingEvent) => void): () => void {
+    this.listeners.add(cb);
+    return () => this.listeners.delete(cb);
+  }
+
+  setBars(bars: readonly Bar[]): void {
+    this.bars = bars;
+    this.refresh();
+  }
+
+  /** Source of displayed bars for magnet snapping (computed lazily on snap only). */
+  setDisplayedBars(source: (() => readonly Bar[]) | null): void {
+    this.displayed = source ?? (() => this.bars);
+  }
+
+  setColors(colors: LayerColors): void {
+    this.colors = colors;
+    this.refresh();
+  }
+
+  setTool(tool: ToolId | null): void {
+    this.tool = tool;
+    this.creating = null;
+    if (tool) this.select(null);
+    this.refresh();
+  }
+
+  setDefaultStyle(style: DrawingStyle): void {
+    this.style = style;
+  }
+
+  setMagnet(on: boolean): void {
+    this.magnet = on;
+  }
+
+  setDrawings(drawings: readonly Drawing[]): void {
+    this.drawings = drawings.map((d) => ({ ...d, points: [...d.points] }));
+    this.creating = null;
+    this.drag = null;
+    if (this.selected && !this.drawings.some((d) => d.id === this.selected)) this.select(null);
+    this.refresh();
+  }
+
+  getDrawings(): Drawing[] {
+    return this.drawings.map((d) => ({ ...d, points: [...d.points] }));
+  }
+
+  update(id: string, patch: DrawingPatch): void {
+    const i = this.drawings.findIndex((d) => d.id === id);
+    if (i < 0) return;
+    this.drawings[i] = { ...this.drawings[i]!, ...patch };
+    this.changed();
+  }
+
+  remove(id: string): void {
+    const before = this.drawings.length;
+    this.drawings = this.drawings.filter((d) => d.id !== id);
+    if (this.drawings.length === before) return;
+    if (this.selected === id) this.select(null);
+    this.changed();
+  }
+
+  /** Escape: abandon a drawing in progress, else clear the selection. */
+  cancel(): void {
+    if (this.creating) this.creating = null;
+    else this.select(null);
+    this.refresh();
+  }
+
+  selectedId(): string | null {
+    return this.selected;
+  }
+
+  // ------------------------------------------------------------ hover (chart API)
+
+  hitTest(x: number, y: number): PrimitiveHoveredItem | null {
+    if (this.tool) return { cursorStyle: 'crosshair', externalId: 'drawing-tool', zOrder: 'top' };
+    const hit = this.hitAt({ x, y });
+    if (!hit) return null;
+    const d = this.drawings.find((x) => x.id === hit.id);
+    const cursor = d?.locked ? 'pointer' : hit.anchor !== null ? 'grab' : 'move';
+    return { cursorStyle: cursor, externalId: `drawing:${hit.id}`, zOrder: 'top' };
+  }
+
+  // ------------------------------------------------------------ coordinates
+
+  private timeMap(): TimeMap {
+    const n = this.bars.length;
+    const key = `${n}:${this.bars[0]?.time}:${this.bars[n - 1]?.time}`;
+    if (key !== this.mapKey) {
+      this.map = new TimeMap(this.bars.map((b) => b.time));
+      this.mapKey = key;
+    }
+    return this.map;
+  }
+
+  private toPx(p: DrawingPoint): Px | null {
+    const logical = this.timeMap().timeToLogical(p.time);
+    if (logical === null) return null;
+    // logicalToCoordinate only handles whole indices (a fractional one lands at the pane's
+    // left edge), so interpolate between the neighbouring slots: a 16:00 point on a daily
+    // chart sits 2/3 of the way to the next bar.
+    const ts = this.chart.timeScale();
+    const lo = Math.floor(logical);
+    const x0 = ts.logicalToCoordinate(lo as Logical);
+    const frac = logical - lo;
+    const x1 = frac === 0 ? x0 : ts.logicalToCoordinate((lo + 1) as Logical);
+    const x = x0 === null || x1 === null ? null : x0 + (x1 - x0) * frac;
+    const y = this.series.priceToCoordinate(p.price);
+    return x === null || y === null ? null : { x, y };
+  }
+
+  private toData(px: Px, snap: boolean): DrawingPoint | null {
+    const logical = this.chart.timeScale().coordinateToLogical(px.x);
+    if (logical === null) return null;
+    const map = this.timeMap();
+    const time = map.logicalToTime(logical);
+    let price: number | null = this.series.coordinateToPrice(px.y);
+    if (time === null || price === null) return null;
+    if (snap && this.magnet) {
+      const i = map.barIndex(logical);
+      const bar = i === null ? undefined : this.displayed()[i];
+      if (bar) {
+        let best: number | null = null;
+        let bestDist = MAGNET_PX;
+        for (const v of [bar.open, bar.high, bar.low, bar.close]) {
+          const y = this.series.priceToCoordinate(v);
+          if (y !== null && Math.abs(y - px.y) <= bestDist) {
+            bestDist = Math.abs(y - px.y);
+            best = v;
+          }
+        }
+        if (best !== null) price = best;
+      }
+    }
+    return { time, price };
+  }
+
+  private paneRect(): Rect {
+    return {
+      left: 0,
+      top: 0,
+      right: this.chart.timeScale().width(),
+      bottom: this.series.getPane().getHeight(),
+    };
+  }
+
+  /** Pointer position relative to the price pane, or null outside it. */
+  private panePoint(e: PointerEvent): Px | null {
+    const el = paneContentElement(this.series.getPane());
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    const p = { x: e.clientX - r.left, y: e.clientY - r.top };
+    return p.x >= 0 && p.y >= 0 && p.x <= this.chart.timeScale().width() && p.y <= r.height
+      ? p
+      : null;
+  }
+
+  // ------------------------------------------------------------ hit testing
+
+  private hitAt(p: Px): { id: string; anchor: number | null } | null {
+    const rect = this.paneRect();
+    const sel = this.drawings.find((d) => d.id === this.selected);
+    if (sel && !sel.locked) {
+      const pts = sel.points.map((q) => this.toPx(q));
+      const anchor = pts.findIndex(
+        (q) => q !== null && Math.hypot(q.x - p.x, q.y - p.y) <= ANCHOR_HIT,
+      );
+      if (anchor >= 0) return { id: sel.id, anchor };
+    }
+    // Topmost (last drawn) first.
+    for (let i = this.drawings.length - 1; i >= 0; i--) {
+      const d = this.drawings[i]!;
+      if (d.hidden) continue;
+      const pts = d.points.map((q) => this.toPx(q));
+      if (pts.some((q) => q === null)) continue;
+      const def = TOOL_BY_ID.get(d.tool);
+      if (def?.hit({ pts: pts as Px[], p, rect, tol: BODY_HIT, drawing: d }))
+        return { id: d.id, anchor: null };
+    }
+    return null;
+  }
+
+  // ------------------------------------------------------------ pointer handling
+
+  private onPointerDown = (e: PointerEvent): void => {
+    if (!e.isPrimary || e.button !== 0 || this.drag) return;
+    const p = this.panePoint(e);
+    if (!p) return;
+
+    if (this.tool) {
+      const point = this.toData(p, true);
+      if (!point) return;
+      this.suspendChart();
+      const def = TOOL_BY_ID.get(this.tool)!;
+      const creating = this.creating ?? { tool: this.tool, points: [], preview: null };
+      creating.points.push(point);
+      this.creating = creating;
+      if (creating.points.length >= def.clicks)
+        this.finishCreation(def.complete?.(creating.points) ?? creating.points);
+      this.refresh();
+      return;
+    }
+
+    const hit = this.hitAt(p);
+    if (!hit) {
+      if (this.selected) this.select(null);
+      return;
+    }
+    this.select(hit.id);
+    const d = this.drawings.find((x) => x.id === hit.id)!;
+    if (d.locked) return;
+    const logical = this.chart.timeScale().coordinateToLogical(p.x);
+    const price = this.series.coordinateToPrice(p.y);
+    if (logical === null || price === null) return;
+    this.suspendChart();
+    this.chart.chartElement().setPointerCapture?.(e.pointerId);
+    this.drag = {
+      id: d.id,
+      anchor: hit.anchor,
+      pointerId: e.pointerId,
+      startLogical: logical,
+      startPrice: price,
+      original: d.points.map((q) => ({ ...q })),
+      moved: false,
+    };
+  };
+
+  private onPointerMove = (e: PointerEvent): void => {
+    if (this.creating) {
+      const p = this.panePoint(e);
+      const point = p && this.toData(p, true);
+      if (point) {
+        this.creating.preview = point;
+        this.refresh();
+      }
+      return;
+    }
+    const drag = this.drag;
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    const el = paneContentElement(this.series.getPane());
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const p = { x: e.clientX - r.left, y: e.clientY - r.top };
+    const i = this.drawings.findIndex((x) => x.id === drag.id);
+    if (i < 0) return;
+    const d = this.drawings[i]!;
+    const def = TOOL_BY_ID.get(d.tool);
+    let points: DrawingPoint[];
+    if (drag.anchor !== null) {
+      const point = this.toData(p, true);
+      if (!point) return;
+      points = drag.original.map((q, k) => (k === drag.anchor ? point : q));
+      points = def?.constrain?.(points, drag.anchor) ?? points;
+    } else {
+      const logical = this.chart.timeScale().coordinateToLogical(p.x);
+      const price = this.series.coordinateToPrice(p.y);
+      if (logical === null || price === null) return;
+      // Whole bars only, so points stay on bar slots.
+      const dl = Math.round(logical - drag.startLogical);
+      const dp = price - drag.startPrice;
+      const map = this.timeMap();
+      points = drag.original.map((q) => {
+        const l = map.timeToLogical(q.time);
+        const time = l === null ? q.time : (map.logicalToTime(Math.round(l) + dl) ?? q.time);
+        return { time, price: q.price + dp };
+      });
+    }
+    this.drawings[i] = { ...d, points };
+    drag.moved = true;
+    this.refresh();
+  };
+
+  private onPointerUp = (e: PointerEvent): void => {
+    if (this.drag && e.pointerId === this.drag.pointerId) {
+      const moved = this.drag.moved;
+      this.chart.chartElement().releasePointerCapture?.(e.pointerId);
+      this.drag = null;
+      this.resumeChart();
+      if (moved) this.changed();
+      return;
+    }
+    // Creation keeps the chart suspended between clicks only while a point is placed.
+    if (!this.creating) this.resumeChart();
+  };
+
+  private finishCreation(points: DrawingPoint[]): void {
+    const tool = this.creating!.tool;
+    const drawing: Drawing = { id: newId(), tool, points, style: { ...this.style } };
+    if (tool === 'text') drawing.text = 'Text';
+    this.drawings.push(drawing);
+    this.creating = null;
+    this.resumeChart();
+    this.select(drawing.id);
+    this.changed();
+    this.emit({ type: 'tool-finished', id: drawing.id });
+  }
+
+  private suspendChart(): void {
+    if (this.restoreHandlers) return;
+    const { handleScroll, handleScale } = this.chart.options();
+    const scroll = typeof handleScroll === 'boolean' ? handleScroll : { ...handleScroll };
+    const scale = typeof handleScale === 'boolean' ? handleScale : { ...handleScale };
+    this.chart.applyOptions({ handleScroll: false, handleScale: false });
+    this.restoreHandlers = () =>
+      this.chart.applyOptions({ handleScroll: scroll, handleScale: scale });
+  }
+
+  private resumeChart(): void {
+    this.restoreHandlers?.();
+    this.restoreHandlers = null;
+  }
+
+  private endGesture(): void {
+    this.drag = null;
+    this.creating = null;
+    this.resumeChart();
+  }
+
+  // ------------------------------------------------------------ events
+
+  private select(id: string | null): void {
+    if (this.selected === id) return;
+    this.selected = id;
+    this.emit({ type: 'select', id });
+    this.refresh();
+  }
+
+  private changed(): void {
+    this.emit({ type: 'change', drawings: this.getDrawings() });
+    this.refresh();
+  }
+
+  private emit(e: DrawingEvent): void {
+    for (const l of this.listeners) l(e);
+  }
+
+  private refresh(): void {
+    try {
+      this.requestUpdate();
+    } catch {
+      // Not attached yet.
+    }
+  }
+
+  // ------------------------------------------------------------ rendering
+
+  private draw(target: CanvasRenderingTarget2D): void {
+    const rect = this.paneRect();
+    const fmt = this.series.priceFormatter();
+    const map = this.timeMap();
+    const barsBetween = (a: DrawingPoint, b: DrawingPoint) => {
+      const la = map.timeToLogical(a.time);
+      const lb = map.timeToLogical(b.time);
+      return la === null || lb === null ? 0 : Math.round(lb - la);
+    };
+    const items: {
+      d: Pick<Drawing, 'tool' | 'text' | 'id'>;
+      points: DrawingPoint[];
+      style: DrawingStyle;
+    }[] = [];
+    for (const d of this.drawings)
+      if (!d.hidden) items.push({ d, points: d.points, style: d.style });
+    if (this.creating) {
+      const points = [
+        ...this.creating.points,
+        ...(this.creating.preview ? [this.creating.preview] : []),
+      ];
+      const def = TOOL_BY_ID.get(this.creating.tool);
+      const full =
+        points.length >= (def?.clicks ?? 0) ? (def?.complete?.(points) ?? points) : points;
+      items.push({ d: { id: '', tool: this.creating.tool }, points: full, style: this.style });
+    }
+
+    target.useMediaCoordinateSpace(({ context: ctx }) => {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(rect.left, rect.top, rect.right, rect.bottom);
+      ctx.clip();
+      for (const { d, points, style } of items) {
+        const def = TOOL_BY_ID.get(d.tool);
+        const pts = points.map((q) => this.toPx(q));
+        if (!def || pts.some((q) => q === null)) continue;
+        ctx.save();
+        def.draw({
+          ctx,
+          pts: pts as Px[],
+          data: points,
+          rect,
+          style,
+          drawing: d,
+          formatPrice: (v) => fmt.format(v),
+          barsBetween,
+          colors: this.colors,
+        });
+        ctx.restore();
+        if (d.id && d.id === this.selected) this.drawAnchors(ctx, pts as Px[], style.color);
+      }
+      ctx.restore();
+    });
+  }
+
+  private drawAnchors(ctx: CanvasRenderingContext2D, pts: Px[], color: string): void {
+    ctx.save();
+    ctx.setLineDash([]);
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = color;
+    ctx.fillStyle = this.colors.anchorFill;
+    for (const p of pts) {
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, ANCHOR_RADIUS, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+}

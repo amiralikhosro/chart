@@ -159,3 +159,79 @@ test('workspace: live data, symbol search, history paging, theme', async ({ page
   await page.screenshot({ path: 'test-results/workspace.png' });
   expect(errors).toEqual([]);
 });
+
+test('drawing tools: create, style, drag, delete; drawings follow the symbol across intervals', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  await mockBackend(page);
+  await page.goto('/');
+  await expect(page.getByTestId('realtime-status')).toContainText('Live');
+  await expect(page.getByTestId('chart').locator('canvas').first()).toBeVisible();
+
+  const stored = () =>
+    page.evaluate(
+      () =>
+        (JSON.parse(localStorage.getItem('workspace:v1') ?? '{}').state?.drawings?.[
+          'BINANCE:BTCUSDT'
+        ] ?? []) as {
+          id: string;
+          tool: string;
+          points: { time: number; price: number }[];
+          style: { color: string };
+        }[],
+    );
+  const box = (await page.getByTestId('chart').boundingBox())!;
+  const at = (fx: number, fy: number) => ({
+    x: box.x + box.width * fx,
+    y: box.y + box.height * fy,
+  });
+
+  // Trend line: two clicks, then the tool returns to the cursor and the drawing is selected.
+  await page.getByRole('button', { name: 'Trend line' }).click();
+  for (const [fx, fy] of [
+    [0.3, 0.3],
+    [0.6, 0.5],
+  ] as const) {
+    const p = at(fx, fy);
+    await page.mouse.click(p.x, p.y);
+  }
+  await expect.poll(async () => (await stored()).length).toBe(1);
+  await expect(page.getByRole('button', { name: 'Cursor' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(page.getByRole('toolbar', { name: 'Drawing properties' })).toBeVisible();
+
+  // Style change persists.
+  await page.getByRole('button', { name: 'Color #e5484d' }).click();
+  await expect.poll(async () => (await stored())[0]?.style.color).toBe('#e5484d');
+
+  // Drag by the middle moves both points (in time and price).
+  const before = (await stored())[0]!.points;
+  const mid = at(0.45, 0.4);
+  await page.mouse.move(mid.x, mid.y);
+  await page.mouse.down();
+  await page.mouse.move(mid.x + 80, mid.y + 40, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(async () => (await stored())[0]!.points[0]!.time).not.toBe(before[0]!.time);
+
+  // Escape deselects; clicking the line selects it again; Delete removes it.
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('toolbar', { name: 'Drawing properties' })).toBeHidden();
+  await page.getByRole('button', { name: 'More lines tools' }).click();
+  await page.getByRole('menuitem', { name: 'Horizontal line' }).click();
+  const h = at(0.5, 0.7);
+  await page.mouse.click(h.x, h.y);
+  await expect.poll(async () => (await stored()).length).toBe(2);
+
+  // Drawings belong to the symbol, not the interval.
+  await page.getByRole('button', { name: '4h', exact: true }).click();
+  await expect.poll(async () => (await stored()).length).toBe(2);
+  await page.keyboard.press('Delete'); // the new horizontal line is still selected
+  await expect.poll(async () => (await stored()).map((d) => d.tool)).toEqual(['trend-line']);
+
+  expect(errors).toEqual([]);
+});

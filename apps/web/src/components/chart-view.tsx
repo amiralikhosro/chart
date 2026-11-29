@@ -12,6 +12,7 @@ import { getRealtime } from '@/lib/realtime-client';
 import { useWorkspace } from '@/lib/store';
 import { useStudies } from '@/lib/use-studies';
 import { useSymbol } from '@/lib/use-symbol';
+import { DrawingProperties } from './drawing-properties';
 import { Legend } from './legend';
 
 /** Reads resolved token values so the canvas matches the CSS theme. */
@@ -29,6 +30,9 @@ function themeFromCss(el: HTMLElement): { theme: ChartTheme; palette: Palette } 
       line: v('--color-accent'),
       areaTop: v('--color-accent', 0.35),
       areaBottom: v('--color-accent', 0),
+      labelBg: v('--color-surface-raised'),
+      labelText: v('--color-fg'),
+      anchorFill: v('--color-bg'),
     },
     palette: {
       study: [1, 2, 3, 4, 5, 6].map((i) => v(`--color-study-${i}`)),
@@ -49,7 +53,19 @@ export function ChartView() {
   const [feedState, setFeedState] = useState<FeedState>({ status: 'loading' });
   const [hovered, setHovered] = useState<Bar | null>(null);
   const [last, setLast] = useState<{ bar: Bar; prev?: Bar } | null>(null);
-  const { ticker, interval, seriesKind, theme, studies } = useWorkspace();
+  const {
+    ticker,
+    interval,
+    seriesKind,
+    theme,
+    studies,
+    activeTool,
+    magnet,
+    drawingStyle,
+    hydrated,
+  } = useWorkspace();
+  const tickerRef = useRef(ticker);
+  tickerRef.current = ticker;
   const symbol = useSymbol(ticker);
   const precision = symbol.data?.pricePrecision ?? 2;
   const study = useStudies({ chart, engine, studies, interval, palette, precision });
@@ -70,14 +86,62 @@ export function ChartView() {
     const { theme: t, palette: p } = themeFromCss(el);
     const c = createChartCore(el, { theme: t, heikinAshi: (bars) => heikinAshi(engine, bars) });
     const off = c.onCrosshairBar(setHovered);
+    const store = useWorkspace.getState();
+    const offDrawings = c.onDrawingEvent((e) => {
+      const s = useWorkspace.getState();
+      if (e.type === 'change') s.setDrawings(tickerRef.current, e.drawings);
+      else if (e.type === 'select') s.setSelectedDrawing(e.id);
+      else s.setActiveTool(null); // tool finished: back to the cursor
+    });
     setChart(c);
+    store.setChart(c);
     setPalette(p);
     return () => {
       off();
+      offDrawings();
+      useWorkspace.getState().setChart(null);
       c.destroy();
       setChart(null);
     };
   }, [engine]);
+
+  // Drawings belong to the symbol (every interval shows them). Push them only when the
+  // symbol or the persisted state changes — the chart itself is the source of edits.
+  useEffect(() => {
+    if (!chart || !hydrated) return;
+    chart.setDrawings(useWorkspace.getState().drawings[ticker] ?? []);
+    useWorkspace.getState().setSelectedDrawing(null);
+  }, [chart, ticker, hydrated]);
+
+  useEffect(() => {
+    chart?.setDrawingTool(activeTool);
+  }, [chart, activeTool]);
+
+  useEffect(() => {
+    chart?.setMagnet(magnet);
+  }, [chart, magnet]);
+
+  useEffect(() => {
+    chart?.setDrawingStyle(drawingStyle);
+  }, [chart, drawingStyle]);
+
+  // Delete removes the selected drawing; Escape abandons a drawing / leaves the tool.
+  useEffect(() => {
+    if (!chart) return;
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t?.closest('input, textarea, select, [contenteditable="true"]')) return;
+      if (e.key === 'Escape') {
+        chart.cancelDrawing();
+        useWorkspace.getState().setActiveTool(null);
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && chart.selectedDrawing()) {
+        e.preventDefault();
+        chart.deleteDrawing(chart.selectedDrawing()!);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [chart]);
 
   // One feed per chart + ticker + interval. The wrapper mirrors the bars for studies/legend.
   useEffect(() => {
@@ -151,6 +215,7 @@ export function ChartView() {
   return (
     <div className="relative h-full w-full">
       <div ref={containerRef} className="h-full w-full" data-testid="chart" />
+      <DrawingProperties />
       <Legend
         ticker={ticker}
         interval={interval}

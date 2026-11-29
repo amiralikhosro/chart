@@ -288,6 +288,12 @@ importers:
       '@repo/types':
         specifier: workspace:*
         version: link:../types
+      '@tradingview/lwc-toolkit':
+        specifier: ^1.1.0
+        version: 1.1.0(lightweight-charts@5.3.0)
+      fancy-canvas:
+        specifier: 2.1.0
+        version: 2.1.0
       lightweight-charts:
         specifier: ^5.3.0
         version: 5.3.0
@@ -1568,6 +1574,11 @@ packages:
     peerDependenciesMeta:
       '@types/react':
         optional: true
+
+  '@tradingview/lwc-toolkit@1.1.0':
+    resolution: {integrity: sha512-be0rh6yGLPigzzrlGakzBGFOtHa+yfpXlzO34yXjWhOdmn0LzLYutV/Q5wDENucLxtK06hE/kXzh1fcdmbVjew==}
+    peerDependencies:
+      lightweight-charts: ^5.0.0
 
   '@turbo/darwin-64@2.11.13':
     resolution: {integrity: sha512-5IT29i4j55E5O66+la7L8Y46ut7dFaNZqrgUIYYNtcpMt9Ql7aYnSQb/6tZ+prE2AfX1RBCAtRJE41txS2rG3w==}
@@ -3639,6 +3650,10 @@ snapshots:
       react: 19.3.1
     optionalDependencies:
       '@types/react': 19.3.3
+
+  '@tradingview/lwc-toolkit@1.1.0(lightweight-charts@5.3.0)':
+    dependencies:
+      lightweight-charts: 5.3.0
 
   '@turbo/darwin-64@2.11.13':
     optional: true

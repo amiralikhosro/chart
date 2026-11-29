@@ -2,6 +2,16 @@ import { LwcChart } from './lwc-adapter';
 import type { ChartCore, ChartOptions } from './types';
 
 export type {
+  Drawing,
+  DrawingEvent,
+  DrawingPatch,
+  DrawingPoint,
+  DrawingStyle,
+  ToolId,
+} from './drawings/model';
+export { DEFAULT_STYLE, TOOL_IDS } from './drawings/model';
+export { TOOLS, TOOL_GROUPS, type ToolGroup } from './drawings/tools';
+export type {
   ChartCore,
   ChartOptions,
   ChartTheme,

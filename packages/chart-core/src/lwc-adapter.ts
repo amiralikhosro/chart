@@ -27,6 +27,8 @@ import type {
   Unsubscribe,
 } from './types';
 import { planStudyUpdate, type StudySnapshot } from './study-plan';
+import { DrawingLayer } from './drawings/lwc-layer';
+import type { DrawingEvent, DrawingPatch, DrawingStyle, Drawing, ToolId } from './drawings/model';
 
 type AnySeries = ISeriesApi<SeriesType>;
 
@@ -55,6 +57,7 @@ export class LwcChart implements ChartCore {
   /** Bumped whenever history is replaced or prepended (see planStudyUpdate). */
   private generation = 0;
   private destroyed = false;
+  private readonly drawings: DrawingLayer;
   private readonly heikinAshi: ChartOptions['heikinAshi'];
 
   constructor(container: HTMLElement, options: ChartOptions) {
@@ -74,16 +77,22 @@ export class LwcChart implements ChartCore {
     });
     this.applyTheme();
     this.series = this.createSeries();
+    this.drawings = new DrawingLayer(this.layerColors());
+    this.drawings.setDisplayedBars(() => this.transformed());
+    this.series.attachPrimitive(this.drawings);
   }
 
   setSeriesKind(kind: SeriesKind): void {
     if (kind === this.kind) return;
     if (kind === 'heikin-ashi' && !this.heikinAshi)
       throw new Error('heikinAshi transform not provided');
+    // The drawing layer lives on the price series: move it, or it dies with the old one.
+    this.series.detachPrimitive(this.drawings);
     this.chart.removeSeries(this.series);
     this.kind = kind;
     this.series = this.createSeries();
     this.series.setData(this.toData(this.bars));
+    this.series.attachPrimitive(this.drawings);
   }
 
   setBars(bars: readonly Bar[]): void {
@@ -91,6 +100,7 @@ export class LwcChart implements ChartCore {
     this.bars = [...bars];
     this.reindex();
     this.series.setData(this.toData(this.bars));
+    this.drawings.setBars(this.bars);
   }
 
   prependBars(bars: readonly Bar[]): void {
@@ -103,6 +113,7 @@ export class LwcChart implements ChartCore {
     this.bars = [...older, ...this.bars];
     this.reindex();
     this.series.setData(this.toData(this.bars));
+    this.drawings.setBars(this.bars);
     if (range) {
       this.chart
         .timeScale()
@@ -114,7 +125,10 @@ export class LwcChart implements ChartCore {
     const last = this.bars.at(-1);
     if (last && bar.time < last.time) return; // stale; LWC would throw
     if (last && bar.time === last.time) this.bars[this.bars.length - 1] = bar;
-    else this.bars.push(bar);
+    else {
+      this.bars.push(bar);
+      this.drawings.setBars(this.bars); // a new slot: the time map changed
+    }
     this.byTime.set(bar.time, bar);
     // Heikin Ashi is recursive, so the last HA bar depends on the whole history.
     const source = this.kind === 'heikin-ashi' ? this.transformed().slice(-1) : [bar];
@@ -131,6 +145,54 @@ export class LwcChart implements ChartCore {
     this.theme = theme;
     this.applyTheme();
     this.series.applyOptions(this.seriesColors());
+    this.drawings.setColors(this.layerColors());
+  }
+
+  setDrawingTool(tool: ToolId | null): void {
+    this.drawings.setTool(tool);
+  }
+
+  setDrawings(drawings: readonly Drawing[]): void {
+    this.drawings.setDrawings(drawings);
+  }
+
+  updateDrawing(id: string, patch: DrawingPatch): void {
+    this.drawings.update(id, patch);
+  }
+
+  deleteDrawing(id: string): void {
+    this.drawings.remove(id);
+  }
+
+  cancelDrawing(): void {
+    this.drawings.cancel();
+  }
+
+  selectedDrawing(): string | null {
+    return this.drawings.selectedId();
+  }
+
+  setDrawingStyle(style: DrawingStyle): void {
+    this.drawings.setDefaultStyle(style);
+  }
+
+  setMagnet(on: boolean): void {
+    this.drawings.setMagnet(on);
+  }
+
+  onDrawingEvent(callback: (e: DrawingEvent) => void): Unsubscribe {
+    return this.drawings.onEvent(callback);
+  }
+
+  private layerColors() {
+    const t = this.theme;
+    return {
+      up: t.up,
+      down: t.down,
+      text: t.labelText,
+      labelBg: t.labelBg,
+      anchorFill: t.anchorFill,
+    };
   }
 
   fitContent(): void {

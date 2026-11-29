@@ -1,4 +1,5 @@
 import type { Bar } from '@repo/types';
+import type { Drawing, DrawingEvent, DrawingPatch, DrawingStyle, ToolId } from './drawings/model';
 
 export type SeriesKind = 'candles' | 'bars' | 'line' | 'area' | 'heikin-ashi';
 
@@ -12,6 +13,10 @@ export interface ChartTheme {
   line: string;
   areaTop: string;
   areaBottom: string;
+  /** Drawing labels and anchors. */
+  labelBg: string;
+  labelText: string;
+  anchorFill: string;
 }
 
 export interface ChartOptions {
@@ -70,5 +75,19 @@ export interface ChartCore {
    */
   setStudy(spec: StudySpec): void;
   removeStudy(id: string): void;
+
+  // Drawings (price pane). Points are in time/price space, so they survive interval changes.
+  /** Active drawing tool; null returns to the cursor. */
+  setDrawingTool(tool: ToolId | null): void;
+  /** Replace all drawings (e.g. on symbol change); clears the selection. */
+  setDrawings(drawings: readonly Drawing[]): void;
+  updateDrawing(id: string, patch: DrawingPatch): void;
+  deleteDrawing(id: string): void;
+  /** Abandon a drawing in progress, else clear the selection. */
+  cancelDrawing(): void;
+  selectedDrawing(): string | null;
+  setDrawingStyle(style: DrawingStyle): void;
+  setMagnet(on: boolean): void;
+  onDrawingEvent(callback: (e: DrawingEvent) => void): Unsubscribe;
   destroy(): void;
 }

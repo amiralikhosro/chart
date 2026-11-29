@@ -7,6 +7,7 @@ import type { SeriesKind } from '@repo/chart-core';
 import type { Interval } from '@repo/types';
 import { symbolOf } from '@/lib/format';
 import { useWorkspace } from '@/lib/store';
+import { DrawingToolbar } from './drawing-toolbar';
 import { IndicatorsMenu } from './indicators-menu';
 import { StatusBar } from './status-bar';
 import { SymbolSearch } from './symbol-search';
@@ -93,7 +94,8 @@ export function Workspace() {
           </Button>
         </div>
       </header>
-      <div className="grid min-h-0 grid-cols-[1fr_17rem]">
+      <div className="grid min-h-0 grid-cols-[auto_1fr_17rem]">
+        <DrawingToolbar />
         <main className="min-h-0 min-w-0">
           <ChartView />
         </main>

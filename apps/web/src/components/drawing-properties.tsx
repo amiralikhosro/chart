@@ -1,0 +1,105 @@
+'use client';
+
+import type { DrawingStyle } from '@repo/chart-core';
+import { useWorkspace } from '@/lib/store';
+import { ToolIcon } from './tool-icons';
+
+export const DRAWING_COLORS = ['#2f8cf0', '#f0b429', '#e5484d', '#30a46c', '#a855f7', '#94a3b8'];
+
+/** Floating bar for the selected drawing: color, width, dash, text, lock, delete. */
+export function DrawingProperties() {
+  const { chart, ticker, drawings, selectedDrawing, setDrawingStyle } = useWorkspace();
+  const d = selectedDrawing ? drawings[ticker]?.find((x) => x.id === selectedDrawing) : undefined;
+  if (!chart || !d) return null;
+
+  const setStyle = (patch: Partial<DrawingStyle>) => {
+    const style = { ...d.style, ...patch };
+    chart.updateDrawing(d.id, { style });
+    setDrawingStyle(style); // next drawings use the last style
+  };
+
+  const seg =
+    'grid h-7 min-w-7 place-items-center rounded px-1 text-xs text-fg-muted hover:bg-surface-raised hover:text-fg';
+
+  return (
+    <div
+      role="toolbar"
+      aria-label="Drawing properties"
+      className="absolute left-1/2 top-2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-lg border border-border bg-surface px-2 py-1 shadow-lg"
+    >
+      {DRAWING_COLORS.map((c) => (
+        <button
+          key={c}
+          type="button"
+          aria-label={`Color ${c}`}
+          aria-pressed={d.style.color === c}
+          onClick={() => setStyle({ color: c })}
+          className={`size-5 rounded-full border-2 ${d.style.color === c ? 'border-fg' : 'border-transparent'}`}
+          style={{ background: c }}
+        />
+      ))}
+      <span className="mx-1 h-5 w-px bg-border" aria-hidden />
+      {([1, 2, 3, 4] as const).map((w) => (
+        <button
+          key={w}
+          type="button"
+          aria-label={`Width ${w}`}
+          aria-pressed={d.style.width === w}
+          onClick={() => setStyle({ width: w })}
+          className={`${seg} ${d.style.width === w ? 'bg-surface-raised text-fg' : ''}`}
+        >
+          <span className="block w-4 rounded bg-current" style={{ height: w }} />
+        </button>
+      ))}
+      <span className="mx-1 h-5 w-px bg-border" aria-hidden />
+      {(['solid', 'dashed', 'dotted'] as const).map((dash) => (
+        <button
+          key={dash}
+          type="button"
+          aria-label={`${dash} line`}
+          aria-pressed={d.style.dash === dash}
+          onClick={() => setStyle({ dash })}
+          className={`${seg} ${d.style.dash === dash ? 'bg-surface-raised text-fg' : ''}`}
+        >
+          <svg width="18" height="4" aria-hidden>
+            <line
+              x1="0"
+              y1="2"
+              x2="18"
+              y2="2"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeDasharray={dash === 'dashed' ? '5 3' : dash === 'dotted' ? '2 2' : undefined}
+            />
+          </svg>
+        </button>
+      ))}
+      {d.tool === 'text' && (
+        <input
+          aria-label="Text"
+          value={d.text ?? ''}
+          onChange={(e) => chart.updateDrawing(d.id, { text: e.target.value })}
+          className="ml-1 h-7 w-40 rounded border border-border bg-bg px-2 text-sm outline-none focus:border-accent"
+        />
+      )}
+      <span className="mx-1 h-5 w-px bg-border" aria-hidden />
+      <button
+        type="button"
+        aria-pressed={!!d.locked}
+        onClick={() => chart.updateDrawing(d.id, { locked: !d.locked })}
+        className={`${seg} ${d.locked ? 'text-accent' : ''}`}
+      >
+        {d.locked ? 'Locked' : 'Lock'}
+      </button>
+      <button
+        type="button"
+        aria-label="Delete drawing"
+        title="Delete (Del)"
+        onClick={() => chart.deleteDrawing(d.id)}
+        className={`${seg} hover:text-down`}
+      >
+        <ToolIcon tool="trash" />
+      </button>
+    </div>
+  );
+}
