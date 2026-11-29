@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { CreateAlert, UpdateAlert } from '@repo/types';
 import type { AlertRepo } from '../alerts/repo';
 import type { AlertStream } from '../alerts/stream';
+import { serveUserEvents } from '../lib/user-stream';
 import type { GetUserId } from './layouts';
 
 const Id = z.uuid();
@@ -10,7 +11,6 @@ const EventsQuery = z.object({
   since: z.iso.datetime({ offset: true }).optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
 });
-const HEARTBEAT_MS = 25_000;
 
 const bad = (e: z.ZodError) => ({ error: 'bad_request', message: z.prettifyError(e) });
 
@@ -80,26 +80,14 @@ export function alertRoutes(
       });
 
       // Server-sent events: one line of JSON per fired alert for this user.
-      r.get('/stream', (req, reply) => {
-        reply.hijack(); // raw stream: CORS headers must be set here, not by the plugin
-        reply.raw.writeHead(200, {
-          'content-type': 'text/event-stream; charset=utf-8',
-          'cache-control': 'no-store',
-          connection: 'keep-alive',
-          'access-control-allow-origin': deps.webOrigin,
-          'access-control-allow-credentials': 'true',
-          'x-accel-buffering': 'no',
-        });
-        reply.raw.write('retry: 5000\n\n');
-        const off = deps.stream.subscribe(req.userId, (payload) => {
-          reply.raw.write(`event: alert\ndata: ${payload.replace(/\n/g, '')}\n\n`);
-        });
-        const beat = setInterval(() => reply.raw.write(': keep-alive\n\n'), HEARTBEAT_MS);
-        req.raw.on('close', () => {
-          clearInterval(beat);
-          off();
-        });
-      });
+      r.get('/stream', (req, reply) =>
+        serveUserEvents(req, reply, {
+          stream: deps.stream,
+          userId: req.userId,
+          event: 'alert',
+          webOrigin: deps.webOrigin,
+        }),
+      );
     },
     { prefix: '/v1/alerts' },
   );

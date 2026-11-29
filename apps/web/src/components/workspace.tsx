@@ -9,9 +9,11 @@ import type { Interval } from '@repo/types';
 import { symbolOf } from '@/lib/format';
 import { useWorkspace } from '@/lib/store';
 import { useLayoutSync } from '@/lib/use-layout-sync';
+import { layoutSync } from '@/lib/layout-sync';
 import { useScriptEditor } from '@/lib/script-editor-state';
 import { ScriptEditor } from './script-editor';
 import { useAlertStream } from '@/lib/use-alerts';
+import { usePaperStream } from '@/lib/use-paper';
 import { AlertDialog } from './alert-dialog';
 import { SidePanel } from './side-panel';
 import { Toasts } from './toasts';
@@ -73,6 +75,8 @@ export function Workspace() {
   }, []);
   useLayoutSync();
   useAlertStream();
+  usePaperStream();
+  const panelTab = useScriptEditor((s) => s.tab);
   const alertDraft = useWorkspace((s) => s.alertDraft);
   const setAlertDraft = useWorkspace((s) => s.setAlertDraft);
   const replayPicking = useWorkspace((s) => s.replayPick !== null);
@@ -132,10 +136,25 @@ export function Workspace() {
         </Button>
         <Button
           variant="ghost"
-          aria-pressed={editorOpen}
-          onClick={() => useScriptEditor.getState().setOpen(!editorOpen)}
+          aria-pressed={editorOpen && panelTab !== 'trading'}
+          onClick={() => {
+            const s = useScriptEditor.getState();
+            if (editorOpen && s.tab !== 'trading') s.setOpen(false);
+            else s.setTab('editor');
+          }}
         >
           Script
+        </Button>
+        <Button
+          variant="ghost"
+          aria-pressed={editorOpen && panelTab === 'trading'}
+          onClick={() => {
+            const s = useScriptEditor.getState();
+            if (editorOpen && s.tab === 'trading') s.setOpen(false);
+            else s.setTab('trading');
+          }}
+        >
+          Trade
         </Button>
         <Button variant="ghost" onClick={() => setAlertDraft({ ticker })} aria-label="Create alert">
           Alert
@@ -187,7 +206,7 @@ function openLinkedSymbol() {
   const url = new URL(window.location.href);
   const symbol = url.searchParams.get('symbol');
   if (!symbol) return;
-  if (/^[A-Z0-9_]+:[A-Z0-9._-]+$/.test(symbol)) useWorkspace.getState().setTicker(symbol);
+  if (/^[A-Z0-9_]+:[A-Z0-9._-]+$/.test(symbol)) layoutSync.linkSymbol(symbol);
   url.searchParams.delete('symbol');
   window.history.replaceState(null, '', url.pathname + url.search + url.hash);
 }

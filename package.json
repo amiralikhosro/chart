@@ -20,7 +20,8 @@
     "infra:reset": "docker compose -f infra/docker-compose.yml down -v && pnpm infra:up",
     "ingest": "cargo run -p ingest",
     "gateway": "cargo run -p gateway",
-    "alerts": "cargo run -p alerts"
+    "alerts": "cargo run -p alerts",
+    "broker": "cargo run -p broker"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

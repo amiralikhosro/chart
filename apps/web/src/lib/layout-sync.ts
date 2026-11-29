@@ -23,6 +23,14 @@ class LayoutSync {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private backoff = AUTOSAVE_MS;
   private userId: string | null = null;
+  /** A symbol opened by link (`/?symbol=`) that must survive the account layout loading. */
+  private linked: string | null = null;
+
+  /** Opens `ticker` on the active chart now, and again once the account layout is adopted. */
+  linkSymbol(ticker: string): void {
+    this.linked = ticker;
+    useWorkspace.getState().setTicker(ticker);
+  }
   private unsubscribe: (() => void) | null = null;
 
   /** Called when the resolved session user changes (null = signed out). */
@@ -33,6 +41,7 @@ class LayoutSync {
     const gen = this.reset();
     const store = useWorkspace.getState();
     if (!userId) {
+      this.linked = null;
       store.setLayout(null);
       store.setSaveStatus('idle');
       // Signing out leaves a clean local workspace, so the next account on this device
@@ -56,6 +65,11 @@ class LayoutSync {
       const remembered = layouts.find((l) => l.id === useWorkspace.getState().layout?.id);
       const pick = remembered ?? layouts[0]!;
       this.adopt(gen, await layoutsApi.get(pick.id));
+      if (this.linked && gen === this.generation) {
+        // A user change on top of the layout: autosave keeps it.
+        useWorkspace.getState().setTicker(this.linked);
+      }
+      this.linked = null;
     });
   }
 

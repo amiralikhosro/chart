@@ -5,6 +5,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 const HOUR = 3600;
 const END = Math.floor(Date.UTC(2026, 10, 28, 12) / 1000);
+const END_ISO = new Date(END * 1000).toISOString();
 
 function makeBars(count: number, step: number, end = END) {
   return Array.from({ length: count }, (_, i) => {
@@ -59,6 +60,32 @@ async function mockBackend(page: Page, opts: { session?: object | null } = {}) {
     }),
   );
   await page.route('**/v1/alerts', (r) => r.fulfill({ json: { alerts: [] } }));
+  // Paper trading (signed in only): an empty account and an idle event stream.
+  await page.route('**/v1/paper/stream', (r) =>
+    r.fulfill({
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' },
+      body: 'retry: 60000\n\n',
+    }),
+  );
+  await page.route(/\/v1\/paper$/, (r) =>
+    r.fulfill({
+      json: {
+        account: {
+          id: 'a0',
+          currency: 'USDT',
+          balance: 100000,
+          initialBalance: 100000,
+          feeRate: 0.001,
+          createdAt: END_ISO,
+        },
+        positions: [],
+        openOrders: [],
+        orderHistory: [],
+        fills: [],
+      },
+    }),
+  );
   await page.route('**/health', (r) =>
     r.fulfill({ json: { status: 'ok', checks: { db: 'ok', redis: 'ok' } } }),
   );
@@ -89,25 +116,28 @@ async function mockBackend(page: Page, opts: { session?: object | null } = {}) {
       },
     });
   });
-  let pushBar: (close: number) => void = () => {};
+  let pushBar: (close: number, interval?: string) => void = () => {};
   await page.routeWebSocket(/:4100\/ws/, (ws) => {
     ws.send(JSON.stringify({ op: 'hello', version: 'test' }));
     ws.onMessage((raw) => {
       const msg = JSON.parse(String(raw));
       if (msg.op === 'subscribe') ws.send(JSON.stringify({ op: 'subscribed', ...msg }));
     });
-    pushBar = (close) =>
+    pushBar = (close, interval = '1D') =>
       ws.send(
         JSON.stringify({
           op: 'bar',
           ticker: 'BINANCE:BTCUSDT',
-          interval: '1D',
+          interval,
           closed: false,
           bar: { time: END, open: 99, high: close, low: 98, close, volume: 5 },
         }),
       );
   });
-  return { barRequests, push: (close: number) => pushBar(close) };
+  return {
+    barRequests,
+    push: (close: number, interval?: string) => pushBar(close, interval),
+  };
 }
 
 test('workspace: live data, symbol search, history paging, theme', async ({ page }) => {
@@ -544,4 +574,183 @@ test('strategy tester: a library strategy trades, reports metrics and the equity
   await expect(page.getByRole('img', { name: /^Equity from/ })).toBeVisible();
 
   expect(errors).toEqual([]);
+});
+
+test('paper trading: ticket with bracket, live P&L, working orders', async ({ page }) => {
+  const now = new Date().toISOString();
+  const backend = await mockBackend(page, {
+    session: {
+      user: {
+        id: 'u1',
+        name: 'T',
+        email: 't@example.test',
+        emailVerified: false,
+        createdAt: now,
+        updatedAt: now,
+      },
+      session: {
+        id: 's1',
+        userId: 'u1',
+        token: 't',
+        expiresAt: now,
+        createdAt: now,
+        updatedAt: now,
+      },
+    },
+  });
+  const layoutId = '00000000-0000-4000-8000-000000000009';
+  const layout = {
+    id: layoutId,
+    name: 'My layout',
+    version: 1,
+    updatedAt: now,
+    state: {
+      ticker: 'BINANCE:BTCUSDT',
+      interval: '1h',
+      seriesKind: 'candles',
+      watchlist: ['BINANCE:BTCUSDT'],
+      studies: [],
+      drawings: {},
+      drawingStyle: { color: '#2f8cf0', width: 2, dash: 'solid' },
+      magnet: false,
+    },
+  };
+  await page.route('**/v1/layouts/bootstrap', (r) =>
+    r.fulfill({
+      json: {
+        created: false,
+        layouts: [{ id: layoutId, name: 'My layout', version: 1, updatedAt: now }],
+      },
+    }),
+  );
+  await page.route(`**/v1/layouts/${layoutId}`, (r) =>
+    r.request().method() === 'GET'
+      ? r.fulfill({ json: layout })
+      : r.fulfill({ json: { ok: true, layout: { ...layout, version: 2 } } }),
+  );
+
+  const order = (o: object) => ({
+    id: crypto.randomUUID(),
+    ticker: 'BINANCE:BTCUSDT',
+    side: 'buy',
+    type: 'limit',
+    qty: 2,
+    limitPrice: null,
+    stopPrice: null,
+    takeProfit: null,
+    stopLoss: null,
+    reduceOnly: false,
+    parentId: null,
+    ocoGroup: null,
+    status: 'open',
+    filledQty: 0,
+    filledPrice: null,
+    reason: null,
+    createdAt: now,
+    updatedAt: now,
+    ...o,
+  });
+  const state = {
+    account: {
+      id: 'a1',
+      currency: 'USDT',
+      balance: 100_000,
+      initialBalance: 100_000,
+      feeRate: 0.001,
+      createdAt: now,
+    },
+    positions: [] as object[],
+    openOrders: [] as ReturnType<typeof order>[],
+    orderHistory: [],
+    fills: [],
+  };
+  const placed: Record<string, unknown>[] = [];
+  const cancelled: string[] = [];
+  await page.route('**/v1/paper/stream', (r) =>
+    r.fulfill({
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' },
+      body: 'retry: 60000\n\n',
+    }),
+  );
+  await page.route('**/v1/paper/orders**', async (r) => {
+    const method = r.request().method();
+    if (method === 'POST') {
+      const body = r.request().postDataJSON();
+      placed.push(body);
+      // The broker fills the market order at 100 and creates the bracket legs.
+      state.account.balance -= 0.2;
+      state.positions = [{ ticker: body.ticker, qty: body.qty, avgPrice: 100, openedAt: now }];
+      const parent = crypto.randomUUID();
+      state.openOrders = [
+        order({
+          side: 'sell',
+          type: 'limit',
+          limitPrice: body.takeProfit,
+          reduceOnly: true,
+          parentId: parent,
+          ocoGroup: parent,
+        }),
+        order({
+          side: 'sell',
+          type: 'stop',
+          stopPrice: body.stopLoss,
+          reduceOnly: true,
+          parentId: parent,
+          ocoGroup: parent,
+        }),
+      ];
+      return r.fulfill({ status: 201, json: order({ ...body, id: parent }) });
+    }
+    if (method === 'DELETE') {
+      const id = r.request().url().split('/').pop()!;
+      cancelled.push(id);
+      state.openOrders = state.openOrders.filter((o) => o.id !== id);
+      return r.fulfill({ status: 204 });
+    }
+    return r.fallback();
+  });
+  await page.route(/\/v1\/paper$/, (r) => r.fulfill({ json: state }));
+
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Trade', exact: true }).click();
+  await expect(page.getByRole('tab', { name: 'Paper trading' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  const account = page.getByTestId('paper-account');
+  await expect(account).toContainText('Equity100,000.00');
+  const ticket = page.getByRole('form', { name: 'Order ticket' });
+  // Last price from the REST snapshot until a live tick arrives.
+  await expect(ticket.getByTestId('ticket-last')).toHaveText('100.00');
+
+  await ticket.getByLabel('Quantity').fill('2');
+  await ticket.getByRole('checkbox').nth(0).check();
+  await ticket.getByRole('checkbox').nth(1).check();
+  await expect(ticket.getByLabel('Take profit')).toHaveValue('102.00');
+  await expect(ticket.getByLabel('Stop loss')).toHaveValue('99.00');
+  await expect(ticket.getByText('200.00').first()).toBeVisible(); // value
+  await ticket.getByRole('button', { name: /^Buy 2 BTC at market/ }).click();
+  await expect.poll(() => placed.length).toBe(1);
+  expect(placed[0]).toMatchObject({
+    ticker: 'BINANCE:BTCUSDT',
+    side: 'buy',
+    type: 'market',
+    qty: 2,
+    takeProfit: 102,
+    stopLoss: 99,
+  });
+
+  // Position marked to the live 1m price.
+  await expect(page.getByRole('cell', { name: 'Long' })).toBeVisible();
+  backend.push(105, '1m');
+  await expect(page.getByRole('cell', { name: '+10.00 (+5.00%)' })).toBeVisible();
+  await expect(account).toContainText('Equity100,009.80');
+
+  // Bracket legs are working orders; cancelling one calls the API.
+  await page.getByRole('tab', { name: /orders/ }).click();
+  await expect(page.getByRole('cell', { name: 'Take profit' })).toBeVisible();
+  await page.getByRole('button', { name: /^Cancel sell stop/ }).click();
+  await expect.poll(() => cancelled.length).toBe(1);
+  await expect(page.getByRole('cell', { name: 'Stop loss' })).toHaveCount(0);
 });

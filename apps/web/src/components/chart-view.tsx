@@ -14,6 +14,8 @@ import { useStudies } from '@/lib/use-studies';
 import { syncBus } from '@/lib/sync-bus';
 import { useSymbol } from '@/lib/use-symbol';
 import { useAlertList } from '@/lib/use-alerts';
+import { usePaper, usePaperActions } from '@/lib/use-paper';
+import { tradeLines, orderIdOfLine } from '@/lib/trade-lines';
 import { DrawingProperties } from './drawing-properties';
 import { Legend } from './legend';
 import { ReplayControls } from './replay-controls';
@@ -163,12 +165,16 @@ export function ChartView({ id }: { id: string }) {
     useWorkspace.getState().setSelectedDrawing(null);
   }, [chart, ticker, hydrated, layoutRevision]);
 
-  // Active alerts on this symbol show as labeled levels on the price axis.
+  // Active alerts, the paper position and working orders on this symbol show as labeled
+  // levels on the price axis; working orders can be dragged to a new price.
   const alerts = useAlertList();
+  const paper = usePaper();
+  const { modify } = usePaperActions();
+  const dragging = useRef(false);
   useEffect(() => {
-    if (!chart || !palette) return;
-    chart.setPriceLines(
-      (alerts.data ?? [])
+    if (!chart || !palette || dragging.current) return;
+    chart.setPriceLines([
+      ...(alerts.data ?? [])
         .filter((a) => a.ticker === ticker && a.status === 'active')
         .map((a) => ({
           id: a.id,
@@ -177,8 +183,24 @@ export function ChartView({ id }: { id: string }) {
           title: 'Alert',
           dashed: true,
         })),
-    );
-  }, [chart, palette, alerts.data, ticker]);
+      ...tradeLines(paper.data, ticker, palette),
+    ]);
+  }, [chart, palette, alerts.data, paper.data, ticker]);
+  useEffect(() => {
+    if (!chart) return;
+    return chart.onPriceLineDrag(({ id, price, phase }) => {
+      const orderId = orderIdOfLine(id);
+      if (!orderId) return;
+      dragging.current = phase === 'move';
+      if (phase !== 'end') return;
+      const order = paper.data?.openOrders.find((o) => o.id === orderId);
+      if (!order) return;
+      const p = Number(price.toFixed(precision));
+      modify.mutate(
+        order.type === 'stop' ? { id: orderId, stopPrice: p } : { id: orderId, limitPrice: p },
+      );
+    });
+  }, [chart, paper.data, modify, precision]);
 
   // Tools act on the active chart only.
   useEffect(() => {

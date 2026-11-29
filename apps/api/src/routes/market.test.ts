@@ -58,10 +58,20 @@ describe('market routes', () => {
   it('parses screener filters and rejects unknown sorts', async () => {
     const market = repo();
     const a = await app(market);
-    const res = await a.inject('/v1/screener?minChange=-5&minVolume=1e6&sort=change&dir=asc&limit=50');
+    const res = await a.inject(
+      '/v1/screener?minChange=-5&minVolume=1e6&sort=change&dir=asc&limit=50',
+    );
     expect(res.statusCode).toBe(200);
     expect(market.screener).toHaveBeenCalledWith(
-      expect.objectContaining({ minChange: -5, minVolume: 1e6, sort: 'change', dir: 'asc', limit: 50, offset: 0, q: '' }),
+      expect.objectContaining({
+        minChange: -5,
+        minVolume: 1e6,
+        sort: 'change',
+        dir: 'asc',
+        limit: 50,
+        offset: 0,
+        q: '',
+      }),
     );
     expect((await a.inject('/v1/screener?sort=marketcap')).statusCode).toBe(400);
     expect((await a.inject('/v1/screener?limit=5000')).statusCode).toBe(400);

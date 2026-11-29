@@ -26,6 +26,7 @@ import type {
   ChartOptions,
   ChartTheme,
   MarkerSpec,
+  PriceLineDrag,
   PriceLineSpec,
   SeriesKind,
   StudySpec,
@@ -74,6 +75,9 @@ export class LwcChart implements ChartCore {
   /** >0 while the chart moves itself (data loads, sync setters): don't report those. */
   private programmatic = 0;
   private priceLines: IPriceLine[] = [];
+  private readonly lineDragListeners = new Set<(e: PriceLineDrag) => void>();
+  private readonly container: HTMLElement;
+  private readonly unbindLineDrag: () => void;
   private readonly heikinAshi: ChartOptions['heikinAshi'];
 
   constructor(container: HTMLElement, options: ChartOptions) {
@@ -98,6 +102,94 @@ export class LwcChart implements ChartCore {
     this.series.attachPrimitive(this.drawings);
     this.profile = new ProfileLayer(this.profileColors());
     this.series.attachPrimitive(this.profile);
+    this.container = container;
+    this.unbindLineDrag = this.bindLineDrag();
+  }
+
+  onPriceLineDrag(callback: (e: PriceLineDrag) => void): Unsubscribe {
+    this.lineDragListeners.add(callback);
+    return () => this.lineDragListeners.delete(callback);
+  }
+
+  /** Index of the draggable price line within grab distance of a viewport point. */
+  private lineAt(clientX: number, clientY: number): number {
+    const el = paneContentElement(this.series.getPane());
+    if (!el) return -1;
+    const r = el.getBoundingClientRect();
+    const x = clientX - r.left;
+    const y = clientY - r.top;
+    if (x < 0 || x > this.chart.timeScale().width() || y < 0 || y > r.height) return -1;
+    let best = -1;
+    let bestDist = 6; // px
+    this.priceLineSpecs.forEach((spec, i) => {
+      if (!spec.draggable) return;
+      const line = this.priceLines[i];
+      const yy = line ? this.series.priceToCoordinate(line.options().price) : null;
+      if (yy === null) return;
+      const d = Math.abs(yy - y);
+      if (d <= bestDist) {
+        best = i;
+        bestDist = d;
+      }
+    });
+    return best;
+  }
+
+  /**
+   * Own pointer handling (capture phase, ahead of LWC and the drawing layer): grabbing a
+   * draggable line suspends chart scrolling until release.
+   */
+  private bindLineDrag(): () => void {
+    const root = this.container;
+    let drag: { i: number; pointer: number } | null = null;
+    const priceAt = (clientY: number) => {
+      const el = paneContentElement(this.series.getPane());
+      if (!el) return null;
+      return this.series.coordinateToPrice(clientY - el.getBoundingClientRect().top);
+    };
+    const emit = (e: PriceLineDrag) => this.lineDragListeners.forEach((l) => l(e));
+    const down = (e: PointerEvent) => {
+      if (e.button !== 0 || this.destroyed) return;
+      const i = this.lineAt(e.clientX, e.clientY);
+      if (i < 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      drag = { i, pointer: e.pointerId };
+      root.setPointerCapture?.(e.pointerId);
+      this.chart.applyOptions({ handleScroll: false, handleScale: false });
+    };
+    const move = (e: PointerEvent) => {
+      if (!drag) {
+        if (e.buttons === 0) root.style.cursor = this.lineAt(e.clientX, e.clientY) >= 0 ? 'ns-resize' : '';
+        return;
+      }
+      e.stopPropagation();
+      const price = priceAt(e.clientY);
+      const spec = this.priceLineSpecs[drag.i];
+      if (price === null || !spec) return;
+      this.priceLines[drag.i]?.applyOptions({ price });
+      emit({ id: spec.id, price, phase: 'move' });
+    };
+    const up = (e: PointerEvent) => {
+      if (!drag || e.pointerId !== drag.pointer) return;
+      e.stopPropagation();
+      const spec = this.priceLineSpecs[drag.i];
+      const line = this.priceLines[drag.i];
+      drag = null;
+      root.releasePointerCapture?.(e.pointerId);
+      this.chart.applyOptions({ handleScroll: true, handleScale: true });
+      if (spec && line) emit({ id: spec.id, price: line.options().price, phase: 'end' });
+    };
+    root.addEventListener('pointerdown', down, true);
+    root.addEventListener('pointermove', move, true);
+    root.addEventListener('pointerup', up, true);
+    root.addEventListener('pointercancel', up, true);
+    return () => {
+      root.removeEventListener('pointerdown', down, true);
+      root.removeEventListener('pointermove', move, true);
+      root.removeEventListener('pointerup', up, true);
+      root.removeEventListener('pointercancel', up, true);
+    };
   }
 
   setSeriesKind(kind: SeriesKind): void {
@@ -400,7 +492,7 @@ export class LwcChart implements ChartCore {
         price: l.price,
         color: l.color,
         title: l.title,
-        lineWidth: 1,
+        lineWidth: l.lineWidth ?? 1,
         lineStyle: l.dashed ? LineStyle.Dashed : LineStyle.Solid,
         axisLabelVisible: true,
       }),
@@ -520,6 +612,8 @@ export class LwcChart implements ChartCore {
 
   destroy(): void {
     this.destroyed = true;
+    this.unbindLineDrag();
+    this.lineDragListeners.clear();
     this.chart.remove();
   }
 

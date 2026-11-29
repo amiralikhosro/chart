@@ -6,6 +6,7 @@ import {
   jsonb,
   pgEnum,
   pgTable,
+  primaryKey,
   smallint,
   text,
   timestamp,
@@ -184,4 +185,96 @@ export const script = pgTable(
     index('script_user_idx').on(t.userId, t.updatedAt),
     index('script_public_idx').on(t.visibility, t.updatedAt),
   ],
+);
+
+// ------------------------------------------------------------------ paper trading
+// services/broker fills orders (runtime SQL, guarded updates); the API only places,
+// modifies and cancels. Every write is followed by pg_notify('paper_changed', accountId).
+
+export const paperSide = pgEnum('paper_side', ['buy', 'sell']);
+export const paperOrderType = pgEnum('paper_order_type', ['market', 'limit', 'stop']);
+export const paperOrderStatus = pgEnum('paper_order_status', [
+  'open',
+  'filled',
+  'cancelled',
+  'rejected',
+]);
+
+export const paperAccount = pgTable('paper_account', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: text('user_id')
+    .notNull()
+    .unique()
+    .references(() => user.id, { onDelete: 'cascade' }),
+  currency: text('currency').notNull().default('USDT'),
+  balance: doublePrecision('balance').notNull(),
+  initialBalance: doublePrecision('initial_balance').notNull(),
+  feeRate: doublePrecision('fee_rate').notNull().default(0.001),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const paperOrder = pgTable(
+  'paper_order',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => paperAccount.id, { onDelete: 'cascade' }),
+    ticker: text('ticker').notNull(),
+    side: paperSide('side').notNull(),
+    type: paperOrderType('type').notNull(),
+    qty: doublePrecision('qty').notNull(),
+    limitPrice: doublePrecision('limit_price'),
+    stopPrice: doublePrecision('stop_price'),
+    takeProfit: doublePrecision('take_profit'),
+    stopLoss: doublePrecision('stop_loss'),
+    reduceOnly: boolean('reduce_only').notNull().default(false),
+    parentId: uuid('parent_id'),
+    ocoGroup: uuid('oco_group'),
+    status: paperOrderStatus('status').notNull().default('open'),
+    filledQty: doublePrecision('filled_qty').notNull().default(0),
+    filledPrice: doublePrecision('filled_price'),
+    reason: text('reason'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('paper_order_account_status_idx').on(t.accountId, t.status),
+    index('paper_order_open_idx').on(t.status, t.ticker),
+  ],
+);
+
+export const paperPosition = pgTable(
+  'paper_position',
+  {
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => paperAccount.id, { onDelete: 'cascade' }),
+    ticker: text('ticker').notNull(),
+    qty: doublePrecision('qty').notNull(),
+    avgPrice: doublePrecision('avg_price').notNull(),
+    openedAt: timestamp('opened_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.accountId, t.ticker] })],
+);
+
+export const paperFill = pgTable(
+  'paper_fill',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => paperAccount.id, { onDelete: 'cascade' }),
+    orderId: uuid('order_id')
+      .notNull()
+      .references(() => paperOrder.id, { onDelete: 'cascade' }),
+    ticker: text('ticker').notNull(),
+    side: paperSide('side').notNull(),
+    qty: doublePrecision('qty').notNull(),
+    price: doublePrecision('price').notNull(),
+    fee: doublePrecision('fee').notNull(),
+    realizedPnl: doublePrecision('realized_pnl').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('paper_fill_account_created_idx').on(t.accountId, t.createdAt)],
 );

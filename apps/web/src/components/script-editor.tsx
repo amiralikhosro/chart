@@ -15,6 +15,13 @@ import { useWorkspace } from '@/lib/store';
 import { useToasts } from '@/lib/toasts';
 import { ScriptLibrary } from './script-library-dialog';
 import { StrategyTester } from './strategy-tester';
+import { TradingPanel } from './trading-panel';
+
+const PANEL_LABEL = {
+  editor: 'Script editor',
+  tester: 'Strategy tester',
+  trading: 'Paper trading',
+} as const;
 
 /** Bottom panel: ChartScript editor with live diagnostics, library, save/publish, add to chart. */
 export function ScriptEditor() {
@@ -117,7 +124,7 @@ export function ScriptEditor() {
         aria-label="Panel"
         className="flex items-center gap-1 border-b border-border px-2"
       >
-        {(['editor', 'tester'] as const).map((t) => (
+        {(['editor', 'tester', 'trading'] as const).map((t) => (
           <button
             key={t}
             type="button"
@@ -128,7 +135,7 @@ export function ScriptEditor() {
               tab === t ? 'border-b-2 border-accent text-fg' : 'text-fg-muted hover:text-fg'
             }`}
           >
-            {t === 'editor' ? 'Script editor' : 'Strategy tester'}
+            {PANEL_LABEL[t]}
           </button>
         ))}
         <button
@@ -141,8 +148,9 @@ export function ScriptEditor() {
         </button>
       </div>
       {tab === 'tester' && <StrategyTester />}
+      {tab === 'trading' && <TradingPanel />}
       <div
-        className={`flex items-center gap-1.5 border-b border-border px-2 py-1 ${tab === 'tester' ? 'hidden' : ''}`}
+        className={`flex items-center gap-1.5 border-b border-border px-2 py-1 ${tab !== 'editor' ? 'hidden' : ''}`}
       >
         <input
           aria-label="Script name"
@@ -193,7 +201,7 @@ export function ScriptEditor() {
         </span>
       </div>
       <div
-        className={`grid min-h-0 flex-1 grid-cols-[1fr_18rem] ${tab === 'tester' ? 'hidden' : ''}`}
+        className={`grid min-h-0 flex-1 grid-cols-[1fr_18rem] ${tab !== 'editor' ? 'hidden' : ''}`}
       >
         <div ref={host} className="min-h-0 overflow-hidden" />
         <ul

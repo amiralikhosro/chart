@@ -12,6 +12,7 @@ import type { ScriptRepo } from './scripts/repo';
 import type { AlertRepo } from './alerts/repo';
 import type { AlertStream } from './alerts/stream';
 import type { MarketRepo } from './market/repo';
+import { paperRoutes, type PaperDeps } from './routes/paper';
 
 export interface AppDeps {
   webOrigin: string;
@@ -26,6 +27,7 @@ export interface AppDeps {
     getUserId: GetUserId;
     knownTicker: (ticker: string) => Promise<boolean>;
   };
+  paper?: Omit<PaperDeps, 'webOrigin'>;
   logger?: boolean;
 }
 
@@ -34,7 +36,7 @@ export async function buildApp(deps: AppDeps) {
   await app.register(cors, {
     origin: deps.webOrigin,
     credentials: true,
-    methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   });
   healthRoutes(app, deps.probes);
   if (deps.auth) authRoutes(app, deps.auth);
@@ -42,5 +44,6 @@ export async function buildApp(deps: AppDeps) {
   if (deps.layouts) layoutRoutes(app, deps.layouts.repo, deps.layouts.getUserId);
   if (deps.scripts) scriptRoutes(app, deps.scripts.repo, deps.scripts.getUserId);
   if (deps.alerts) alertRoutes(app, { ...deps.alerts, webOrigin: deps.webOrigin });
+  if (deps.paper) paperRoutes(app, { ...deps.paper, webOrigin: deps.webOrigin });
   return app;
 }

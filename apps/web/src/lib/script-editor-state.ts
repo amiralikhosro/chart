@@ -2,11 +2,14 @@ import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import { NEW_SCRIPT } from './script-library';
 
+/** Bottom panel tabs. */
+export type PanelTab = 'editor' | 'tester' | 'trading';
+
 interface ScriptEditorState {
   open: boolean;
   /** Bottom panel tab. */
-  tab: 'editor' | 'tester';
-  setTab: (tab: 'editor' | 'tester') => void;
+  tab: PanelTab;
+  setTab: (tab: PanelTab) => void;
   source: string;
   name: string;
   /** Account script this draft was opened from / saved as. */

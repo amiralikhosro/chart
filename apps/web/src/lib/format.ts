@@ -6,8 +6,9 @@ export function formatPrice(value: number, precision = 2): string {
 }
 
 export function formatPct(value: number): string {
-  const sign = value > 0 ? '+' : '';
-  return `${sign}${value.toFixed(2)}%`;
+  const fixed = value.toFixed(2);
+  if (Number(fixed) === 0) return '0.00%'; // no "-0.00%"
+  return `${value > 0 ? '+' : ''}${fixed}%`;
 }
 
 export function formatVolume(value: number): string {

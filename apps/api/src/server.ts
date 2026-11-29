@@ -9,6 +9,8 @@ import { createLayoutRepo } from './layouts/repo';
 import { createAlertRepo } from './alerts/repo';
 import { createScriptRepo } from './scripts/repo';
 import { createAlertStream } from './alerts/stream';
+import { createPaperRepo } from './paper/repo';
+import { createUserStream } from './lib/user-stream';
 import { toHeaders } from './lib/headers';
 
 const env = loadEnv();
@@ -33,6 +35,19 @@ const app = await buildApp({
     getUserId,
     knownTicker: async (ticker) =>
       (await sql`SELECT 1 FROM market.symbols WHERE ticker = ${ticker}`).length > 0,
+  },
+  paper: {
+    repo: createPaperRepo(db),
+    stream: createUserStream(subscriber, 'paper:user:'),
+    getUserId,
+    // Tracked symbols only: untracked ones get no live prices, so orders would never fill.
+    lastPrice: async (ticker) => {
+      const [row] = await sql<{ price: number }[]>`
+        SELECT st.price FROM market.symbols s
+        JOIN market.symbol_stats st ON st.symbol_id = s.id
+        WHERE s.ticker = ${ticker} AND s.tier IS NOT NULL`;
+      return row ? Number(row.price) : null;
+    },
   },
   probes: { db: () => sql`select 1`, redis: () => redis.ping() },
 });

@@ -3,3 +3,4 @@ export * from './core';
 export * from './layout';
 export * from './market';
 export * from './scripts';
+export * from './paper';

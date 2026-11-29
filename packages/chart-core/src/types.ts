@@ -53,6 +53,16 @@ export interface PriceLineSpec {
   color: string;
   title: string;
   dashed?: boolean;
+  lineWidth?: 1 | 2 | 3;
+  /** The user can drag it vertically (e.g. a working order); see `onPriceLineDrag`. */
+  draggable?: boolean;
+}
+
+export interface PriceLineDrag {
+  id: string;
+  price: number;
+  /** `move` while dragging (the line already follows), `end` on release. */
+  phase: 'move' | 'end';
 }
 
 export interface StudyLine {
@@ -145,5 +155,7 @@ export interface ChartCore {
   setMarkers(markers: readonly MarkerSpec[]): void;
   /** Labeled horizontal price lines on the price axis (e.g. alert levels). Replaces all. */
   setPriceLines(lines: readonly PriceLineSpec[]): void;
+  /** Drags of `draggable` price lines. A line keeps its dragged price until the next setPriceLines. */
+  onPriceLineDrag(callback: (e: PriceLineDrag) => void): Unsubscribe;
   destroy(): void;
 }

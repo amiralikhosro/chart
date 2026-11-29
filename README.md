@@ -18,6 +18,7 @@ pnpm wasm                     # build Rust indicator engine → packages/engine-
 pnpm ingest                   # Binance backfill + live stream → TimescaleDB/Redis (runs migrations)
 pnpm gateway                  # realtime WebSocket gateway :4100
 pnpm alerts                   # price-alert evaluator (Redis bars → Postgres events → SSE + webhooks)
+pnpm broker                   # paper-trading broker (fills simulated orders on live prices)
 pnpm dev                      # web :3000, api :4000
 ```
 
@@ -35,6 +36,7 @@ pnpm dev                      # web :3000, api :4000
 - Server-side price alerts (cross / cross up / cross down / above / below; once or every time), live in-app toasts + desktop notifications, HMAC-signed webhooks with SSRF protection; alert levels drawn on the chart
 - Indicator settings (edit parameters, multiple instances of the same indicator)
 - Symbol search (type anywhere or ⌘K), live watchlist, OHLC legend, light/dark, persisted workspace
+- Paper trading: a simulated 100,000 USDT account per user with market/limit/stop orders, take-profit/stop-loss brackets (OCO), reduce-only closes, longs and shorts at 1× margin, 0.1% fees; positions and working orders drawn on the chart (drag an order line to move it), live P&L, fills pushed in real time (`services/broker`)
 - Market pages: live **screener** (`/screener`: sort/filter by price, 24h/1W/1M change, range, volume; presets; state in the URL), **heatmap** (`/heatmap`: squarified treemap sized by volume, colored by 24h/1W/1M change) and server-rendered **symbol pages** (`/symbols/BINANCE-BTCUSDT`: price, 1-year chart, performance, 52-week range, key stats) with a sitemap; `/?symbol=EXCHANGE:SYMBOL` opens a chart
 
 ## Layout
@@ -50,6 +52,7 @@ pnpm dev                      # web :3000, api :4000
 | `crates/engine-core`   | Streaming indicators (Rust), shared by browser and servers  |
 | `crates/engine-wasm`   | WASM bindings                                               |
 | `services/gateway`     | Rust WebSocket gateway                                      |
+| `services/broker`      | Paper-trading broker (order triggering + fills)             |
 | `infra/`               | docker-compose, Postgres/Timescale init SQL                 |
 
 ## Commands
