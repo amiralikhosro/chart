@@ -46,6 +46,8 @@ export interface StudySpec {
   /** Horizontal guide levels (e.g. RSI 30/70), drawn on the first line. */
   levels?: { price: number; color: string }[];
   precision?: number;
+  /** Changes whenever the values change for a reason other than new bars (e.g. params). */
+  revision?: string;
 }
 
 export type Unsubscribe = () => void;

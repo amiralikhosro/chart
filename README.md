@@ -13,6 +13,7 @@ cp .env.example .env          # then set BETTER_AUTH_SECRET (openssl rand -base6
 pnpm install
 pnpm infra:up                 # Postgres + TimescaleDB, Redis
 pnpm --filter @repo/api db:migrate
+pnpm --filter @repo/api seed:dev     # optional: dev account from DEV_USER_EMAIL / DEV_USER_PASSWORD in .env
 pnpm wasm                     # build Rust indicator engine → packages/engine-wasm/pkg
 pnpm ingest                   # Binance backfill + live stream → TimescaleDB/Redis (runs migrations)
 pnpm gateway                  # realtime WebSocket gateway :4100
@@ -25,6 +26,8 @@ pnpm dev                      # web :3000, api :4000
 - Infinite history scroll (paging keeps the viewport), live updates, resync after reconnect
 - Indicators computed in Rust→WASM: Volume, SMA, EMA, WMA, Bollinger Bands, VWAP, RSI, MACD, Stochastic, ATR, OBV
 - 17 drawing tools (lines, ray, arrow, horizontal/vertical/cross lines, rectangle, parallel channel, Fibonacci retracement, price/date ranges, long/short positions, text) with magnet, styles, lock; drawings follow the symbol across intervals
+- Accounts (email + password) with saved layouts: autosave, multiple layouts, conflict-safe across tabs/devices; the local workspace is imported on first sign-in
+- Indicator settings (edit parameters, multiple instances of the same indicator)
 - Symbol search (type anywhere or ⌘K), live watchlist, OHLC legend, light/dark, persisted workspace
 
 ## Layout

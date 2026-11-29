@@ -4,7 +4,8 @@ import { useEffect, useRef } from 'react';
 import type { ChartCore } from '@repo/chart-core';
 import type { Bar, Interval } from '@repo/types';
 import type { Engine } from './engine';
-import { INDICATOR_BY_ID, supports, toColumns, type Palette } from './indicators';
+import { INDICATOR_BY_ID, resolveParams, supports, toColumns, type Palette } from './indicators';
+import type { StudyInstance } from './store';
 
 /**
  * Keeps chart studies in sync with the bars. Recomputes every active indicator in WASM
@@ -14,7 +15,7 @@ import { INDICATOR_BY_ID, supports, toColumns, type Palette } from './indicators
 export function useStudies(opts: {
   chart: ChartCore | null;
   engine: Engine | null;
-  studies: string[];
+  studies: StudyInstance[];
   interval: Interval;
   palette: Palette | null;
   precision: number;
@@ -29,25 +30,34 @@ export function useStudies(opts: {
     frame.current = null;
     const { chart, engine, studies, interval, palette, precision } = latest.current;
     if (!chart || !engine || !palette) return;
-    const active = studies
-      .map((id) => INDICATOR_BY_ID.get(id))
-      .filter((d) => d !== undefined && supports(d, interval));
-    for (const id of shown.current) {
-      if (!active.some((d) => d!.id === id)) {
-        chart.removeStudy(id);
-        shown.current.delete(id);
+    const active = studies.flatMap((inst) => {
+      const def = INDICATOR_BY_ID.get(inst.type);
+      return def && supports(def, interval) ? [{ inst, def }] : [];
+    });
+    // Keyed by instance uid: two SMAs are two studies.
+    for (const uid of shown.current) {
+      if (!active.some((a) => a.inst.uid === uid)) {
+        chart.removeStudy(uid);
+        shown.current.delete(uid);
       }
     }
     const bars = barsRef.current;
     if (bars.length === 0) return;
     const cols = toColumns(bars);
-    for (const def of active) {
+    const seen = new Map<string, number>();
+    for (const { inst, def } of active) {
+      const params = resolveParams(def, inst.params);
+      // The n-th instance of a type rotates the palette, so two EMAs never share a color.
+      const nth = seen.get(def.id) ?? 0;
+      seen.set(def.id, nth + 1);
+      const p = nth === 0 ? palette : { ...palette, study: rotate(palette.study, nth) };
       chart.setStudy({
-        id: def!.id,
-        pane: def!.pane,
-        ...def!.compute(engine, cols, palette, precision),
+        id: inst.uid,
+        pane: def.pane,
+        revision: JSON.stringify(params),
+        ...def.compute(engine, cols, p, precision, params),
       });
-      shown.current.add(def!.id);
+      shown.current.add(inst.uid);
     }
   };
 
@@ -79,4 +89,9 @@ export function useStudies(opts: {
       schedule();
     },
   };
+}
+
+function rotate<T>(list: readonly T[], by: number): T[] {
+  const k = by % list.length;
+  return [...list.slice(k), ...list.slice(0, k)];
 }

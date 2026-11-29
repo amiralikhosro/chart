@@ -15,6 +15,13 @@
       "when": 1795940183182,
       "tag": "0001_auth_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795946776670,
+      "tag": "0002_layouts",
+      "breakpoints": true
     }
   ]
 }

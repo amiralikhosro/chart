@@ -63,6 +63,7 @@ export function ChartView() {
     magnet,
     drawingStyle,
     hydrated,
+    layoutRevision,
   } = useWorkspace();
   const tickerRef = useRef(ticker);
   tickerRef.current = ticker;
@@ -106,12 +107,13 @@ export function ChartView() {
   }, [engine]);
 
   // Drawings belong to the symbol (every interval shows them). Push them only when the
-  // symbol or the persisted state changes — the chart itself is the source of edits.
+  // symbol, the persisted state or the loaded layout changes — the chart itself is the
+  // source of edits.
   useEffect(() => {
     if (!chart || !hydrated) return;
     chart.setDrawings(useWorkspace.getState().drawings[ticker] ?? []);
     useWorkspace.getState().setSelectedDrawing(null);
-  }, [chart, ticker, hydrated]);
+  }, [chart, ticker, hydrated, layoutRevision]);
 
   useEffect(() => {
     chart?.setDrawingTool(activeTool);

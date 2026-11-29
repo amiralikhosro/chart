@@ -4,6 +4,8 @@ export interface StudySnapshot {
   generation: number;
   length: number;
   firstTime: number | undefined;
+  /** StudySpec.revision: parameter changes recompute every value. */
+  revision?: string | undefined;
 }
 
 export type StudyUpdate =
@@ -16,8 +18,9 @@ export type StudyUpdate =
 
 /**
  * Decides the cheapest correct update. Anything other than a live tick on the same
- * history — a new ticker on an identical time grid, prepended history, a palette change
- * (per-point colors are baked into the data) — must re-send everything.
+ * history — a new ticker on an identical time grid, prepended history, new parameters
+ * (revision), a palette change (per-point colors are baked into the data) — must re-send
+ * everything.
  */
 export function planStudyUpdate(
   prev: StudySnapshot | null,
@@ -26,6 +29,7 @@ export function planStudyUpdate(
 ): StudyUpdate {
   if (!prev || colorsChanged || prev.length === 0) return 'full';
   if (prev.generation !== next.generation || prev.firstTime !== next.firstTime) return 'full';
+  if (prev.revision !== next.revision) return 'full';
   if (next.length === prev.length) return 'tail';
   if (next.length === prev.length + 1) return 'append';
   return 'full';

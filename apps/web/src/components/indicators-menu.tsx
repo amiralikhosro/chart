@@ -5,7 +5,7 @@ import { INDICATORS, supports } from '@/lib/indicators';
 import { useWorkspace } from '@/lib/store';
 
 export function IndicatorsMenu() {
-  const { studies, toggleStudy, interval } = useWorkspace();
+  const { studies, addStudy, interval } = useWorkspace();
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
   const root = useRef<HTMLDivElement>(null);
@@ -54,23 +54,29 @@ export function IndicatorsMenu() {
           />
           <ul className="max-h-80 overflow-y-auto py-1">
             {list.map((d) => {
-              const on = studies.includes(d.id);
+              const count = studies.filter((x) => x.type === d.id).length;
               const available = supports(d, interval);
               return (
                 <li key={d.id}>
-                  <label className="flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm hover:bg-surface-raised">
-                    <input
-                      type="checkbox"
-                      checked={on}
-                      onChange={() => toggleStudy(d.id)}
-                      className="accent-accent"
-                    />
+                  <button
+                    type="button"
+                    onClick={() => addStudy(d.id)}
+                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-surface-raised"
+                  >
                     <span className="flex-1">{d.name}</span>
+                    {count > 0 && (
+                      <span
+                        className="rounded bg-surface-raised px-1 font-mono text-[11px] text-fg"
+                        aria-label={`${count} on chart`}
+                      >
+                        {count}
+                      </span>
+                    )}
                     {!available && <span className="text-[11px] text-fg-muted">intraday only</span>}
                     <span className="text-[11px] text-fg-muted">
                       {d.pane === 'overlay' ? 'overlay' : 'pane'}
                     </span>
-                  </label>
+                  </button>
                 </li>
               );
             })}

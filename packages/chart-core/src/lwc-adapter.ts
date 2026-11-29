@@ -232,6 +232,7 @@ export class LwcChart implements ChartCore {
       generation: this.generation,
       length: this.bars.length,
       firstTime: this.bars[0]?.time,
+      revision: spec.revision,
     };
     const plan = planStudyUpdate(state.rendered, next, colorsChanged);
 

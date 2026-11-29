@@ -31,6 +31,15 @@ describe('planStudyUpdate', () => {
     expect(planStudyUpdate(snap(), snap(), true)).toBe('full');
   });
 
+  it('re-sends everything when the parameters change (revision)', () => {
+    expect(planStudyUpdate(snap({ revision: 'p=20' }), snap({ revision: 'p=50' }), false)).toBe(
+      'full',
+    );
+    expect(planStudyUpdate(snap({ revision: 'p=20' }), snap({ revision: 'p=20' }), false)).toBe(
+      'tail',
+    );
+  });
+
   it('starts with a full send', () => {
     expect(planStudyUpdate(null, snap(), false)).toBe('full');
   });

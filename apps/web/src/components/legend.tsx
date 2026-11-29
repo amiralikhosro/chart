@@ -1,6 +1,5 @@
 import type { Bar } from '@repo/types';
-import { INDICATOR_BY_ID, supports } from '@/lib/indicators';
-import { useWorkspace } from '@/lib/store';
+import { StudyChips } from './study-chips';
 import { formatPct, formatPrice, formatVolume, symbolOf } from '@/lib/format';
 
 interface Props {
@@ -47,39 +46,5 @@ export function Legend({ ticker, interval, name, precision, bar, prev }: Props) 
       )}
       <StudyChips />
     </div>
-  );
-}
-
-function StudyChips() {
-  const { studies, toggleStudy, interval } = useWorkspace();
-  if (studies.length === 0) return null;
-  return (
-    <ul
-      className="pointer-events-auto flex basis-full flex-wrap gap-1 font-sans"
-      aria-label="Active indicators"
-    >
-      {studies.map((id) => {
-        const def = INDICATOR_BY_ID.get(id);
-        if (!def) return null;
-        return (
-          <li
-            key={id}
-            className={`flex items-center gap-1 rounded border border-border bg-surface/80 px-1.5 py-0.5 ${
-              supports(def, interval) ? 'text-fg-muted' : 'text-fg-muted/50 line-through'
-            }`}
-          >
-            {def.short}
-            <button
-              type="button"
-              aria-label={`Remove ${def.name}`}
-              onClick={() => toggleStudy(id)}
-              className="text-fg-muted hover:text-down"
-            >
-              ×
-            </button>
-          </li>
-        );
-      })}
-    </ul>
   );
 }

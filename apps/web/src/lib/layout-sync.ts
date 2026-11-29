@@ -1,0 +1,259 @@
+import type { Layout } from '@repo/types';
+import { LayoutHttpError, layoutsApi } from './layouts-api';
+import { DEFAULT_LAYOUT_STATE, layoutStateOf, useWorkspace } from './store';
+
+const AUTOSAVE_MS = 1000;
+const MAX_BACKOFF_MS = 30_000;
+
+/**
+ * Owns every write to the signed-in user's account layouts.
+ *
+ * Invariants:
+ * - One mutation at a time (saves, renames, opens are chained on `queue`).
+ * - Every async result is tagged with the `generation` it started in; opening another
+ *   layout, signing in/out or deleting bumps it, so a late response can never write
+ *   into the store or onto a different layout.
+ * - `synced` is the serialized state the server holds for the open layout; a save is
+ *   sent only when the local state differs (no echo saves after open/adopt).
+ */
+class LayoutSync {
+  private generation = 0;
+  private queue: Promise<unknown> = Promise.resolve();
+  private synced: string | null = null;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private backoff = AUTOSAVE_MS;
+  private userId: string | null = null;
+  private unsubscribe: (() => void) | null = null;
+
+  /** Called when the resolved session user changes (null = signed out). */
+  async setUser(userId: string | null): Promise<void> {
+    if (userId === this.userId) return;
+    const previous = this.userId;
+    this.userId = userId;
+    const gen = this.reset();
+    const store = useWorkspace.getState();
+    if (!userId) {
+      store.setLayout(null);
+      store.setSaveStatus('idle');
+      // Signing out leaves a clean local workspace, so the next account on this device
+      // never imports the previous account's layout (it is saved on the server).
+      if (previous) store.applyLayout(DEFAULT_LAYOUT_STATE);
+      return;
+    }
+    await this.run(gen, async () => {
+      let layouts;
+      try {
+        // Imports the local workspace as the first layout — once, server-side.
+        layouts = (await layoutsApi.bootstrap('My layout', layoutStateOf(useWorkspace.getState())))
+          .layouts;
+      } catch {
+        // The local workspace may not validate (too large, stale schema): don't strand the
+        // user — open what exists, or start from defaults.
+        layouts = await layoutsApi.list();
+        if (layouts.length === 0)
+          layouts = [await layoutsApi.create('My layout', DEFAULT_LAYOUT_STATE)];
+      }
+      const remembered = layouts.find((l) => l.id === useWorkspace.getState().layout?.id);
+      const pick = remembered ?? layouts[0]!;
+      this.adopt(gen, await layoutsApi.get(pick.id));
+    });
+  }
+
+  open(id: string): Promise<void> {
+    const gen = this.reset();
+    return this.run(gen, async () => this.adopt(gen, await layoutsApi.get(id)));
+  }
+
+  saveAs(name: string): Promise<void> {
+    const gen = this.reset();
+    return this.run(gen, async () => {
+      const created = await layoutsApi.create(name, layoutStateOf(useWorkspace.getState()));
+      this.adopt(gen, created, false);
+    });
+  }
+
+  rename(name: string): Promise<void> {
+    const gen = this.generation;
+    return this.run(gen, async () => {
+      const layout = useWorkspace.getState().layout;
+      if (!layout) return;
+      const res = await layoutsApi.rename(layout.id, name, layout.version);
+      if (gen !== this.generation) return;
+      if ('ok' in res) this.setPointer(res.ok);
+      else if (this.onlyVersionMoved(res.conflict)) {
+        // Only the version moved (our own autosave): retry on top of it.
+        const again = await layoutsApi.rename(layout.id, name, res.conflict.version);
+        if (gen === this.generation) this.setPointer('ok' in again ? again.ok : again.conflict);
+      } else this.adoptConflict(gen, res.conflict);
+    });
+  }
+
+  /** Deletes the open layout, then opens another (or a fresh default one). */
+  remove(): Promise<void> {
+    const gen = this.reset();
+    return this.run(gen, async () => {
+      const layout = useWorkspace.getState().layout;
+      if (!layout) return;
+      await layoutsApi.remove(layout.id);
+      const rest = (await layoutsApi.list()).filter((l) => l.id !== layout.id);
+      // Never resurrect the deleted layout's contents.
+      const next = rest[0]
+        ? await layoutsApi.get(rest[0].id)
+        : await layoutsApi.create('My layout', DEFAULT_LAYOUT_STATE);
+      this.adopt(gen, next);
+    });
+  }
+
+  /** Current serialized server state (tests/diagnostics). */
+  get syncedState(): string | null {
+    return this.synced;
+  }
+
+  /** Start listening to workspace changes (idempotent). */
+  start(): void {
+    if (this.unsubscribe) return;
+    this.unsubscribe = useWorkspace.subscribe((s, prev) => {
+      if (!s.layout || this.synced === null) return;
+      if (
+        s.ticker !== prev.ticker ||
+        s.interval !== prev.interval ||
+        s.seriesKind !== prev.seriesKind ||
+        s.watchlist !== prev.watchlist ||
+        s.studies !== prev.studies ||
+        s.drawings !== prev.drawings ||
+        s.drawingStyle !== prev.drawingStyle ||
+        s.magnet !== prev.magnet
+      ) {
+        this.schedule(AUTOSAVE_MS);
+      }
+    });
+  }
+
+  // ------------------------------------------------------------------ internals
+
+  private reset(): number {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    this.synced = null;
+    this.backoff = AUTOSAVE_MS;
+    return ++this.generation;
+  }
+
+  /** Serializes `task` after any in-flight mutation; drops it if superseded meanwhile. */
+  private run(gen: number, task: () => Promise<void>): Promise<void> {
+    const next = this.queue.then(async () => {
+      if (gen !== this.generation) return;
+      try {
+        await task();
+      } catch {
+        if (gen === this.generation) useWorkspace.getState().setSaveStatus('error');
+      }
+    });
+    this.queue = next;
+    return next;
+  }
+
+  private schedule(delay: number): void {
+    if (this.timer) clearTimeout(this.timer);
+    const gen = this.generation;
+    this.timer = setTimeout(() => void this.run(gen, () => this.save(gen)), delay);
+  }
+
+  private async save(gen: number): Promise<void> {
+    const s = useWorkspace.getState();
+    const layout = s.layout;
+    if (!layout || this.synced === null) return;
+    const state = layoutStateOf(s);
+    const json = stable(state);
+    if (json === this.synced) return;
+    s.setSaveStatus('saving');
+    let res;
+    try {
+      res = await layoutsApi.save(layout.id, state, layout.version);
+    } catch (e) {
+      if (gen !== this.generation) return;
+      const status = e instanceof LayoutHttpError ? e.status : 0;
+      useWorkspace.getState().setSaveStatus('error');
+      if (status === 404) {
+        void this.reopen(); // deleted in another tab/device: open whatever exists
+      } else if (status === 0 || status >= 500) {
+        // Network/server trouble: back off, then try again.
+        this.backoff = Math.min(MAX_BACKOFF_MS, this.backoff * 2);
+        this.schedule(this.backoff);
+      }
+      // Other 4xx (invalid, too large, signed out): stop until the next change.
+      return;
+    }
+    if (gen !== this.generation) return;
+    this.backoff = AUTOSAVE_MS;
+    if ('ok' in res) {
+      this.synced = json;
+      this.setPointer(res.ok);
+      useWorkspace.getState().setSaveStatus('saved');
+    } else if (this.onlyVersionMoved(res.conflict)) {
+      this.setPointer(res.conflict);
+      this.schedule(0); // same server state, newer version (e.g. a rename): just resend
+      return;
+    } else {
+      this.adoptConflict(gen, res.conflict);
+      return;
+    }
+    // Changes made while the request was in flight.
+    if (stable(layoutStateOf(useWorkspace.getState())) !== this.synced) this.schedule(AUTOSAVE_MS);
+  }
+
+  private onlyVersionMoved(server: Layout): boolean {
+    return this.synced !== null && stable(server.state) === this.synced;
+  }
+
+  private adopt(gen: number, layout: Layout, apply = true): void {
+    if (gen !== this.generation) return;
+    const s = useWorkspace.getState();
+    if (apply) s.applyLayout(layout.state);
+    this.setPointer(layout);
+    this.synced = stable(layoutStateOf(useWorkspace.getState()));
+    s.setSaveStatus('saved');
+  }
+
+  /** Another tab/device changed the layout: its version wins, and the user is told. */
+  private adoptConflict(gen: number, layout: Layout): void {
+    this.adopt(gen, layout);
+    useWorkspace.getState().setSaveStatus('conflict');
+  }
+
+  private setPointer(l: Layout): void {
+    useWorkspace.getState().setLayout({ id: l.id, name: l.name, version: l.version });
+  }
+
+  /** Opens the most recent layout, or a fresh default one when none is left. */
+  private reopen(): Promise<void> {
+    const gen = this.reset();
+    return this.run(gen, async () => {
+      const [first] = await layoutsApi.list();
+      this.adopt(
+        gen,
+        first
+          ? await layoutsApi.get(first.id)
+          : await layoutsApi.create('My layout', DEFAULT_LAYOUT_STATE),
+      );
+    });
+  }
+}
+
+/**
+ * Key-order-independent JSON: Postgres jsonb returns object keys re-sorted, so plain
+ * JSON.stringify would report a "conflict" for identical states.
+ */
+export function stable(value: unknown): string {
+  return JSON.stringify(value, (_k, v: unknown) =>
+    v && typeof v === 'object' && !Array.isArray(v)
+      ? Object.fromEntries(
+          Object.entries(v as Record<string, unknown>).sort(([a], [b]) =>
+            a < b ? -1 : a > b ? 1 : 0,
+          ),
+        )
+      : v,
+  );
+}
+
+export const layoutSync = new LayoutSync();

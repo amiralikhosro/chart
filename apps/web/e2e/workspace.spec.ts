@@ -41,8 +41,10 @@ const SYMBOLS = [
   },
 ];
 
-async function mockBackend(page: Page) {
+async function mockBackend(page: Page, opts: { session?: object | null } = {}) {
   const barRequests: URL[] = [];
+  // Better Auth asks for the session on load; signed out by default.
+  await page.route('**/api/auth/get-session**', (r) => r.fulfill({ json: opts.session ?? null }));
   await page.route('**/health', (r) =>
     r.fulfill({ json: { status: 'ok', checks: { db: 'ok', redis: 'ok' } } }),
   );
@@ -135,7 +137,7 @@ test('workspace: live data, symbol search, history paging, theme', async ({ page
   await page.getByRole('button', { name: 'Indicators' }).click();
   await page
     .getByRole('dialog', { name: 'Indicators' })
-    .getByText('Relative Strength Index (14)')
+    .getByRole('button', { name: /^Relative Strength Index/ })
     .click();
   await page.keyboard.press('Escape');
   // Each pane also adds a separator row, so assert growth rather than an exact count.
@@ -232,6 +234,101 @@ test('drawing tools: create, style, drag, delete; drawings follow the symbol acr
   await expect.poll(async () => (await stored()).length).toBe(2);
   await page.keyboard.press('Delete'); // the new horizontal line is still selected
   await expect.poll(async () => (await stored()).map((d) => d.tool)).toEqual(['trend-line']);
+
+  expect(errors).toEqual([]);
+});
+
+test('signed in: the workspace autosaves to the account layout and adopts server conflicts', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => {
+    // The browser logs the deliberate 409 below as a failed resource; that one is expected.
+    if (m.type() === 'error' && !m.text().includes('status of 409')) errors.push(m.text());
+  });
+  const now = new Date().toISOString();
+  await mockBackend(page, {
+    session: {
+      user: {
+        id: 'u1',
+        name: 'Test',
+        email: 'test@example.test',
+        emailVerified: false,
+        createdAt: now,
+        updatedAt: now,
+      },
+      session: {
+        id: 's1',
+        userId: 'u1',
+        token: 't',
+        expiresAt: now,
+        createdAt: now,
+        updatedAt: now,
+      },
+    },
+  });
+  const id = '00000000-0000-4000-8000-000000000001';
+  let server = {
+    id,
+    name: 'My layout',
+    version: 1,
+    updatedAt: now,
+    state: {
+      ticker: 'BINANCE:ETHUSDT',
+      interval: '1h',
+      seriesKind: 'candles',
+      watchlist: ['BINANCE:BTCUSDT', 'BINANCE:ETHUSDT'],
+      studies: [{ uid: 'volume', type: 'volume', params: {} }],
+      drawings: {},
+      drawingStyle: { color: '#2f8cf0', width: 2, dash: 'solid' },
+      magnet: false,
+    },
+  };
+  const puts: { version: number; state?: { interval: string } }[] = [];
+  let conflictOnce = false;
+  await page.route('**/v1/layouts/bootstrap', (r) =>
+    r.fulfill({
+      json: {
+        created: false,
+        layouts: [{ id, name: server.name, version: server.version, updatedAt: now }],
+      },
+    }),
+  );
+  await page.route(`**/v1/layouts/${id}`, async (r) => {
+    if (r.request().method() === 'GET') return r.fulfill({ json: server });
+    const body = r.request().postDataJSON();
+    puts.push(body);
+    if (conflictOnce) {
+      conflictOnce = false;
+      server = {
+        ...server,
+        version: server.version + 5,
+        state: { ...server.state, interval: '1D' },
+      };
+      return r.fulfill({ status: 409, json: { error: 'conflict', current: server } });
+    }
+    server = { ...server, ...body, version: server.version + 1 };
+    return r.fulfill({ json: server });
+  });
+
+  await page.goto('/');
+  // The account layout replaces the local workspace on sign-in.
+  await expect(page.getByTestId('legend')).toContainText('ETHUSDT · 1h');
+  await expect(page.getByRole('button', { name: 'Layout: My layout' })).toBeVisible();
+
+  await page.getByRole('button', { name: '4h', exact: true }).click();
+  await expect.poll(() => puts.at(-1)?.state?.interval, { timeout: 5000 }).toBe('4h');
+  expect(puts.at(-1)?.version).toBe(1);
+  await expect(page.getByTestId('save-status')).toHaveText('Saved');
+
+  // Another device saved first: the 409's server copy wins (no blind retry).
+  conflictOnce = true;
+  await page.getByRole('button', { name: '15m', exact: true }).click();
+  await expect(page.getByTestId('legend')).toContainText('ETHUSDT · 1D', { timeout: 5000 });
+  const count = puts.length;
+  await page.waitForTimeout(1500);
+  expect(puts.length).toBe(count); // adopting the server copy does not echo a save
 
   expect(errors).toEqual([]);
 });

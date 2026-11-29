@@ -1,4 +1,13 @@
-import { boolean, index, pgTable, text, timestamp } from 'drizzle-orm/pg-core';
+import {
+  boolean,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  text,
+  timestamp,
+  uuid,
+} from 'drizzle-orm/pg-core';
 
 // Better Auth core tables (user/session/account/verification).
 // Regenerate with `pnpm dlx @better-auth/cli generate` when adding auth plugins.
@@ -73,4 +82,22 @@ export const verification = pgTable(
       .$onUpdate(() => new Date()),
   },
   (t) => [index('verification_identifier_idx').on(t.identifier)],
+);
+
+/** Saved chart layouts (workspace state as JSON, validated by @repo/types LayoutState). */
+export const layout = pgTable(
+  'layout',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    state: jsonb('state').notNull(),
+    /** Optimistic concurrency: every update must name the version it read. */
+    version: integer('version').notNull().default(1),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('layout_user_id_updated_idx').on(t.userId, t.updatedAt)],
 );

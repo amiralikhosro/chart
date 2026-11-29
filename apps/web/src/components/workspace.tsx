@@ -7,7 +7,10 @@ import type { SeriesKind } from '@repo/chart-core';
 import type { Interval } from '@repo/types';
 import { symbolOf } from '@/lib/format';
 import { useWorkspace } from '@/lib/store';
+import { useLayoutSync } from '@/lib/use-layout-sync';
+import { AccountMenu } from './account-menu';
 import { DrawingToolbar } from './drawing-toolbar';
+import { LayoutMenu } from './layout-menu';
 import { IndicatorsMenu } from './indicators-menu';
 import { StatusBar } from './status-bar';
 import { SymbolSearch } from './symbol-search';
@@ -40,6 +43,7 @@ export function Workspace() {
   useEffect(() => {
     void useWorkspace.persist.rehydrate();
   }, []);
+  useLayoutSync();
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -88,10 +92,12 @@ export function Workspace() {
         </div>
         <span className="mx-2 h-5 w-px bg-border" aria-hidden />
         <IndicatorsMenu />
-        <div className="ml-auto">
+        <div className="ml-auto flex items-center gap-2">
+          <LayoutMenu />
           <Button variant="ghost" onClick={toggleTheme}>
             {theme === 'dark' ? 'Light' : 'Dark'} theme
           </Button>
+          <AccountMenu />
         </div>
       </header>
       <div className="grid min-h-0 grid-cols-[auto_1fr_17rem]">

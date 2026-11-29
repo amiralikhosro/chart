@@ -48,11 +48,24 @@ export interface Palette {
   guide: string;
 }
 
+export interface ParamSpec {
+  key: string;
+  label: string;
+  default: number;
+  min: number;
+  max: number;
+  step?: number;
+}
+
+export type Params = Record<string, number>;
+
 export interface IndicatorDef {
   id: string;
+  /** Base name, e.g. "Relative Strength Index". */
   name: string;
   short: string;
   pane: 'overlay' | 'separate';
+  params: ParamSpec[];
   /** Not meaningful on daily+ bars (VWAP resets each UTC day). */
   intradayOnly?: boolean;
   compute(
@@ -60,12 +73,33 @@ export interface IndicatorDef {
     c: Columns,
     p: Palette,
     pricePrecision: number,
+    params: Params,
   ): Omit<StudySpec, 'id' | 'pane'>;
 }
 
 const DAILY: Interval[] = ['1D', '1W', '1M'];
 export const supports = (d: IndicatorDef, interval: Interval) =>
   !(d.intradayOnly && DAILY.includes(interval));
+
+/** Params with defaults filled in and values clamped to their ranges. */
+export function resolveParams(d: IndicatorDef, params: Partial<Params> = {}): Params {
+  const out: Params = {};
+  for (const spec of d.params) {
+    const v = params[spec.key];
+    out[spec.key] =
+      typeof v === 'number' && Number.isFinite(v)
+        ? Math.min(spec.max, Math.max(spec.min, v))
+        : spec.default;
+  }
+  return out;
+}
+
+/** "Relative Strength Index (14)", "Bollinger Bands (20, 2)". */
+export function instanceLabel(d: IndicatorDef, params: Params, short = false): string {
+  const values = d.params.map((s) => params[s.key] ?? s.default);
+  const base = short ? d.short : d.name;
+  return values.length ? `${base} ${short ? values.join(' ') : `(${values.join(', ')})`}` : base;
+}
 
 const line = (
   id: string,
@@ -80,12 +114,21 @@ const line = (
   lineWidth,
 });
 
+const period = (def: number, max = 500): ParamSpec => ({
+  key: 'period',
+  label: 'Length',
+  default: def,
+  min: 1,
+  max,
+});
+
 export const INDICATORS: IndicatorDef[] = [
   {
     id: 'volume',
     name: 'Volume',
     short: 'Vol',
     pane: 'separate',
+    params: [],
     compute: (_e, c, p) => ({
       precision: 2,
       lines: [
@@ -102,42 +145,49 @@ export const INDICATORS: IndicatorDef[] = [
     }),
   },
   {
-    id: 'sma20',
-    name: 'Simple Moving Average (20)',
-    short: 'SMA 20',
+    id: 'sma',
+    name: 'Simple Moving Average',
+    short: 'SMA',
     pane: 'overlay',
-    compute: (e, c, p, prec) => ({
+    params: [period(20)],
+    compute: (e, c, p, prec, { period: n }) => ({
       precision: prec,
-      lines: [line('v', p.study[0]!, e.sma(c.close, 20), 2)],
+      lines: [line('v', p.study[0]!, e.sma(c.close, n!), 2)],
     }),
   },
   {
-    id: 'ema50',
-    name: 'Exponential Moving Average (50)',
-    short: 'EMA 50',
+    id: 'ema',
+    name: 'Exponential Moving Average',
+    short: 'EMA',
     pane: 'overlay',
-    compute: (e, c, p, prec) => ({
+    params: [period(50)],
+    compute: (e, c, p, prec, { period: n }) => ({
       precision: prec,
-      lines: [line('v', p.study[1]!, e.ema(c.close, 50), 2)],
+      lines: [line('v', p.study[1]!, e.ema(c.close, n!), 2)],
     }),
   },
   {
-    id: 'wma20',
-    name: 'Weighted Moving Average (20)',
-    short: 'WMA 20',
+    id: 'wma',
+    name: 'Weighted Moving Average',
+    short: 'WMA',
     pane: 'overlay',
-    compute: (e, c, p, prec) => ({
+    params: [period(20)],
+    compute: (e, c, p, prec, { period: n }) => ({
       precision: prec,
-      lines: [line('v', p.study[3]!, e.wma(c.close, 20), 2)],
+      lines: [line('v', p.study[3]!, e.wma(c.close, n!), 2)],
     }),
   },
   {
     id: 'bb',
-    name: 'Bollinger Bands (20, 2)',
-    short: 'BB 20 2',
+    name: 'Bollinger Bands',
+    short: 'BB',
     pane: 'overlay',
-    compute: (e, c, p, prec) => {
-      const [mid, up, lo] = split(e.bollinger(c.close, 20, 2), 3);
+    params: [
+      period(20),
+      { key: 'mult', label: 'StdDev', default: 2, min: 0.1, max: 10, step: 0.1 },
+    ],
+    compute: (e, c, p, prec, { period: n, mult }) => {
+      const [mid, up, lo] = split(e.bollinger(c.close, n!, mult!), 3);
       return {
         precision: prec,
         lines: [
@@ -153,6 +203,7 @@ export const INDICATORS: IndicatorDef[] = [
     name: 'VWAP (session, UTC)',
     short: 'VWAP',
     pane: 'overlay',
+    params: [],
     intradayOnly: true,
     compute: (e, c, p, prec) => ({
       precision: prec,
@@ -160,26 +211,32 @@ export const INDICATORS: IndicatorDef[] = [
     }),
   },
   {
-    id: 'rsi14',
-    name: 'Relative Strength Index (14)',
-    short: 'RSI 14',
+    id: 'rsi',
+    name: 'Relative Strength Index',
+    short: 'RSI',
     pane: 'separate',
-    compute: (e, c, p) => ({
+    params: [period(14)],
+    compute: (e, c, p, _prec, { period: n }) => ({
       precision: 2,
       levels: [
         { price: 70, color: p.guide },
         { price: 30, color: p.guide },
       ],
-      lines: [line('v', p.study[2]!, e.rsi(c.close, 14), 2)],
+      lines: [line('v', p.study[2]!, e.rsi(c.close, n!), 2)],
     }),
   },
   {
     id: 'macd',
-    name: 'MACD (12, 26, 9)',
+    name: 'MACD',
     short: 'MACD',
     pane: 'separate',
-    compute: (e, c, p, prec) => {
-      const [m, s, h] = split(e.macd(c.close, 12, 26, 9), 3);
+    params: [
+      { key: 'fast', label: 'Fast', default: 12, min: 1, max: 200 },
+      { key: 'slow', label: 'Slow', default: 26, min: 1, max: 400 },
+      { key: 'signal', label: 'Signal', default: 9, min: 1, max: 200 },
+    ],
+    compute: (e, c, p, prec, { fast, slow, signal }) => {
+      const [m, s, h] = split(e.macd(c.close, fast!, slow!, signal!), 3);
       return {
         precision: Math.max(prec, 2),
         lines: [
@@ -198,11 +255,16 @@ export const INDICATORS: IndicatorDef[] = [
   },
   {
     id: 'stoch',
-    name: 'Stochastic (14, 3, 3)',
+    name: 'Stochastic',
     short: 'Stoch',
     pane: 'separate',
-    compute: (e, c, p) => {
-      const [k, d] = split(e.stochastic(c.high, c.low, c.close, 14, 3, 3), 2);
+    params: [
+      { key: 'k', label: '%K length', default: 14, min: 1, max: 200 },
+      { key: 'smooth', label: '%K smoothing', default: 3, min: 1, max: 50 },
+      { key: 'd', label: '%D smoothing', default: 3, min: 1, max: 50 },
+    ],
+    compute: (e, c, p, _prec, { k: kp, smooth, d: dp }) => {
+      const [k, d] = split(e.stochastic(c.high, c.low, c.close, kp!, smooth!, dp!), 2);
       return {
         precision: 2,
         levels: [
@@ -214,13 +276,14 @@ export const INDICATORS: IndicatorDef[] = [
     },
   },
   {
-    id: 'atr14',
-    name: 'Average True Range (14)',
-    short: 'ATR 14',
+    id: 'atr',
+    name: 'Average True Range',
+    short: 'ATR',
     pane: 'separate',
-    compute: (e, c, p, prec) => ({
+    params: [period(14)],
+    compute: (e, c, p, prec, { period: n }) => ({
       precision: prec,
-      lines: [line('v', p.study[4]!, e.atr(c.high, c.low, c.close, 14), 2)],
+      lines: [line('v', p.study[4]!, e.atr(c.high, c.low, c.close, n!), 2)],
     }),
   },
   {
@@ -228,6 +291,7 @@ export const INDICATORS: IndicatorDef[] = [
     name: 'On-Balance Volume',
     short: 'OBV',
     pane: 'separate',
+    params: [],
     compute: (e, c, p) => ({
       precision: 0,
       lines: [line('v', p.study[3]!, e.obv(c.close, c.volume), 2)],
