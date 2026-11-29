@@ -6,6 +6,9 @@ import { healthRoutes, type HealthProbes } from './routes/health';
 import { marketRoutes } from './routes/market';
 import { layoutRoutes, type GetUserId } from './routes/layouts';
 import type { LayoutRepo } from './layouts/repo';
+import { alertRoutes } from './routes/alerts';
+import type { AlertRepo } from './alerts/repo';
+import type { AlertStream } from './alerts/stream';
 import type { MarketRepo } from './market/repo';
 
 export interface AppDeps {
@@ -14,6 +17,12 @@ export interface AppDeps {
   auth?: Auth;
   market?: MarketRepo;
   layouts?: { repo: LayoutRepo; getUserId: GetUserId };
+  alerts?: {
+    repo: AlertRepo;
+    stream: AlertStream;
+    getUserId: GetUserId;
+    knownTicker: (ticker: string) => Promise<boolean>;
+  };
   logger?: boolean;
 }
 
@@ -28,5 +37,6 @@ export async function buildApp(deps: AppDeps) {
   if (deps.auth) authRoutes(app, deps.auth);
   if (deps.market) marketRoutes(app, deps.market);
   if (deps.layouts) layoutRoutes(app, deps.layouts.repo, deps.layouts.getUserId);
+  if (deps.alerts) alertRoutes(app, { ...deps.alerts, webOrigin: deps.webOrigin });
   return app;
 }

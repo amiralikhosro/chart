@@ -19,7 +19,8 @@
     "rust:check": "cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace",
     "infra:reset": "docker compose -f infra/docker-compose.yml down -v && pnpm infra:up",
     "ingest": "cargo run -p ingest",
-    "gateway": "cargo run -p gateway"
+    "gateway": "cargo run -p gateway",
+    "alerts": "cargo run -p alerts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

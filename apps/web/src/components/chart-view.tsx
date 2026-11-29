@@ -12,6 +12,7 @@ import { getRealtime } from '@/lib/realtime-client';
 import { useWorkspace } from '@/lib/store';
 import { useStudies } from '@/lib/use-studies';
 import { useSymbol } from '@/lib/use-symbol';
+import { useAlertList } from '@/lib/use-alerts';
 import { DrawingProperties } from './drawing-properties';
 import { Legend } from './legend';
 
@@ -114,6 +115,23 @@ export function ChartView() {
     chart.setDrawings(useWorkspace.getState().drawings[ticker] ?? []);
     useWorkspace.getState().setSelectedDrawing(null);
   }, [chart, ticker, hydrated, layoutRevision]);
+
+  // Active alerts on this symbol show as labeled levels on the price axis.
+  const alerts = useAlertList();
+  useEffect(() => {
+    if (!chart || !palette) return;
+    chart.setPriceLines(
+      (alerts.data ?? [])
+        .filter((a) => a.ticker === ticker && a.status === 'active')
+        .map((a) => ({
+          id: a.id,
+          price: a.price,
+          color: palette.study[1]!,
+          title: 'Alert',
+          dashed: true,
+        })),
+    );
+  }, [chart, palette, alerts.data, ticker]);
 
   useEffect(() => {
     chart?.setDrawingTool(activeTool);

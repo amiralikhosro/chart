@@ -81,6 +81,9 @@ export interface WorkspaceState {
   /** The account layout being edited (signed in), or null for the local workspace. */
   layout: { id: string; name: string; version: number } | null;
   saveStatus: 'idle' | 'saving' | 'saved' | 'error' | 'conflict';
+  /** Open "create alert" dialog (not persisted). */
+  alertDraft: { ticker: string; price?: number } | null;
+  setAlertDraft: (draft: WorkspaceState['alertDraft']) => void;
   setLayout: (layout: WorkspaceState['layout']) => void;
   setSaveStatus: (status: WorkspaceState['saveStatus']) => void;
   /** Replace the workspace with a saved layout (bumps layoutRevision). */
@@ -123,6 +126,8 @@ export const useWorkspace = create<WorkspaceState>()(
       layoutRevision: 0,
       layout: null,
       saveStatus: 'idle',
+      alertDraft: null,
+      setAlertDraft: (alertDraft) => set({ alertDraft }),
       setLayout: (layout) => set({ layout }),
       setSaveStatus: (saveStatus) => set({ saveStatus }),
       applyLayout: (l) =>

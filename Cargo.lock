@@ -12,6 +12,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "alerts"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "dotenvy",
+ "futures-util",
+ "hex",
+ "hmac",
+ "redis",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sqlx",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+]
+
+[[package]]
 name = "allocator-api2"
 version = "0.2.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"

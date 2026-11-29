@@ -22,6 +22,7 @@ import type {
   ChartCore,
   ChartOptions,
   ChartTheme,
+  PriceLineSpec,
   SeriesKind,
   StudySpec,
   Unsubscribe,
@@ -58,6 +59,8 @@ export class LwcChart implements ChartCore {
   private generation = 0;
   private destroyed = false;
   private readonly drawings: DrawingLayer;
+  private priceLineSpecs: readonly PriceLineSpec[] = [];
+  private priceLines: IPriceLine[] = [];
   private readonly heikinAshi: ChartOptions['heikinAshi'];
 
   constructor(container: HTMLElement, options: ChartOptions) {
@@ -93,6 +96,8 @@ export class LwcChart implements ChartCore {
     this.series = this.createSeries();
     this.series.setData(this.toData(this.bars));
     this.series.attachPrimitive(this.drawings);
+    this.priceLines = []; // they died with the old series
+    this.setPriceLines(this.priceLineSpecs);
   }
 
   setBars(bars: readonly Bar[]): void {
@@ -182,6 +187,22 @@ export class LwcChart implements ChartCore {
 
   onDrawingEvent(callback: (e: DrawingEvent) => void): Unsubscribe {
     return this.drawings.onEvent(callback);
+  }
+
+  setPriceLines(lines: readonly PriceLineSpec[]): void {
+    if (this.destroyed) return;
+    for (const l of this.priceLines) this.series.removePriceLine(l);
+    this.priceLineSpecs = lines;
+    this.priceLines = lines.map((l) =>
+      this.series.createPriceLine({
+        price: l.price,
+        color: l.color,
+        title: l.title,
+        lineWidth: 1,
+        lineStyle: l.dashed ? LineStyle.Dashed : LineStyle.Solid,
+        axisLabelVisible: true,
+      }),
+    );
   }
 
   private layerColors() {

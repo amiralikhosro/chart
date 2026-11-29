@@ -1,0 +1,39 @@
+'use client';
+
+import { useState } from 'react';
+import { useWorkspace } from '@/lib/store';
+import { AlertsPanel } from './alerts-panel';
+import { Watchlist } from './watchlist';
+
+/** Right sidebar: watchlist and alerts. */
+export function SidePanel() {
+  const [tab, setTab] = useState<'watchlist' | 'alerts'>('watchlist');
+  const ticker = useWorkspace((s) => s.ticker);
+  const setAlertDraft = useWorkspace((s) => s.setAlertDraft);
+  const tabBtn = (id: typeof tab, label: string) => (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={tab === id}
+      onClick={() => setTab(id)}
+      className={`flex-1 py-2 text-xs font-semibold uppercase tracking-wide ${
+        tab === id ? 'border-b-2 border-accent text-fg' : 'text-fg-muted hover:text-fg'
+      }`}
+    >
+      {label}
+    </button>
+  );
+  return (
+    <aside className="flex min-h-0 flex-col border-l border-border bg-surface">
+      <div role="tablist" className="flex border-b border-border">
+        {tabBtn('watchlist', 'Watchlist')}
+        {tabBtn('alerts', 'Alerts')}
+      </div>
+      {tab === 'watchlist' ? (
+        <Watchlist />
+      ) : (
+        <AlertsPanel onCreate={() => setAlertDraft({ ticker })} />
+      )}
+    </aside>
+  );
+}

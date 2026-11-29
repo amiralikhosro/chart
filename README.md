@@ -17,6 +17,7 @@ pnpm --filter @repo/api seed:dev     # optional: dev account from DEV_USER_EMAIL
 pnpm wasm                     # build Rust indicator engine → packages/engine-wasm/pkg
 pnpm ingest                   # Binance backfill + live stream → TimescaleDB/Redis (runs migrations)
 pnpm gateway                  # realtime WebSocket gateway :4100
+pnpm alerts                   # price-alert evaluator (Redis bars → Postgres events → SSE + webhooks)
 pnpm dev                      # web :3000, api :4000
 ```
 
@@ -27,6 +28,7 @@ pnpm dev                      # web :3000, api :4000
 - Indicators computed in Rust→WASM: Volume, SMA, EMA, WMA, Bollinger Bands, VWAP, RSI, MACD, Stochastic, ATR, OBV
 - 17 drawing tools (lines, ray, arrow, horizontal/vertical/cross lines, rectangle, parallel channel, Fibonacci retracement, price/date ranges, long/short positions, text) with magnet, styles, lock; drawings follow the symbol across intervals
 - Accounts (email + password) with saved layouts: autosave, multiple layouts, conflict-safe across tabs/devices; the local workspace is imported on first sign-in
+- Server-side price alerts (cross / cross up / cross down / above / below; once or every time), live in-app toasts + desktop notifications, HMAC-signed webhooks with SSRF protection; alert levels drawn on the chart
 - Indicator settings (edit parameters, multiple instances of the same indicator)
 - Symbol search (type anywhere or ⌘K), live watchlist, OHLC legend, light/dark, persisted workspace
 

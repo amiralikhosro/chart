@@ -45,12 +45,8 @@ export function Watchlist() {
   const quote = useLiveQuotes(watchlist);
 
   return (
-    <aside
-      className="flex min-h-0 flex-col border-l border-border bg-surface"
-      aria-label="Watchlist"
-    >
-      <div className="flex items-center justify-between px-3 py-2">
-        <h2 className="text-xs font-semibold uppercase tracking-wide text-fg-muted">Watchlist</h2>
+    <section className="flex min-h-0 flex-1 flex-col" aria-label="Watchlist">
+      <div className="flex items-center justify-end px-3 py-1">
         <button
           type="button"
           onClick={() => setSearchOpen(true)}
@@ -99,6 +95,6 @@ export function Watchlist() {
           );
         })}
       </ul>
-    </aside>
+    </section>
   );
 }

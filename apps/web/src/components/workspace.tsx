@@ -8,13 +8,16 @@ import type { Interval } from '@repo/types';
 import { symbolOf } from '@/lib/format';
 import { useWorkspace } from '@/lib/store';
 import { useLayoutSync } from '@/lib/use-layout-sync';
+import { useAlertStream } from '@/lib/use-alerts';
+import { AlertDialog } from './alert-dialog';
+import { SidePanel } from './side-panel';
+import { Toasts } from './toasts';
 import { AccountMenu } from './account-menu';
 import { DrawingToolbar } from './drawing-toolbar';
 import { LayoutMenu } from './layout-menu';
 import { IndicatorsMenu } from './indicators-menu';
 import { StatusBar } from './status-bar';
 import { SymbolSearch } from './symbol-search';
-import { Watchlist } from './watchlist';
 
 // Canvas charts are browser-only.
 const ChartView = dynamic(() => import('./chart-view').then((m) => m.ChartView), { ssr: false });
@@ -44,6 +47,9 @@ export function Workspace() {
     void useWorkspace.persist.rehydrate();
   }, []);
   useLayoutSync();
+  useAlertStream();
+  const alertDraft = useWorkspace((s) => s.alertDraft);
+  const setAlertDraft = useWorkspace((s) => s.setAlertDraft);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -92,6 +98,9 @@ export function Workspace() {
         </div>
         <span className="mx-2 h-5 w-px bg-border" aria-hidden />
         <IndicatorsMenu />
+        <Button variant="ghost" onClick={() => setAlertDraft({ ticker })} aria-label="Create alert">
+          Alert
+        </Button>
         <div className="ml-auto flex items-center gap-2">
           <LayoutMenu />
           <Button variant="ghost" onClick={toggleTheme}>
@@ -105,10 +114,18 @@ export function Workspace() {
         <main className="min-h-0 min-w-0">
           <ChartView />
         </main>
-        <Watchlist />
+        <SidePanel />
       </div>
       <StatusBar />
       <SymbolSearch />
+      <Toasts />
+      {alertDraft && (
+        <AlertDialog
+          ticker={alertDraft.ticker}
+          initialPrice={alertDraft.price}
+          onClose={() => setAlertDraft(null)}
+        />
+      )}
     </div>
   );
 }

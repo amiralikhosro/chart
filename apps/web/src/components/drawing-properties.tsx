@@ -8,7 +8,8 @@ export const DRAWING_COLORS = ['#2f8cf0', '#f0b429', '#e5484d', '#30a46c', '#a85
 
 /** Floating bar for the selected drawing: color, width, dash, text, lock, delete. */
 export function DrawingProperties() {
-  const { chart, ticker, drawings, selectedDrawing, setDrawingStyle } = useWorkspace();
+  const { chart, ticker, drawings, selectedDrawing, setDrawingStyle, setAlertDraft } =
+    useWorkspace();
   const d = selectedDrawing ? drawings[ticker]?.find((x) => x.id === selectedDrawing) : undefined;
   if (!chart || !d) return null;
 
@@ -81,6 +82,17 @@ export function DrawingProperties() {
           onChange={(e) => chart.updateDrawing(d.id, { text: e.target.value })}
           className="ml-1 h-7 w-40 rounded border border-border bg-bg px-2 text-sm outline-none focus:border-accent"
         />
+      )}
+      {(d.tool === 'horizontal-line' || d.tool === 'horizontal-ray') && d.points[0] && (
+        <button
+          type="button"
+          onClick={() =>
+            setAlertDraft({ ticker, price: Number(d.points[0]!.price.toPrecision(8)) })
+          }
+          className={seg}
+        >
+          Alert at this price
+        </button>
       )}
       <span className="mx-1 h-5 w-px bg-border" aria-hidden />
       <button

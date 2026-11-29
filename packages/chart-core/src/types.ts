@@ -27,6 +27,14 @@ export interface ChartOptions {
   heikinAshi?: (bars: readonly Bar[]) => Bar[];
 }
 
+export interface PriceLineSpec {
+  id: string;
+  price: number;
+  color: string;
+  title: string;
+  dashed?: boolean;
+}
+
 export interface StudyLine {
   id: string;
   kind: 'line' | 'histogram';
@@ -91,5 +99,7 @@ export interface ChartCore {
   setDrawingStyle(style: DrawingStyle): void;
   setMagnet(on: boolean): void;
   onDrawingEvent(callback: (e: DrawingEvent) => void): Unsubscribe;
+  /** Labeled horizontal price lines on the price axis (e.g. alert levels). Replaces all. */
+  setPriceLines(lines: readonly PriceLineSpec[]): void;
   destroy(): void;
 }

@@ -1,0 +1,90 @@
+'use client';
+
+import { useQueryClient } from '@tanstack/react-query';
+import { describeCondition } from '@repo/types';
+import { alertsApi } from '@/lib/alerts-api';
+import { authClient } from '@/lib/auth-client';
+import { symbolOf } from '@/lib/format';
+import { useAlertList } from '@/lib/use-alerts';
+import { useWorkspace } from '@/lib/store';
+
+export function AlertsPanel({ onCreate }: { onCreate: () => void }) {
+  const { data: session } = authClient.useSession();
+  const alerts = useAlertList();
+  const qc = useQueryClient();
+  const setTicker = useWorkspace((s) => s.setTicker);
+  const refresh = () => qc.invalidateQueries({ queryKey: ['alerts'] });
+
+  if (!session) {
+    return (
+      <p className="p-4 text-sm text-fg-muted">
+        Sign in to create alerts that run 24/7 on the server.
+      </p>
+    );
+  }
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex items-center justify-between px-3 py-2">
+        <span className="text-xs text-fg-muted">{alerts.data?.length ?? 0} alerts</span>
+        <button
+          type="button"
+          onClick={onCreate}
+          className="rounded px-2 text-sm text-accent hover:bg-surface-raised"
+        >
+          + New alert
+        </button>
+      </div>
+      <ul className="min-h-0 flex-1 overflow-y-auto" aria-label="Alerts">
+        {alerts.data?.map((a) => (
+          <li key={a.id} className="group border-b border-border/60 px-3 py-2 text-sm">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setTicker(a.ticker)}
+                className="font-medium hover:text-accent"
+              >
+                {symbolOf(a.ticker)}
+              </button>
+              <span className="text-fg-muted">
+                {describeCondition(a.condition)}{' '}
+                <span className="font-mono text-fg">{a.price}</span>
+              </span>
+              <span
+                className={`ml-auto rounded px-1.5 text-[11px] ${
+                  a.status === 'active'
+                    ? 'bg-up/15 text-up'
+                    : a.status === 'triggered'
+                      ? 'bg-accent/15 text-accent'
+                      : 'bg-surface-raised text-fg-muted'
+                }`}
+              >
+                {a.status}
+              </span>
+            </div>
+            {a.message && <p className="mt-0.5 truncate text-xs text-fg-muted">{a.message}</p>}
+            <div className="mt-1 hidden gap-3 text-xs group-hover:flex">
+              <button
+                type="button"
+                className="text-fg-muted hover:text-fg"
+                onClick={() =>
+                  void alertsApi
+                    .update(a.id, { status: a.status === 'active' ? 'paused' : 'active' })
+                    .then(refresh)
+                }
+              >
+                {a.status === 'active' ? 'Pause' : a.status === 'triggered' ? 'Re-arm' : 'Resume'}
+              </button>
+              <button
+                type="button"
+                className="text-fg-muted hover:text-down"
+                onClick={() => void alertsApi.remove(a.id).then(refresh)}
+              >
+                Delete
+              </button>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}

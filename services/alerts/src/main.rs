@@ -1,0 +1,210 @@
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use alerts::engine::{BarTick, Engine, Fire};
+use alerts::webhook::Webhooks;
+use alerts::{db, engine};
+use anyhow::{Context, Result};
+use futures_util::StreamExt;
+use redis::AsyncCommands;
+use serde::Deserialize;
+use sqlx::PgPool;
+use sqlx::postgres::{PgListener, PgPoolOptions};
+use tokio::sync::Mutex;
+use tracing_subscriber::EnvFilter;
+
+#[derive(Deserialize)]
+struct BarMsg {
+    ticker: String,
+    bar: Ohlc,
+}
+
+#[derive(Deserialize)]
+struct Ohlc {
+    time: i64,
+    high: f64,
+    low: f64,
+    close: f64,
+}
+
+struct Ctx {
+    pool: PgPool,
+    redis: redis::aio::ConnectionManager,
+    webhooks: Webhooks,
+    engine: Mutex<Engine>,
+}
+
+fn flag(key: &str) -> bool {
+    std::env::var(key).is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let _ = dotenvy::dotenv();
+    tracing_subscriber::fmt()
+        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
+        .init();
+    let database_url = std::env::var("DATABASE_URL").context("DATABASE_URL")?;
+    let redis_url = std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://localhost:6379".into());
+    let pool = PgPoolOptions::new()
+        .max_connections(4)
+        .connect(&database_url)
+        .await?;
+    let client = redis::Client::open(redis_url)?;
+    let ctx = Arc::new(Ctx {
+        redis: client.get_connection_manager().await?,
+        webhooks: Webhooks::new(
+            flag("ALERTS_ALLOW_PRIVATE_WEBHOOKS"),
+            flag("ALERTS_WEBHOOK_USE_PROXY"),
+        ),
+        engine: Mutex::new(Engine::default()),
+        pool,
+    });
+
+    // Subscribe to changes before the initial load so nothing slips between them.
+    let listener = listen(&database_url).await?;
+    reload_all(&ctx).await?;
+    tokio::spawn(watch_changes(ctx.clone(), listener));
+    tokio::spawn(prune(ctx.clone()));
+
+    tokio::select! {
+        () = watch_prices(ctx.clone(), client) => {}
+        _ = tokio::signal::ctrl_c() => tracing::info!("shutting down"),
+    }
+    Ok(())
+}
+
+async fn listen(url: &str) -> Result<PgListener> {
+    let mut l = PgListener::connect(url).await?;
+    l.listen("alerts_changed").await?;
+    Ok(l)
+}
+
+async fn reload_all(ctx: &Ctx) -> Result<()> {
+    let all = db::load_all(&ctx.pool).await?;
+    let mut e = ctx.engine.lock().await;
+    e.replace_all(all);
+    match db::latest_closes(&ctx.pool).await {
+        Ok(closes) => closes.iter().for_each(|(t, c)| e.seed(t, *c)),
+        Err(err) => tracing::warn!(error = %err, "could not seed last prices"),
+    }
+    tracing::info!(active = e.len(), "alerts loaded");
+    Ok(())
+}
+
+/// Per-user reloads on NOTIFY; a full reload whenever notifications may have been missed.
+async fn watch_changes(ctx: Arc<Ctx>, mut listener: PgListener) {
+    loop {
+        match listener.try_recv().await {
+            Ok(Some(n)) => {
+                let user = n.payload().to_owned();
+                match db::load_user(&ctx.pool, &user).await {
+                    Ok(list) => ctx.engine.lock().await.replace_user(&user, list),
+                    Err(e) => tracing::error!(error = %e, "reload user failed"),
+                }
+            }
+            // The connection dropped and sqlx reconnected: changes may have been missed.
+            Ok(None) => {
+                tracing::warn!("change listener reconnected; reloading all alerts");
+                if let Err(e) = reload_all(&ctx).await {
+                    tracing::error!(error = %e, "reload failed");
+                }
+            }
+            Err(e) => {
+                tracing::error!(error = %e, "listener error");
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+        }
+    }
+}
+
+async fn watch_prices(ctx: Arc<Ctx>, client: redis::Client) {
+    let mut backoff = Duration::from_secs(1);
+    loop {
+        match price_loop(&ctx, &client).await {
+            Ok(()) => tracing::warn!("price stream ended"),
+            Err(e) => tracing::error!(error = %e, "price stream failed"),
+        }
+        tokio::time::sleep(backoff).await;
+        backoff = (backoff * 2).min(Duration::from_secs(30));
+    }
+}
+
+async fn price_loop(ctx: &Arc<Ctx>, client: &redis::Client) -> redis::RedisResult<()> {
+    let mut pubsub = client.get_async_pubsub().await?;
+    // 1m updates carry every price change for every symbol.
+    pubsub.psubscribe("bars:*:1m").await?;
+    tracing::info!("watching live prices");
+    let mut messages = pubsub.on_message();
+    while let Some(msg) = messages.next().await {
+        let payload: String = msg.get_payload()?;
+        let Ok(bar) = serde_json::from_str::<BarMsg>(&payload) else {
+            continue;
+        };
+        let b = bar.bar;
+        let tick = BarTick {
+            time: b.time,
+            high: b.high,
+            low: b.low,
+            close: b.close,
+        };
+        let fires = ctx
+            .engine
+            .lock()
+            .await
+            .on_bar(&bar.ticker, tick, Instant::now());
+        for fire in fires {
+            tokio::spawn(deliver(ctx.clone(), fire));
+        }
+    }
+    Ok(())
+}
+
+async fn deliver(ctx: Arc<Ctx>, fire: Fire) {
+    let a = &fire.alert;
+    let event = match db::record_fire(&ctx.pool, a, fire.price).await {
+        Ok(Some(e)) => e,
+        Ok(None) => return, // no longer active (paused/edited/another instance won)
+        Err(e) => {
+            tracing::error!(error = %e, alert = %a.id, "recording fire failed");
+            return;
+        }
+    };
+    tracing::info!(alert = %a.id, ticker = %a.ticker, price = fire.price, "alert fired");
+    let body = serde_json::to_string(&event).unwrap_or_default();
+    let mut redis = ctx.redis.clone();
+    let published: redis::RedisResult<()> = redis
+        .publish(format!("alerts:user:{}", a.user_id), &body)
+        .await;
+    if let Err(e) = published {
+        tracing::warn!(error = %e, "publish failed");
+    }
+    if let Some(url) = &a.webhook_url {
+        let status = match ctx.webhooks.deliver(url, &a.webhook_secret, &body).await {
+            Ok(code) => i16::try_from(code).unwrap_or(0),
+            Err(e) => {
+                tracing::warn!(error = %e, alert = %a.id, "webhook refused/failed");
+                0
+            }
+        };
+        if let Err(e) = db::set_webhook_status(&ctx.pool, &event.id, status).await {
+            tracing::warn!(error = %e, "webhook status not recorded");
+        }
+    }
+}
+
+/// Hourly retention of fired-alert history.
+async fn prune(ctx: Arc<Ctx>) {
+    let mut every = tokio::time::interval(Duration::from_secs(3600));
+    loop {
+        every.tick().await;
+        match db::prune_events(&ctx.pool, 30).await {
+            Ok(n) if n > 0 => tracing::info!(deleted = n, "pruned alert events"),
+            Ok(_) => {}
+            Err(e) => tracing::warn!(error = %e, "pruning failed"),
+        }
+    }
+}
+
+// Keep the cooldown visible to readers of the binary (the SQL predicate mirrors it).
+const _: Duration = engine::COOLDOWN;

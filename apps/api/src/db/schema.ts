@@ -1,9 +1,12 @@
 import {
   boolean,
+  doublePrecision,
   index,
   integer,
   jsonb,
+  pgEnum,
   pgTable,
+  smallint,
   text,
   timestamp,
   uuid,
@@ -100,4 +103,62 @@ export const layout = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index('layout_user_id_updated_idx').on(t.userId, t.updatedAt)],
+);
+
+export const alertCondition = pgEnum('alert_condition', [
+  'crossing',
+  'crossing_up',
+  'crossing_down',
+  'greater_than',
+  'less_than',
+]);
+export const alertFrequency = pgEnum('alert_frequency', ['once', 'every_time']);
+export const alertStatus = pgEnum('alert_status', ['active', 'triggered', 'paused']);
+
+/** Price alerts. Evaluated by services/alerts (runtime SQL); DDL is owned here. */
+export const alert = pgTable(
+  'alert',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    ticker: text('ticker').notNull(),
+    condition: alertCondition('condition').notNull(),
+    price: doublePrecision('price').notNull(),
+    frequency: alertFrequency('frequency').notNull().default('once'),
+    message: text('message').notNull().default(''),
+    webhookUrl: text('webhook_url'),
+    /** HMAC key for X-Signature on webhook deliveries. */
+    webhookSecret: text('webhook_secret').notNull(),
+    status: alertStatus('status').notNull().default('active'),
+    lastTriggeredAt: timestamp('last_triggered_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('alert_user_idx').on(t.userId),
+    index('alert_active_ticker_idx').on(t.status, t.ticker),
+  ],
+);
+
+export const alertEvent = pgTable(
+  'alert_event',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    alertId: uuid('alert_id')
+      .notNull()
+      .references(() => alert.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    ticker: text('ticker').notNull(),
+    condition: alertCondition('condition').notNull(),
+    level: doublePrecision('level').notNull(),
+    price: doublePrecision('price').notNull(),
+    message: text('message').notNull().default(''),
+    firedAt: timestamp('fired_at', { withTimezone: true }).notNull().defaultNow(),
+    /** HTTP status of the webhook delivery (null: none configured / not attempted). */
+    webhookStatus: smallint('webhook_status'),
+  },
+  (t) => [index('alert_event_user_fired_idx').on(t.userId, t.firedAt)],
 );

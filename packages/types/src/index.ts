@@ -1,3 +1,4 @@
+export * from './alerts';
 export * from './core';
 export * from './layout';
 export * from './market';

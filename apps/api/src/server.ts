@@ -1,3 +1,4 @@
+import type { FastifyRequest } from 'fastify';
 import { Redis } from 'ioredis';
 import { buildApp } from './app';
 import { createDb } from './db/client';
@@ -5,11 +6,17 @@ import { loadEnv } from './env';
 import { createAuth } from './lib/auth';
 import { createMarketRepo } from './market/repo';
 import { createLayoutRepo } from './layouts/repo';
+import { createAlertRepo } from './alerts/repo';
+import { createAlertStream } from './alerts/stream';
 import { toHeaders } from './lib/headers';
 
 const env = loadEnv();
 const { sql, db } = createDb(env.DATABASE_URL);
 const auth = createAuth(db, env);
+const getUserId = async (req: FastifyRequest) =>
+  (await auth.api.getSession({ headers: toHeaders(req.headers) }))?.user.id ?? null;
+// Pub/sub needs its own connection (a subscribed client can't run other commands).
+const subscriber = new Redis(env.REDIS_URL, { maxRetriesPerRequest: null });
 const redis = new Redis(env.REDIS_URL, { lazyConnect: true, maxRetriesPerRequest: 1 });
 
 const app = await buildApp({
@@ -17,17 +24,20 @@ const app = await buildApp({
   logger: true,
   auth,
   market: createMarketRepo(sql),
-  layouts: {
-    repo: createLayoutRepo(db),
-    getUserId: async (req) =>
-      (await auth.api.getSession({ headers: toHeaders(req.headers) }))?.user.id ?? null,
+  layouts: { repo: createLayoutRepo(db), getUserId },
+  alerts: {
+    repo: createAlertRepo(db),
+    stream: createAlertStream(subscriber),
+    getUserId,
+    knownTicker: async (ticker) =>
+      (await sql`SELECT 1 FROM market.symbols WHERE ticker = ${ticker}`).length > 0,
   },
   probes: { db: () => sql`select 1`, redis: () => redis.ping() },
 });
 
 const shutdown = async () => {
   await app.close();
-  await Promise.allSettled([sql.end(), redis.quit()]);
+  await Promise.allSettled([sql.end(), redis.quit(), subscriber.quit()]);
   process.exit(0);
 };
 process.on('SIGINT', shutdown);
