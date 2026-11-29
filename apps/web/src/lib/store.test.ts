@@ -30,6 +30,8 @@ describe('workspace persistence migration', () => {
       activeChart: 'c1',
       grid: '1',
       sync: { symbol: false, interval: false, crosshair: true, time: false },
+      watchlists: [{ id: 'w1', name: 'Watchlist', symbols: ['A:B'] }],
+      activeWatchlist: 'w1',
     });
   });
 
@@ -52,7 +54,7 @@ describe('workspace persistence migration', () => {
       charts: [{ id: 'x' }, { id: 'y', scale: { mode: 'log', invert: true } }],
       grid: '2x2',
     };
-    expect(migrateWorkspace(structuredClone(v2), 2)).toEqual({
+    expect(migrateWorkspace(structuredClone(v2), 2)).toMatchObject({
       charts: [
         { id: 'x', scale: { mode: 'normal', invert: false } },
         { id: 'y', scale: { mode: 'log', invert: true } },
@@ -62,7 +64,20 @@ describe('workspace persistence migration', () => {
   });
 
   it('leaves current-version state alone', () => {
-    const current = { charts: [{ id: 'x', scale: { mode: 'log', invert: false } }], grid: '2x2' };
-    expect(migrateWorkspace(structuredClone(current), 3)).toEqual(current);
+    const current = {
+      charts: [{ id: 'x', scale: { mode: 'log', invert: false } }],
+      grid: '2x2',
+      watchlists: [{ id: 'a', name: 'Mine', symbols: [] }],
+      activeWatchlist: 'a',
+    };
+    expect(migrateWorkspace(structuredClone(current), 4)).toEqual(current);
+  });
+
+  it('turns the single v3 watchlist into the first list', () => {
+    expect(migrateWorkspace({ watchlist: ['X:Y'] }, 3)).toEqual({
+      watchlist: ['X:Y'],
+      watchlists: [{ id: 'w1', name: 'Watchlist', symbols: ['X:Y'] }],
+      activeWatchlist: 'w1',
+    });
   });
 });

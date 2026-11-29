@@ -17,6 +17,7 @@ import {
   type Interval,
   type LayoutState,
   type SyncOptions,
+  type WatchlistRecord,
 } from '@repo/types';
 
 export const DEFAULT_WATCHLIST = [
@@ -99,6 +100,16 @@ export function migrateWorkspace(persisted: unknown, version: number): unknown {
     for (const k of ['ticker', 'interval', 'seriesKind', 'studies']) delete state[k];
     Object.assign(state, { charts: [chart], activeChart: 'c1', grid: '1', sync: DEFAULT_SYNC });
   }
+  if (version < 4 && !Array.isArray(state.watchlists)) {
+    // v4: several watchlists; the old list becomes the first one.
+    const symbols = Array.isArray(state.watchlist)
+      ? (state.watchlist as string[])
+      : DEFAULT_WATCHLIST;
+    Object.assign(state, {
+      watchlists: [{ id: 'w1', name: 'Watchlist', symbols }],
+      activeWatchlist: 'w1',
+    });
+  }
   if (version < 3 && Array.isArray(state.charts)) {
     // v3: per-chart price scale.
     state.charts = (state.charts as ChartState[]).map((c) => ({
@@ -120,7 +131,10 @@ export interface WorkspaceState {
   seriesKind: SeriesKind;
   studies: StudyInstance[];
   theme: 'dark' | 'light';
+  /** Symbols of the active watchlist (mirror; change through the watchlist setters). */
   watchlist: string[];
+  watchlists: WatchlistRecord[];
+  activeWatchlist: string;
   searchOpen: boolean;
   /** What picking a symbol in the search does: switch the chart, or add a comparison. */
   searchMode: 'symbol' | 'compare';
@@ -153,6 +167,10 @@ export interface WorkspaceState {
   setSaveStatus: (status: WorkspaceState['saveStatus']) => void;
   /** Replace the workspace with a saved layout (bumps layoutRevision). */
   applyLayout: (state: LayoutState) => void;
+  createWatchlist: (name: string, symbols?: string[]) => void;
+  renameWatchlist: (id: string, name: string) => void;
+  deleteWatchlist: (id: string) => void;
+  selectWatchlist: (id: string) => void;
   setActiveChart: (id: string) => void;
   setGrid: (grid: Grid) => void;
   setSync: (patch: Partial<SyncOptions>) => void;
@@ -188,6 +206,25 @@ export interface WorkspaceState {
 const cores = new Map<string, ChartCore>();
 
 /** Recomputes the active-chart mirrors after `charts`/`activeChart` change. */
+/**
+ * Watchlist state with the active list's symbols mirrored into `watchlist`. With no lists
+ * (layouts saved before lists existed) `fallback` becomes the first one.
+ */
+function withLists(lists: WatchlistRecord[], fallback: string[], active: string) {
+  const all = lists.length ? lists : [{ id: 'w1', name: 'Watchlist', symbols: fallback }];
+  const current = all.find((w) => w.id === active) ?? all[0]!;
+  return { watchlists: all, activeWatchlist: current.id, watchlist: current.symbols };
+}
+
+function updateList(s: WorkspaceState, f: (symbols: string[]) => string[]) {
+  const symbols = f(s.watchlist).slice(0, 500);
+  return withLists(
+    s.watchlists.map((w) => (w.id === s.activeWatchlist ? { ...w, symbols } : w)),
+    symbols,
+    s.activeWatchlist,
+  );
+}
+
 function withCharts(charts: ChartState[], activeChart: string) {
   const active = charts.find((c) => c.id === activeChart) ?? charts[0]!;
   return {
@@ -214,7 +251,7 @@ export const useWorkspace = create<WorkspaceState>()(
       grid: '1',
       sync: DEFAULT_SYNC,
       theme: 'dark',
-      watchlist: DEFAULT_WATCHLIST,
+      ...withLists([], DEFAULT_WATCHLIST, ''),
       searchOpen: false,
       searchMode: 'symbol',
       replayPick: null,
@@ -236,7 +273,7 @@ export const useWorkspace = create<WorkspaceState>()(
           ...withCharts(l.charts as ChartState[], l.activeChart),
           grid: l.grid,
           sync: l.sync,
-          watchlist: l.watchlist,
+          ...withLists(l.watchlists, l.watchlist, l.activeWatchlist),
           // Unknown tools (from a newer client) are dropped rather than crashing the chart.
           drawings: Object.fromEntries(
             Object.entries(l.drawings).map(([t, list]) => [
@@ -297,8 +334,33 @@ export const useWorkspace = create<WorkspaceState>()(
       setScale: (scale) => set((s) => updateActive(s, (c) => ({ ...c, scale }))),
       toggleTheme: () => set((s) => ({ theme: s.theme === 'dark' ? 'light' : 'dark' })),
       addToWatchlist: (t) =>
-        set((s) => (s.watchlist.includes(t) ? s : { watchlist: [...s.watchlist, t] })),
-      removeFromWatchlist: (t) => set((s) => ({ watchlist: s.watchlist.filter((w) => w !== t) })),
+        set((s) => (s.watchlist.includes(t) ? s : updateList(s, (l) => [...l, t]))),
+      removeFromWatchlist: (t) => set((s) => updateList(s, (l) => l.filter((w) => w !== t))),
+      createWatchlist: (name, symbols = []) =>
+        set((s) => {
+          if (s.watchlists.length >= 20) return s;
+          const id = `w${Date.now().toString(36)}`;
+          return withLists(
+            [...s.watchlists, { id, name, symbols: [...new Set(symbols)].slice(0, 500) }],
+            [],
+            id,
+          );
+        }),
+      renameWatchlist: (id, name) =>
+        set((s) =>
+          withLists(
+            s.watchlists.map((w) => (w.id === id ? { ...w, name } : w)),
+            s.watchlist,
+            s.activeWatchlist,
+          ),
+        ),
+      deleteWatchlist: (id) =>
+        set((s) => {
+          if (s.watchlists.length <= 1) return s;
+          const rest = s.watchlists.filter((w) => w.id !== id);
+          return withLists(rest, [], s.activeWatchlist === id ? rest[0]!.id : s.activeWatchlist);
+        }),
+      selectWatchlist: (id) => set((s) => withLists(s.watchlists, s.watchlist, id)),
       setSearchOpen: (searchOpen, searchMode = 'symbol') => set({ searchOpen, searchMode }),
       setReplayPick: (replayPick) => set({ replayPick }),
       addCompare: (ticker) =>
@@ -362,7 +424,7 @@ export const useWorkspace = create<WorkspaceState>()(
     {
       // Keep the key stable forever; schema changes go through `version` + `migrate`.
       name: 'workspace:v1',
-      version: 3,
+      version: 4,
       migrate: migrateWorkspace,
       storage: createJSONStorage(() => localStorage),
       // Rehydrated in an effect after mount so SSR markup matches the first client render.
@@ -380,6 +442,8 @@ export const useWorkspace = create<WorkspaceState>()(
         sync: s.sync,
         theme: s.theme,
         watchlist: s.watchlist,
+        watchlists: s.watchlists,
+        activeWatchlist: s.activeWatchlist,
         drawings: s.drawings,
         drawingStyle: s.drawingStyle,
         magnet: s.magnet,
@@ -398,6 +462,8 @@ export function layoutStateOf(s: WorkspaceState): LayoutState {
     grid: s.grid,
     sync: s.sync,
     watchlist: s.watchlist,
+    watchlists: s.watchlists,
+    activeWatchlist: s.activeWatchlist,
     drawings: s.drawings,
     drawingStyle: s.drawingStyle,
     magnet: s.magnet,
@@ -412,6 +478,8 @@ export const DEFAULT_LAYOUT_STATE: LayoutState = {
   grid: '1',
   sync: DEFAULT_SYNC,
   watchlist: DEFAULT_WATCHLIST,
+  watchlists: [{ id: 'w1', name: 'Watchlist', symbols: DEFAULT_WATCHLIST }],
+  activeWatchlist: 'w1',
   drawings: {},
   drawingStyle: DEFAULT_STYLE,
   magnet: false,

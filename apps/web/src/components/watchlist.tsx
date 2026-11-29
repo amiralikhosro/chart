@@ -7,6 +7,7 @@ import { fetchQuotes } from '@/lib/api';
 import { formatPct, formatPrice, symbolOf } from '@/lib/format';
 import { getRealtime } from '@/lib/realtime-client';
 import { useWorkspace } from '@/lib/store';
+import { useToasts } from '@/lib/toasts';
 
 /** Snapshot from REST, then live from each symbol's 1D bar (open = day open). */
 function useLiveQuotes(tickers: string[]) {
@@ -46,11 +47,12 @@ export function Watchlist() {
 
   return (
     <section className="flex min-h-0 flex-1 flex-col" aria-label="Watchlist">
-      <div className="flex items-center justify-end px-3 py-1">
+      <div className="flex items-center gap-1 px-3 py-1">
+        <WatchlistPicker />
         <button
           type="button"
           onClick={() => setSearchOpen(true)}
-          className="rounded px-1.5 text-fg-muted hover:bg-surface-raised hover:text-fg"
+          className="ml-auto rounded px-1.5 text-fg-muted hover:bg-surface-raised hover:text-fg"
           aria-label="Add symbol"
         >
           +
@@ -96,5 +98,135 @@ export function Watchlist() {
         })}
       </ul>
     </section>
+  );
+}
+
+type Edit = { kind: 'new' | 'rename' | 'import'; value: string } | null;
+
+/** Choose, create, rename, delete, import and export watchlists. */
+function WatchlistPicker() {
+  const lists = useWorkspace((s) => s.watchlists);
+  const active = useWorkspace((s) => s.activeWatchlist);
+  const symbols = useWorkspace((s) => s.watchlist);
+  const ws = useWorkspace.getState;
+  const [edit, setEdit] = useState<Edit>(null);
+  const current = lists.find((l) => l.id === active);
+
+  const commit = () => {
+    if (!edit) return;
+    const v = edit.value.trim();
+    if (edit.kind === 'new' && v) ws().createWatchlist(v.slice(0, 40));
+    if (edit.kind === 'rename' && v && current) ws().renameWatchlist(current.id, v.slice(0, 40));
+    if (edit.kind === 'import') {
+      // Accepts "EXCHANGE:SYMBOL" separated by commas, spaces or new lines.
+      const found = v.toUpperCase().match(/[A-Z0-9_]+:[A-Z0-9._-]+/g) ?? [];
+      found.forEach((t) => ws().addToWatchlist(t));
+      useToasts
+        .getState()
+        .push({ title: 'Imported', body: `${found.length} symbols`, tone: 'info' });
+    }
+    setEdit(null);
+  };
+  const exportList = async () => {
+    try {
+      await navigator.clipboard.writeText(symbols.join(','));
+      useToasts
+        .getState()
+        .push({ title: 'Copied', body: `${symbols.length} symbols`, tone: 'info' });
+    } catch {
+      useToasts.getState().push({ title: 'Copy failed', tone: 'error' });
+    }
+  };
+
+  if (edit) {
+    return (
+      <form
+        className="flex flex-1 items-center gap-1"
+        onSubmit={(e) => {
+          e.preventDefault();
+          commit();
+        }}
+      >
+        <input
+          autoFocus
+          aria-label={edit.kind === 'import' ? 'Symbols to import' : 'Watchlist name'}
+          placeholder={edit.kind === 'import' ? 'BINANCE:BTCUSDT, LBANK:ETHUSDT…' : 'Name'}
+          value={edit.value}
+          onChange={(e) => setEdit({ ...edit, value: e.target.value })}
+          onKeyDown={(e) => e.key === 'Escape' && setEdit(null)}
+          className="h-7 min-w-0 flex-1 rounded-md border border-border bg-bg px-2 text-xs outline-none focus:border-accent"
+        />
+        <button
+          type="submit"
+          className="rounded px-1.5 text-xs text-accent hover:bg-surface-raised"
+        >
+          OK
+        </button>
+      </form>
+    );
+  }
+  const small = 'rounded px-1 text-[11px] text-fg-muted hover:bg-surface-raised hover:text-fg';
+  return (
+    <div className="flex min-w-0 items-center gap-0.5">
+      <select
+        aria-label="Watchlist"
+        value={active}
+        onChange={(e) => ws().selectWatchlist(e.target.value)}
+        className="h-7 min-w-0 max-w-[7.5rem] truncate rounded-md border border-transparent bg-transparent px-1 text-xs font-medium hover:border-border"
+      >
+        {lists.map((l) => (
+          <option key={l.id} value={l.id}>
+            {l.name} ({l.symbols.length})
+          </option>
+        ))}
+      </select>
+      <button
+        type="button"
+        className={small}
+        title="New watchlist"
+        aria-label="New watchlist"
+        onClick={() => setEdit({ kind: 'new', value: '' })}
+      >
+        New
+      </button>
+      <button
+        type="button"
+        className={small}
+        title="Rename"
+        aria-label="Rename watchlist"
+        onClick={() => setEdit({ kind: 'rename', value: current?.name ?? '' })}
+      >
+        ✎
+      </button>
+      <button
+        type="button"
+        className={small}
+        title="Import symbols"
+        aria-label="Import symbols"
+        onClick={() => setEdit({ kind: 'import', value: '' })}
+      >
+        ⇣
+      </button>
+      <button
+        type="button"
+        className={small}
+        title="Copy symbols"
+        aria-label="Export symbols"
+        onClick={() => void exportList()}
+      >
+        ⇡
+      </button>
+      {lists.length > 1 && (
+        <button
+          type="button"
+          className={small}
+          title="Delete this watchlist"
+          aria-label="Delete watchlist"
+          onClick={() => current && ws().deleteWatchlist(current.id)}
+        >
+          ✕
+        </button>
+      )}
+    </div>
   );
 }

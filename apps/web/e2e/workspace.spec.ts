@@ -850,3 +850,30 @@ test('indicator alerts: generated ChartScript, chosen interval, listed with the 
     'RSI(14) crosses below 30 4h',
   );
 });
+
+test('watchlists: several lists, import, switch, rename, delete', async ({ page }) => {
+  await mockBackend(page);
+  await page.goto('/');
+  const list = page.getByRole('combobox', { name: 'Watchlist' });
+  await expect(list).toContainText('Watchlist');
+  await page.getByRole('button', { name: 'New watchlist' }).click();
+  await page.getByRole('textbox', { name: 'Watchlist name' }).fill('Alts');
+  await page.keyboard.press('Enter');
+  await expect(list.locator('option:checked')).toHaveText('Alts (0)');
+  await page.getByRole('button', { name: 'Import symbols' }).click();
+  await page
+    .getByRole('textbox', { name: 'Symbols to import' })
+    .fill('lbank:ethusdt, BYBIT:SOLUSDT junk');
+  await page.keyboard.press('Enter');
+  await expect(list.locator('option:checked')).toHaveText('Alts (2)');
+  await page.getByRole('button', { name: 'Rename watchlist' }).click();
+  await page.getByRole('textbox', { name: 'Watchlist name' }).fill('Altcoins');
+  await page.keyboard.press('Enter');
+  await expect(list.locator('option:checked')).toHaveText('Altcoins (2)');
+  // The first list is untouched.
+  await list.selectOption({ label: 'Watchlist (8)' });
+  await expect(page.getByTestId('last-BINANCE:BTCUSDT')).toBeVisible();
+  await list.selectOption({ label: 'Altcoins (2)' });
+  await page.getByRole('button', { name: 'Delete watchlist' }).click();
+  await expect(list.locator('option')).toHaveCount(1);
+});

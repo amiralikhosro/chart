@@ -85,6 +85,13 @@ export const SyncOptions = z.object({
 });
 export type SyncOptions = z.infer<typeof SyncOptions>;
 
+export const WatchlistRecord = z.object({
+  id: z.string().max(32),
+  name: z.string().trim().min(1).max(40),
+  symbols: z.array(z.string().max(64)).max(500),
+});
+export type WatchlistRecord = z.infer<typeof WatchlistRecord>;
+
 /** v2: several charts. The part of a workspace saved to an account (theme stays per device). */
 const LayoutStateV2 = z.object({
   version: z.literal(2),
@@ -92,7 +99,11 @@ const LayoutStateV2 = z.object({
   activeChart: z.string().max(32),
   grid: Grid,
   sync: SyncOptions,
+  /** Symbols of the active watchlist (kept for older clients). */
   watchlist: z.array(z.string().max(64)).max(500),
+  /** Every watchlist; empty in layouts saved before lists existed. */
+  watchlists: z.array(WatchlistRecord).max(20).default([]),
+  activeWatchlist: z.string().max(32).default(''),
   drawings: DrawingsByTicker,
   drawingStyle: DrawingRecord.shape.style,
   magnet: z.boolean(),
@@ -137,6 +148,8 @@ export const LayoutState = z.union([
     grid: '1',
     sync: DEFAULT_SYNC,
     watchlist: v1.watchlist,
+    watchlists: [],
+    activeWatchlist: '',
     drawings: v1.drawings,
     drawingStyle: v1.drawingStyle,
     magnet: v1.magnet,
