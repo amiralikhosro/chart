@@ -223,6 +223,8 @@ export interface ChartCore {
   /** Every selected drawing (Shift-click / Shift-drag box / select all), primary first. */
   selectedDrawings(): string[];
   selectAllDrawings(): void;
+  /** Select these drawings, the first being the primary (Objects panel selections). */
+  setSelectedDrawings(ids: readonly string[]): void;
   /** Delete the selected drawings (locked ones stay), as one change. */
   deleteSelectedDrawings(): void;
   setDrawingStyle(style: DrawingStyle): void;

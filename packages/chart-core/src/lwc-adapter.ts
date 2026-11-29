@@ -528,6 +528,10 @@ export class LwcChart implements ChartCore {
     return this.drawings.selectedIds();
   }
 
+  setSelectedDrawings(ids: readonly string[]): void {
+    this.drawings.selectIds(ids);
+  }
+
   selectAllDrawings(): void {
     this.drawings.selectAll();
   }

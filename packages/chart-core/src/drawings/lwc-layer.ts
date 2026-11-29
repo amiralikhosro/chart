@@ -403,6 +403,11 @@ export class DrawingLayer extends PluginBase {
     return this.selected ? [this.selected, ...this.extra] : [];
   }
 
+  /** Select these drawings (the first is the primary), e.g. from the drawing list. */
+  selectIds(ids: readonly string[]): void {
+    this.setSelection(ids.filter((id) => this.drawings.some((d) => d.id === id)));
+  }
+
   /** Select every visible drawing (Ctrl/⌘+A). */
   selectAll(): void {
     const ids = this.drawings.filter((d) => this.shown(d)).map((d) => d.id);

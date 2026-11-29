@@ -1,8 +1,10 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState, type MouseEvent } from 'react';
 import { TOOLS, type Drawing, type DrawingPatch, type ToolId } from '@repo/chart-core';
 import { autoPrecision, formatPrice } from '@/lib/format';
+import { patchDrawings, removeDrawings } from '@/lib/drawing-actions';
+import { nextSelection } from '@/lib/object-selection';
 import { useWorkspace } from '@/lib/store';
 import { ToolIcon } from './tool-icons';
 
@@ -26,6 +28,9 @@ export function ObjectTree() {
   const ticker = useWorkspace((s) => s.ticker);
   const list = useWorkspace((s) => s.drawings[ticker]) ?? [];
   const selected = useWorkspace((s) => s.selectedDrawing);
+  const selectedIds = useWorkspace((s) => s.selectedDrawings);
+  const anchor = useRef<string | null>(null);
+  const [moveTo, setMoveTo] = useState<string | null>(null); // new group name being typed
   const [confirm, setConfirm] = useState<string | null>(null); // 'all' or a group name
   const [renaming, setRenaming] = useState<{ kind: 'drawing' | 'group'; key: string } | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
@@ -48,6 +53,25 @@ export function ObjectTree() {
     { group: null, items: list.filter((d) => !d.group).reverse() },
   ].filter((s) => s.items.length > 0);
   const selectedDrawing = list.find((d) => d.id === selected);
+  // Rows in the order they are shown (folded groups hide theirs): Shift-click ranges.
+  const order = sections.flatMap((s) =>
+    s.group !== null && collapsed.has(s.group) ? [] : s.items.map((d) => d.id),
+  );
+  const onRowClick = (id: string, e: MouseEvent) => {
+    const next = nextSelection(order, selectedIds, anchor.current, id, {
+      shift: e.shiftKey,
+      toggle: e.ctrlKey || e.metaKey,
+    });
+    anchor.current = next.anchor;
+    chart?.setSelectedDrawings(next.ids);
+  };
+  const picked = list.filter((d) => selectedIds.includes(d.id));
+  const many = picked.length > 1;
+  const bulk = (p: (d: Drawing) => Partial<Drawing>) =>
+    patchDrawings(
+      picked.map((d) => d.id),
+      p,
+    );
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -105,7 +129,7 @@ export function ObjectTree() {
               disabled={!selectedDrawing}
               title={
                 selectedDrawing
-                  ? 'Put the selected drawing in a new group'
+                  ? 'Put the selected drawings in a new group'
                   : 'Select a drawing first'
               }
               onClick={() => setNewGroup('')}
@@ -119,7 +143,7 @@ export function ObjectTree() {
               onSubmit={(e) => {
                 e.preventDefault();
                 const name = newGroup.trim().slice(0, 40);
-                if (name && selectedDrawing) patch([selectedDrawing.id], { group: name });
+                if (name && picked.length) bulk(() => ({ group: name }));
                 setNewGroup(null);
               }}
             >
@@ -141,6 +165,88 @@ export function ObjectTree() {
         </div>
       )}
 
+      {many && (
+        <div
+          role="toolbar"
+          aria-label="Selected drawings"
+          className="flex flex-wrap items-center gap-1 border-b border-border bg-accent/10 px-2 py-1 text-xs"
+        >
+          <span className="font-medium" data-testid="objects-selection">
+            {picked.length} selected
+          </span>
+          <span className="ml-auto" />
+          <button type="button" className={textBtn} onClick={() => bulk(() => ({ hidden: true }))}>
+            Hide
+          </button>
+          <button type="button" className={textBtn} onClick={() => bulk(() => ({ hidden: false }))}>
+            Show
+          </button>
+          <button
+            type="button"
+            className={textBtn}
+            onClick={() => {
+              const lock = !picked.every((d) => d.locked);
+              bulk(() => ({ locked: lock }));
+            }}
+          >
+            {picked.every((d) => d.locked) ? 'Unlock' : 'Lock'}
+          </button>
+          {moveTo === null ? (
+            <select
+              aria-label="Move selected to group"
+              value=""
+              onChange={(e) => {
+                const v = e.target.value;
+                if (v === '\u0000new') setMoveTo('');
+                else bulk(() => ({ group: v === '\u0000none' ? undefined : v }));
+              }}
+              className="h-6 rounded border border-border bg-surface px-1"
+            >
+              <option value="" disabled>
+                Move to group…
+              </option>
+              {groups.map((g) => (
+                <option key={g} value={g}>
+                  {g}
+                </option>
+              ))}
+              <option value={'\u0000new'}>New group…</option>
+              <option value={'\u0000none'}>No group</option>
+            </select>
+          ) : (
+            <form
+              className="flex items-center gap-1"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const name = moveTo.trim().slice(0, 40);
+                if (name) bulk(() => ({ group: name }));
+                setMoveTo(null);
+              }}
+            >
+              <input
+                autoFocus
+                aria-label="New group for selected"
+                value={moveTo}
+                maxLength={40}
+                onChange={(e) => setMoveTo(e.target.value)}
+                onKeyDown={(e) => e.key === 'Escape' && setMoveTo(null)}
+                className="h-6 w-28 rounded border border-border bg-bg px-1.5 outline-none focus:border-accent"
+              />
+              <button type="submit" className={textBtn}>
+                Move
+              </button>
+            </form>
+          )}
+          <button
+            type="button"
+            className={`${textBtn} hover:text-down`}
+            onClick={() => removeDrawings(picked.map((d) => d.id))}
+          >
+            Delete
+          </button>
+        </div>
+      )}
+
       {list.length === 0 ? (
         <p className="px-3 py-6 text-center text-sm text-fg-muted">
           No drawings on {ticker.split(':')[1] ?? ticker}. Pick a tool on the left toolbar.
@@ -157,11 +263,11 @@ export function ObjectTree() {
               <DrawingRow
                 key={d.id}
                 d={d}
-                selected={d.id === selected}
+                selected={selectedIds.includes(d.id)}
                 groups={groups}
                 renaming={renaming?.kind === 'drawing' && renaming.key === d.id}
                 onRename={(start) => setRenaming(start ? { kind: 'drawing', key: d.id } : null)}
-                onSelect={() => chart?.selectDrawing(d.id)}
+                onSelect={(e) => onRowClick(d.id, e)}
                 onPatch={(p) => patch([d.id], p)}
                 onDelete={() => remove([d.id])}
               />
@@ -269,7 +375,7 @@ function DrawingRow(props: {
   groups: string[];
   renaming: boolean;
   onRename: (start: boolean) => void;
-  onSelect: () => void;
+  onSelect: (e: MouseEvent) => void;
   onPatch: (p: DrawingPatch) => void;
   onDelete: () => void;
 }) {
@@ -299,8 +405,8 @@ function DrawingRow(props: {
           type="button"
           onClick={props.onSelect}
           onDoubleClick={() => props.onRename(true)}
-          disabled={d.hidden}
-          title="Click to select · double-click to rename"
+          aria-pressed={props.selected}
+          title="Click to select · Shift-click a range · Ctrl/⌘-click to add · double-click to rename"
           className={`min-w-0 flex-1 truncate text-left ${d.hidden ? 'text-fg-muted line-through' : ''}`}
         >
           {name}

@@ -104,3 +104,9 @@ export function stepDrawingHistory(direction: 'undo' | 'redo'): boolean {
   s.setDrawings(s.ticker, list);
   return true;
 }
+
+/** Delete these drawings (locked ones too: the user picked them in the list), one undo step. */
+export function removeDrawings(ids: readonly string[]) {
+  const set = new Set(ids);
+  apply(current().filter((d) => !set.has(d.id)));
+}

@@ -804,6 +804,70 @@ test('rectangle edge/corner resize, Ctrl+drag duplicate, text alignment, log Fib
   expect(errors).toEqual([]);
 });
 
+test('Objects panel: Shift-click range, Ctrl-click toggle, bulk hide/group/delete', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await mockBackend(page);
+  await page.goto('/');
+  await expect(page.getByTestId('legend')).toContainText(/O\s*\d/);
+  type Stored = { id: string; hidden?: boolean; group?: string };
+  const stored = () =>
+    page.evaluate(
+      () =>
+        (JSON.parse(localStorage.getItem('workspace:v1') ?? '{}').state?.drawings?.[
+          'BINANCE:BTCUSDT'
+        ] ?? []) as Stored[],
+    );
+  const box = (await page.getByTestId('chart').boundingBox())!;
+  for (const fy of [0.15, 0.3, 0.45, 0.6, 0.75]) {
+    await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * fy, { button: 'right' });
+    await page.getByRole('menuitem', { name: /Horizontal line at/ }).click();
+  }
+  await expect.poll(async () => (await stored()).length).toBe(5);
+
+  await page.getByRole('tab', { name: 'Objects' }).click();
+  const rows = page
+    .getByRole('list', { name: 'Drawings' })
+    .getByRole('button', { name: /^Horizontal line ·/ });
+  const count = page.getByTestId('objects-selection');
+
+  // Click the first row, Shift-click the fourth: rows 1-4 selected.
+  await rows.nth(0).click();
+  await rows.nth(3).click({ modifiers: ['Shift'] });
+  await expect(count).toHaveText('4 selected');
+  // Ctrl-click toggles one out and back in.
+  await rows.nth(1).click({ modifiers: ['Control'] });
+  await expect(count).toHaveText('3 selected');
+  await rows.nth(1).click({ modifiers: ['Control'] });
+  await expect(count).toHaveText('4 selected');
+  // Ctrl-click moved the range anchor to row 2 (as in desktop file lists): Shift-click
+  // row 3 selects rows 2-3.
+  await rows.nth(2).click({ modifiers: ['Shift'] });
+  await expect(count).toHaveText('2 selected');
+
+  // Bulk: hide, move to a new group, delete (one undo step brings them back).
+  const bar = page.getByRole('toolbar', { name: 'Selected drawings' });
+  await bar.getByRole('button', { name: 'Hide' }).click();
+  await expect.poll(async () => (await stored()).filter((d) => d.hidden).length).toBe(2);
+  await bar.getByRole('button', { name: 'Show' }).click();
+  await expect.poll(async () => (await stored()).filter((d) => d.hidden).length).toBe(0);
+  await bar.getByLabel('Move selected to group').selectOption({ label: 'New group…' });
+  await bar.getByLabel('New group for selected').fill('Levels');
+  await bar.getByRole('button', { name: 'Move' }).click();
+  await expect
+    .poll(async () => (await stored()).filter((d) => d.group === 'Levels').length)
+    .toBe(2);
+  await expect(page.getByRole('listitem', { name: 'Group Levels' })).toBeVisible();
+  await bar.getByRole('button', { name: 'Delete' }).click();
+  await expect.poll(async () => (await stored()).length).toBe(3);
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => (await stored()).length).toBe(5);
+
+  expect(errors).toEqual([]);
+});
+
 test('more drawing tools: pitchfork, brush, callout text, drawing list and hide-all', async ({
   page,
 }) => {
