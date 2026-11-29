@@ -29,6 +29,10 @@ Target is TA-Lib compatibility unless noted:
            top row includes the top edge). POC = the row with most volume (lowest index on
            ties). Value area: start at POC, repeatedly add the neighbouring row (above or
            below) with more volume (above on ties) until >= 70% of the total.
+  SESSIONS Session occurrence id per bar comes from the caller (here: the UTC day number for
+           bars from 08:00 to 15:59 UTC, else -1). Each run of equal ids >= 0 gives start/end
+           index, open of the first bar, max high, min low, close of the last bar, and the mean
+           typical price (H+L+C)/3 of its bars.
   HA       Heikin Ashi: close=(O+H+L+C)/4; open[0]=(O0+C0)/2, open[i]=(open[i-1]+close[i-1])/2;
            high=max(H, open, close); low=min(L, open, close).
   BRICKS   Time-independent charts. Each output bar has the time of the source bar that
@@ -385,6 +389,36 @@ def range_bars(o, h, l, c, v, rng):
     return out
 
 
+def session_ids(t):
+    return [ti // 86_400 if 8 <= (ti % 86_400) // 3_600 < 16 else -1 for ti in t]
+
+
+def session_ranges(o, h, l, c, ids):
+    out = []
+    i = 0
+    while i < len(ids):
+        if ids[i] < 0:
+            i += 1
+            continue
+        start, sid = i, ids[i]
+        while i < len(ids) and ids[i] == sid:
+            i += 1
+        end = i - 1
+        bars = range(start, end + 1)
+        out.append(
+            [
+                float(start),
+                float(end),
+                o[start],
+                max(h[k] for k in bars),
+                min(l[k] for k in bars),
+                c[end],
+                sum((h[k] + l[k] + c[k]) / 3.0 for k in bars) / len(bars),
+            ]
+        )
+    return out
+
+
 def write(name, cols):
     with open(os.path.join(HERE, f"{name}.csv"), "w", newline="") as f:
         w = csv.writer(f)
@@ -413,6 +447,11 @@ if __name__ == "__main__":
     lo_, hi_, prof, poc, va_lo, va_hi = volume_profile(h, l, v, 24)
     write("vprofile_24", {"rows": prof})
     write("vprofile_24_meta", {"v": [lo_, hi_, float(poc), float(va_lo), float(va_hi)]})
+    sids = session_ids(t)
+    write("sessions_ids", {"id": [float(x) for x in sids]})
+    rng = session_ranges(o, h, l, c, sids)
+    keys = ["start", "end", "open", "high", "low", "close", "average"]
+    write("sessions", {k: [r[j] for r in rng] for j, k in enumerate(keys)})
     ho, hh, hl, hc = heikin_ashi(o, h, l, c)
     write("heikin_ashi", {"open": ho, "high": hh, "low": hl, "close": hc})
     write("renko_1", as_cols(t, renko(c, v, 1.0)))

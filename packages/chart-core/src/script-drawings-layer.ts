@@ -68,7 +68,8 @@ export class ScriptDrawingsLayer extends PluginBase {
     };
     for (const l of lines) if (inView(l.t1, l.t2)) take(l.p1, l.p2);
     for (const l of labels) if (inView(l.t)) take(l.p);
-    for (const b of boxes) if (inView(b.t1, b.t2)) take(b.top, b.bottom);
+    for (const b of boxes)
+      if ((b.span ?? 'price') === 'price' && inView(b.t1, b.t2)) take(b.top, b.bottom);
     return Number.isFinite(lo) ? { priceRange: { minValue: lo, maxValue: hi } } : null;
   }
 
@@ -88,17 +89,37 @@ export class ScriptDrawingsLayer extends PluginBase {
 
     target.useMediaCoordinateSpace(({ context: ctx }) => {
       ctx.save();
+      const STRIP = 5;
       for (const b of boxes) {
-        const a = pt(b.t1, b.top);
-        const c = pt(b.t2, b.bottom);
-        if (!a || !c) continue;
+        const span = b.span ?? 'price';
+        const x1 = this.timeToX(b.t1);
+        const x2 = this.timeToX(b.t2);
+        if (x1 === null || x2 === null) continue;
+        let y1: number | null;
+        let y2: number | null;
+        if (span === 'pane') {
+          y1 = 0;
+          y2 = height;
+        } else if (span === 'strip') {
+          y2 = height - 2 - (b.row ?? 0) * (STRIP + 2);
+          y1 = y2 - STRIP;
+        } else {
+          y1 = series.priceToCoordinate(b.top);
+          y2 = series.priceToCoordinate(b.bottom);
+        }
+        if (y1 === null || y2 === null) continue;
+        const left = Math.min(x1, x2);
+        const top = Math.min(y1, y2);
+        const w = Math.max(1, Math.abs(x2 - x1));
+        const h = Math.abs(y2 - y1);
         ctx.fillStyle = b.color;
-        ctx.fillRect(
-          Math.min(a.x, c.x),
-          Math.min(a.y, c.y),
-          Math.abs(c.x - a.x),
-          Math.abs(c.y - a.y),
-        );
+        ctx.fillRect(left, top, w, h);
+        if (b.border) {
+          ctx.strokeStyle = b.border;
+          ctx.lineWidth = 1;
+          ctx.setLineDash([]);
+          ctx.strokeRect(left + 0.5, top + 0.5, w - 1, h - 1);
+        }
       }
       for (const l of lines) {
         const a = pt(l.t1, l.p1);

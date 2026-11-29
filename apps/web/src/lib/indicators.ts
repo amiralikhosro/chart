@@ -1,6 +1,7 @@
-import type { StudyLine, StudySpec } from '@repo/chart-core';
+import type { ScriptDrawings, StudyLine, StudySpec } from '@repo/chart-core';
 import type { Bar, Interval } from '@repo/types';
 import type { Engine } from './engine';
+import { DEFAULT_SESSIONS, sessionIds } from './sessions';
 
 /** Bars as columns, built once per data change and shared by every indicator. */
 export interface Columns {
@@ -68,6 +69,8 @@ export interface IndicatorDef {
   params: ParamSpec[];
   /** Not meaningful on daily+ bars (VWAP resets each UTC day). */
   intradayOnly?: boolean;
+  /** Many settings (sessions): the legend shows the name only. */
+  hideParams?: boolean;
   /** Rendered by the chart's volume-profile layer from the visible bars, not as series. */
   profile?: boolean;
   compute(
@@ -77,6 +80,59 @@ export interface IndicatorDef {
     pricePrecision: number,
     params: Params,
   ): Omit<StudySpec, 'id' | 'pane'>;
+}
+
+/** Market sessions as boxes / zones / timeline strips, with names and average lines. */
+function sessionDrawings(e: Engine, c: Columns, params: Params): ScriptDrawings {
+  const out: ScriptDrawings = { lines: [], labels: [], boxes: [] };
+  const mode = params.mode ?? 0;
+  const span = mode === 1 ? 'pane' : mode === 2 ? 'strip' : 'price';
+  const alpha = (hex: string, a: number) =>
+    `${hex}${Math.round(Math.min(1, Math.max(0, a)) * 255)
+      .toString(16)
+      .padStart(2, '0')}`;
+  const opacity = (params.opacity ?? 12) / 100;
+  DEFAULT_SESSIONS.forEach((s, row) => {
+    if (!params[s.key]) return;
+    const ids = sessionIds(c.time, {
+      zone: s.zone,
+      start: params[`${s.key}Start`] ?? s.start,
+      end: params[`${s.key}End`] ?? s.end,
+    });
+    const flat = e.session_ranges(c.open, c.high, c.low, c.close, ids);
+    for (let k = 0; k + 6 < flat.length; k += 7) {
+      const t1 = c.time[flat[k]!]!;
+      const t2 = c.time[flat[k + 1]!]!;
+      const high = flat[k + 3]!;
+      const low = flat[k + 4]!;
+      out.boxes.push({
+        t1,
+        t2,
+        top: high,
+        bottom: low,
+        color: alpha(s.color, span === 'strip' ? 0.85 : opacity),
+        border: span === 'price' ? alpha(s.color, 0.7) : undefined,
+        span,
+        row,
+      });
+      if (params.labels && span !== 'strip')
+        out.labels.push({ t: t1, p: high, text: s.name, color: s.color, position: 'above' });
+      if (params.average) {
+        const avg = flat[k + 6]!;
+        out.lines.push({
+          t1,
+          p1: avg,
+          t2,
+          p2: avg,
+          color: s.color,
+          width: 1,
+          style: 'dashed',
+          extend: 'none',
+        });
+      }
+    }
+  });
+  return out;
 }
 
 const DAILY: Interval[] = ['1D', '1W', '1M'];
@@ -98,8 +154,9 @@ export function resolveParams(d: IndicatorDef, params: Partial<Params> = {}): Pa
 
 /** "Relative Strength Index (14)", "Bollinger Bands (20, 2)". */
 export function instanceLabel(d: IndicatorDef, params: Params, short = false): string {
-  const values = d.params.map((s) => params[s.key] ?? s.default);
   const base = short ? d.short : d.name;
+  if (d.hideParams) return base;
+  const values = d.params.map((s) => params[s.key] ?? s.default);
   return values.length ? `${base} ${short ? values.join(' ') : `(${values.join(', ')})`}` : base;
 }
 
@@ -211,6 +268,42 @@ export const INDICATORS: IndicatorDef[] = [
     compute: (e, c, p, prec) => ({
       precision: prec,
       lines: [line('v', p.study[2]!, e.vwap(c.time, c.high, c.low, c.close, c.volume), 2)],
+    }),
+  },
+  {
+    id: 'sessions',
+    name: 'Market Sessions',
+    short: 'Sessions',
+    pane: 'overlay',
+    hideParams: true,
+    intradayOnly: true,
+    params: [
+      { key: 'mode', label: 'Display: 0 boxes, 1 zones, 2 timeline', default: 0, min: 0, max: 2 },
+      ...DEFAULT_SESSIONS.flatMap((s) => [
+        { key: s.key, label: `${s.name} (1 on, 0 off)`, default: 1, min: 0, max: 1 },
+        {
+          key: `${s.key}Start`,
+          label: `${s.name} start (HHMM ${s.zone})`,
+          default: s.start,
+          min: 0,
+          max: 2359,
+        },
+        {
+          key: `${s.key}End`,
+          label: `${s.name} end (HHMM ${s.zone})`,
+          default: s.end,
+          min: 0,
+          max: 2359,
+        },
+      ]),
+      { key: 'opacity', label: 'Fill opacity %', default: 12, min: 2, max: 60 },
+      { key: 'labels', label: 'Session names (1 on, 0 off)', default: 1, min: 0, max: 1 },
+      { key: 'average', label: 'Average price line (1 on, 0 off)', default: 0, min: 0, max: 1 },
+    ],
+    compute: (e, c, _p, prec, params) => ({
+      precision: prec,
+      lines: [],
+      drawings: sessionDrawings(e, c, params),
     }),
   },
   {

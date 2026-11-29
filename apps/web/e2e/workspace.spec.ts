@@ -915,6 +915,33 @@ test('fixed range volume profile: draw, resize from an edge, settings', async ({
   expect(errors).toEqual([]);
 });
 
+test('market sessions indicator on an intraday chart', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  await mockBackend(page);
+  await page.goto('/');
+  await expect(page.getByTestId('legend')).toContainText(/O\s*\d/);
+  await page.getByRole('button', { name: 'Indicators' }).click();
+  await page
+    .getByRole('dialog', { name: 'Indicators' })
+    .getByRole('button', { name: /^Market Sessions/ })
+    .click();
+  await page.keyboard.press('Escape');
+  // Legend chip shows the name only (its many settings are in the dialog).
+  await expect(page.getByRole('button', { name: 'Remove Market Sessions' })).toBeVisible();
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        (
+          JSON.parse(localStorage.getItem('workspace:v1') ?? '{}').state?.charts?.[0]?.studies ?? []
+        ).map((s: { type: string }) => s.type),
+      ),
+    )
+    .toContain('sessions');
+  expect(errors).toEqual([]);
+});
+
 test('more drawing tools: pitchfork, brush, callout text, drawing list and hide-all', async ({
   page,
 }) => {

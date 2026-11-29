@@ -146,7 +146,21 @@ export interface ScriptDrawings {
     color: string;
     position: 'above' | 'below' | 'center';
   }[];
-  boxes: { t1: number; top: number; t2: number; bottom: number; color: string }[];
+  boxes: {
+    t1: number;
+    top: number;
+    t2: number;
+    bottom: number;
+    color: string;
+    /** Outline color (none when absent). */
+    border?: string;
+    /**
+     * Vertical extent: its prices (default), the whole pane (zones), or a thin strip at the
+     * bottom of the pane, stacked by `row` (timelines). Only `price` boxes autoscale.
+     */
+    span?: 'price' | 'pane' | 'strip';
+    row?: number;
+  }[];
 }
 
 export interface StudySpec {

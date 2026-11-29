@@ -208,3 +208,24 @@ fn range_bars() {
     let b = ec::range_bars(&x.time, &x.open, &x.high, &x.low, &x.close, &x.volume, 1.5).unwrap();
     assert_bricks("range", &b, &fixture!("range_15"));
 }
+
+#[test]
+fn sessions() {
+    let x = input();
+    #[allow(clippy::cast_possible_truncation)]
+    let ids: Vec<i64> = fixture!("sessions_ids")[0]
+        .iter()
+        .map(|&v| v as i64)
+        .collect();
+    let r = ec::session_ranges(&x.open, &x.high, &x.low, &x.close, &ids).unwrap();
+    let f = fixture!("sessions");
+    #[allow(clippy::cast_precision_loss)]
+    let col = |k: fn(&ec::SessionRange) -> f64| r.iter().map(k).collect::<Vec<f64>>();
+    assert_close("sess.start", &col(|s| s.start as f64), &f[0]);
+    assert_close("sess.end", &col(|s| s.end as f64), &f[1]);
+    assert_close("sess.open", &col(|s| s.open), &f[2]);
+    assert_close("sess.high", &col(|s| s.high), &f[3]);
+    assert_close("sess.low", &col(|s| s.low), &f[4]);
+    assert_close("sess.close", &col(|s| s.close), &f[5]);
+    assert_close("sess.average", &col(|s| s.average), &f[6]);
+}

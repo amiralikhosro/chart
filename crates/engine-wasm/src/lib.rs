@@ -100,6 +100,39 @@ pub fn heikin_ashi(
     Ok(flat(&[&h.open, &h.high, &h.low, &h.close]))
 }
 
+/// Market session ranges, flattened 7 per session:
+/// `[start, end, open, high, low, close, average, ...]`. `ids[i]` is the session occurrence
+/// of bar `i` (negative = none), computed by the caller from its time-zone calendar.
+#[wasm_bindgen]
+pub fn session_ranges(
+    open: &[f64],
+    high: &[f64],
+    low: &[f64],
+    close: &[f64],
+    ids: &[f64],
+) -> Result<Vec<f64>, JsError> {
+    #[allow(clippy::cast_possible_truncation)]
+    let ids: Vec<i64> = ids
+        .iter()
+        .map(|&v| if v.is_finite() { v as i64 } else { -1 })
+        .collect();
+    let r = ec::session_ranges(open, high, low, close, &ids).map_err(|e| js(&e))?;
+    #[allow(clippy::cast_precision_loss)]
+    Ok(r.iter()
+        .flat_map(|s| {
+            [
+                s.start as f64,
+                s.end as f64,
+                s.open,
+                s.high,
+                s.low,
+                s.close,
+                s.average,
+            ]
+        })
+        .collect())
+}
+
 /// Volume profile, flattened: `[low, high, poc, valueAreaLow, valueAreaHigh, ...rows]`.
 #[wasm_bindgen]
 pub fn volume_profile(

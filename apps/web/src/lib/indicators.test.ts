@@ -48,12 +48,56 @@ describe('indicator registry (real WASM engine)', () => {
     const c = toColumns(bars);
     for (const def of INDICATORS.filter((d) => !d.profile)) {
       const spec = def.compute(wasm, c, palette, 2, resolveParams(def));
+      // Drawing-only indicators (sessions) draw boxes instead of plotting lines.
+      if (spec.drawings) continue;
       expect(spec.lines.length, def.id).toBeGreaterThan(0);
       for (const l of spec.lines) expect(l.values.length, `${def.id}.${l.id}`).toBe(bars.length);
       // Warm-up is NaN, the tail is defined.
       for (const l of spec.lines)
         expect(Number.isFinite(l.values[bars.length - 1]), `${def.id}.${l.id}`).toBe(true);
     }
+  });
+
+  it('market sessions: one box per session per day at local market hours', () => {
+    // Two UTC days of hourly bars in January (London = UTC, New York = UTC-5).
+    const t0 = Date.UTC(2026, 0, 12) / 1000;
+    const hourly: Bar[] = Array.from({ length: 48 }, (_, i) => ({
+      time: t0 + i * 3600,
+      open: 100 + i,
+      high: 101 + i,
+      low: 99 + i,
+      close: 100.5 + i,
+      volume: 1,
+    }));
+    const def = INDICATORS.find((d) => d.id === 'sessions')!;
+    const only = { sydney: 0, tokyo: 0, london: 1, newyork: 0 };
+    const spec = def.compute(wasm, toColumns(hourly), palette, 2, {
+      ...resolveParams(def),
+      ...only,
+    });
+    const boxes = spec.drawings!.boxes;
+    expect(boxes).toHaveLength(2);
+    // 08:00-16:30 London → bars 08:00..16:00 UTC: high of the 16:00 bar, low of the 08:00 bar.
+    expect(boxes[0]).toMatchObject({
+      t1: t0 + 8 * 3600,
+      t2: t0 + 16 * 3600,
+      top: 117,
+      bottom: 107,
+    });
+    expect(spec.drawings!.labels[0]).toMatchObject({ text: 'London', p: 117 });
+    // New York 09:30-16:00 EST = 14:30-21:00 UTC: hourly bars opening 15:00..20:00.
+    const ny = def.compute(wasm, toColumns(hourly), palette, 2, {
+      ...resolveParams(def),
+      ...only,
+      london: 0,
+      newyork: 1,
+      mode: 1,
+    });
+    expect(ny.drawings!.boxes[0]).toMatchObject({
+      t1: t0 + 15 * 3600,
+      t2: t0 + 20 * 3600,
+      span: 'pane',
+    });
   });
 
   it('fills defaults, clamps params and labels instances', () => {
