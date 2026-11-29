@@ -202,12 +202,42 @@ impl Rest {
         tokio::time::sleep_until(at).await;
     }
 
+    /// `GET` a path on the base URL, or an absolute `https://` URL (a venue whose
+    /// endpoints span hosts).
     pub async fn get(&self, path_and_query: &str) -> Result<String> {
-        let url = format!("{}{path_and_query}", self.base);
+        self.request(path_and_query, None).await
+    }
+
+    /// `POST` a JSON body (`LBank`'s V3 API: market data is POST and wants an `ex-timestamp`
+    /// header in nanoseconds).
+    pub async fn post_json(&self, path: &str, body: &str) -> Result<String> {
+        self.request(path, Some(body)).await
+    }
+
+    async fn request(&self, path_and_query: &str, body: Option<&str>) -> Result<String> {
+        let url = if path_and_query.starts_with("https://") {
+            path_and_query.to_owned()
+        } else {
+            format!("{}{path_and_query}", self.base)
+        };
+        let method = if body.is_some() { "POST" } else { "GET" };
         let _permit = self.permits.acquire().await?;
         for attempt in 0..5u32 {
             self.wait_turn().await;
-            let res = self.http.get(&url).send().await;
+            let req = match body {
+                Some(b) => {
+                    let ns = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| d.as_nanos());
+                    self.http
+                        .post(&url)
+                        .header("content-type", "application/json")
+                        .header("ex-timestamp", ns.to_string())
+                        .body(b.to_owned())
+                }
+                None => self.http.get(&url),
+            };
+            let res = req.send().await;
             match res {
                 Ok(r) if r.status().is_success() => {
                     let used = r
@@ -240,7 +270,7 @@ impl Rest {
                     tokio::time::sleep(Duration::from_secs(wait)).await;
                 }
                 Ok(r) => bail!(
-                    "GET {url} -> {}: {}",
+                    "{method} {url} -> {}: {}",
                     r.status(),
                     r.text().await.unwrap_or_default()
                 ),
@@ -251,7 +281,7 @@ impl Rest {
                 Err(e) => return Err(e.into()),
             }
         }
-        bail!("GET {url}: retries exhausted")
+        bail!("{method} {url}: retries exhausted")
     }
 
     pub async fn klines(&self, symbol: &str, interval: &str, start_ms: i64) -> Result<Vec<Bar>> {

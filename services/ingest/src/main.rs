@@ -47,7 +47,7 @@ async fn main() -> Result<()> {
 
     let venues: Vec<Venue> = env(
         "INGEST_VENUES",
-        "binance,lbank,bybit,okx,binance-perp,bybit-perp,okx-perp",
+        "binance,lbank,bybit,okx,binance-perp,bybit-perp,okx-perp,lbank-perp",
     )
     .split(',')
     .filter_map(|v| {
@@ -78,7 +78,11 @@ async fn main() -> Result<()> {
         {
             Ok(n) => tracing::info!(venue = venue.key(), tracked = n, "venue started"),
             Err(e) => {
-                tracing::error!(venue = venue.key(), error = %e, "venue failed to start");
+                tracing::error!(
+                    venue = venue.key(),
+                    error = format!("{e:#}"),
+                    "venue failed to start"
+                );
             }
         }
     }
@@ -98,14 +102,19 @@ async fn select_universe(
     tickers: &[(String, universe::Stats)],
 ) -> Result<Vec<(ingest::binance::SymbolMeta, Tier)>> {
     let (max_default, top_default) = venue.default_sizes();
+    // Unbounded defaults are `usize::MAX`: read sizes as usize, never through i64.
+    let parse = |k: &str| {
+        std::env::var(k)
+            .ok()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+    };
     let size = |key: &str, d: usize| {
-        let venue_key = format!("{key}_{}", venue.key());
         let fallback = if venue == Venue::Binance {
-            env_num(key, i64::try_from(d).unwrap_or(0))
+            parse(key).unwrap_or(d)
         } else {
-            i64::try_from(d).unwrap_or(0)
+            d
         };
-        usize::try_from(env_num(&venue_key, fallback)).unwrap_or(d)
+        parse(&format!("{key}_{}", venue.key())).unwrap_or(fallback)
     };
     let (max, top) = (
         size("INGEST_MAX_SYMBOLS", max_default),
@@ -186,9 +195,11 @@ async fn start_venue(
         tracing::info!(venue = venue.key(), dropped, "symbols left the universe");
     }
 
-    for (n, chunk) in instruments.chunks(venue.group_size()).enumerate() {
-        let (backfiller, done) =
-            Backfiller::new(rest.clone(), pool.clone(), chunk.to_vec(), day_days);
+    for (n, chunk) in deal(&instruments, venue.group_size())
+        .into_iter()
+        .enumerate()
+    {
+        let (backfiller, done) = Backfiller::new(rest.clone(), pool.clone(), chunk, day_days);
         let group = Group::new(
             format!("{}-{n}", venue.key().to_lowercase()),
             venue,
@@ -197,7 +208,12 @@ async fn start_venue(
             backfiller,
             done,
         );
-        tasks.spawn(group.run());
+        // Staggered: venues (LBank) refuse a burst of simultaneous TLS handshakes.
+        let delay = std::time::Duration::from_millis(300 * u64::try_from(n).unwrap_or(0));
+        tasks.spawn(async move {
+            tokio::time::sleep(delay).await;
+            group.run().await;
+        });
     }
     if venue == Venue::Binance {
         let ws_base = env("BINANCE_WS_URL", "wss://data-stream.binance.vision");
@@ -221,4 +237,41 @@ async fn start_venue(
         );
     }
     Ok(instruments.len())
+}
+
+/// Splits volume-ranked instruments into groups of at most `size`, dealt round-robin so every
+/// connection carries some liquid symbols: a group of only dead pairs can go quiet past the
+/// idle timeout on venues that never answer client pings (`LBank` spot).
+fn deal(instruments: &[Instrument], size: usize) -> Vec<Vec<Instrument>> {
+    let groups = instruments.len().div_ceil(size.max(1));
+    let mut out = vec![Vec::new(); groups];
+    for (i, inst) in instruments.iter().enumerate() {
+        out[i % groups].push(inst.clone());
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn groups_mix_liquid_and_quiet_symbols() {
+        let insts: Vec<Instrument> = (0..7)
+            .map(|i| Instrument {
+                id: i,
+                ticker: format!("X:S{i}"),
+                symbol: format!("S{i}"),
+                native: format!("S{i}"),
+                venue: Venue::Lbank,
+                minute_days: 7,
+            })
+            .collect();
+        let ids: Vec<Vec<i32>> = deal(&insts, 3)
+            .iter()
+            .map(|g| g.iter().map(|i| i.id).collect())
+            .collect();
+        assert_eq!(ids, vec![vec![0, 3, 6], vec![1, 4], vec![2, 5]]);
+        assert!(deal(&[], 50).is_empty());
+    }
 }

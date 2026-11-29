@@ -9,6 +9,9 @@
 //! Venue quirks worth knowing:
 //! - `LBank`'s daily bars and stream timestamps are in UTC+8 (its trading day); its stream
 //!   has no "closed" flag, so closes are inferred when the next bar starts (see live.rs).
+//! - `LBank` perpetuals use `LBank`'s V3 API (`openapi.lbank.com`): market data is `POST` with an
+//!   `ex-timestamp` header, klines page *backwards* from `startTime`, and the stream replays
+//!   recent closed bars on subscribe (dropped here; backfill covers them). Daily bars are UTC.
 //! - Bybit and OKX page klines newest-first inside a window; history is walked window by
 //!   window so gaps in illiquid markets never end a backfill early.
 
@@ -32,6 +35,8 @@ pub enum Venue {
     BybitPerp,
     /// OKX USDT-margined swaps.
     OkxPerp,
+    /// `LBank` USDT perpetuals (crypto, gold, silver, stocks), via its V3 API.
+    LbankPerp,
 }
 
 /// A parsed stream message.
@@ -50,7 +55,7 @@ pub enum WsMsg {
     Other,
 }
 
-pub const ALL: [Venue; 7] = [
+pub const ALL: [Venue; 8] = [
     Venue::Binance,
     Venue::Lbank,
     Venue::Bybit,
@@ -58,6 +63,7 @@ pub const ALL: [Venue; 7] = [
     Venue::BinancePerp,
     Venue::BybitPerp,
     Venue::OkxPerp,
+    Venue::LbankPerp,
 ];
 
 /// One perpetual's funding: rate per interval (0.0001 = 0.01%) and the next funding time.
@@ -129,6 +135,7 @@ impl Venue {
             "binance-perp" | "binance_perp" => Self::BinancePerp,
             "bybit-perp" | "bybit_perp" => Self::BybitPerp,
             "okx-perp" | "okx_perp" => Self::OkxPerp,
+            "lbank-perp" | "lbank_perp" => Self::LbankPerp,
             _ => return None,
         })
     }
@@ -137,7 +144,7 @@ impl Venue {
     pub fn exchange(self) -> &'static str {
         match self {
             Self::Binance | Self::BinancePerp => "BINANCE",
-            Self::Lbank => "LBANK",
+            Self::Lbank | Self::LbankPerp => "LBANK",
             Self::Bybit | Self::BybitPerp => "BYBIT",
             Self::Okx | Self::OkxPerp => "OKX",
         }
@@ -149,15 +156,20 @@ impl Venue {
             Self::BinancePerp => "BINANCE_PERP",
             Self::BybitPerp => "BYBIT_PERP",
             Self::OkxPerp => "OKX_PERP",
+            Self::LbankPerp => "LBANK_PERP",
             other => other.exchange(),
         }
     }
 
     pub fn is_perp(self) -> bool {
-        matches!(self, Self::BinancePerp | Self::BybitPerp | Self::OkxPerp)
+        matches!(
+            self,
+            Self::BinancePerp | Self::BybitPerp | Self::OkxPerp | Self::LbankPerp
+        )
     }
 
-    /// The spot venue on the same exchange (itself for spot venues).
+    /// The spot venue on the same exchange (itself for spot venues). `LBank` perps speak a
+    /// different API from `LBank` spot, so they stay themselves.
     fn spot(self) -> Self {
         match self {
             Self::BinancePerp => Self::Binance,
@@ -197,6 +209,7 @@ impl Venue {
             Self::Binance => env("BINANCE_REST_URL", "https://data-api.binance.vision"),
             Self::BinancePerp => env("BINANCE_FUTURES_REST_URL", "https://fapi.binance.com"),
             Self::Lbank => env("LBANK_REST_URL", "https://api.lbkex.com"),
+            Self::LbankPerp => env("LBANK_V3_REST_URL", "https://openapi.lbank.com"),
             Self::Bybit | Self::BybitPerp => env("BYBIT_REST_URL", "https://api.bybit.com"),
             Self::Okx | Self::OkxPerp => env("OKX_REST_URL", "https://www.okx.com"),
         }
@@ -210,6 +223,10 @@ impl Venue {
             // connection but sends nothing).
             Self::BinancePerp => env("BINANCE_FUTURES_WS_URL", "wss://fstream.binance.com/market"),
             Self::Lbank => env("LBANK_WS_URL", "wss://www.lbkex.net/ws/V2/"),
+            Self::LbankPerp => env(
+                "LBANK_V3_WS_URL",
+                "wss://openapi.lbank.com/wss/openapi/public",
+            ),
             Self::Bybit => env("BYBIT_WS_URL", "wss://stream.bybit.com/v5/public/spot"),
             Self::BybitPerp => env(
                 "BYBIT_LINEAR_WS_URL",
@@ -223,27 +240,29 @@ impl Venue {
     /// (Binance is paced by its request-weight header instead).
     pub fn pace(self) -> std::time::Duration {
         std::time::Duration::from_millis(match self.spot() {
-            Self::Lbank => 80, // 200 requests / 10 s
-            Self::Bybit => 60, // 600 requests / 5 s per IP, kept well below
+            Self::Lbank => 80,      // 200 requests / 10 s
+            Self::LbankPerp => 120, // V3: 10 requests / s per IP
+            Self::Bybit => 60,      // 600 requests / 5 s per IP, kept well below
             // History candles: 20 requests / 2 s per IP, shared by OKX spot and swaps.
             Self::Okx => 250,
             _ => 0, // Binance: paced by its request-weight header
         })
     }
 
-    /// Default universe size and top-tier size (deeper 1m history).
+    /// Default universe size and top-tier size (deeper 1m history). `LBank` tracks every
+    /// eligible pair (its long tail, gold and stock perps are why it is here).
     pub fn default_sizes(self) -> (usize, usize) {
-        if self == Self::Binance {
-            (300, 50)
-        } else {
-            (100, 20)
+        match self {
+            Self::Binance => (300, 50),
+            Self::Lbank | Self::LbankPerp => (usize::MAX, 20),
+            _ => (100, 20),
         }
     }
 
     /// Symbols per WebSocket connection.
     pub fn group_size(self) -> usize {
         match self.spot() {
-            Self::Lbank | Self::Bybit => 50,
+            Self::Lbank | Self::Bybit | Self::LbankPerp => 50,
             _ => 100,
         }
     }
@@ -323,6 +342,16 @@ impl Venue {
             Self::OkxPerp => okx_swaps(&serde_json::from_str(
                 &rest.get("/api/v5/public/instruments?instType=SWAP").await?,
             )?)?,
+            // V3 has no public instruments list yet; the contract API's has the tick sizes.
+            Self::LbankPerp => lbank_perps(&serde_json::from_str(
+                &rest
+                    .get(&format!(
+                        "{}/cfd/openApi/v1/pub/instrument?productGroup=SwapU",
+                        std::env::var("LBANK_PERP_REST_URL")
+                            .unwrap_or_else(|_| "https://lbkperp.lbank.com".into())
+                    ))
+                    .await?,
+            )?)?,
         })
     }
 
@@ -334,6 +363,10 @@ impl Venue {
                 // Same row shape as spot's /api/v3/ticker/24hr.
                 let rows = universe::parse_tickers(&rest.get("/fapi/v1/ticker/24hr").await?)?;
                 return Ok(rows.into_iter().map(|(s, st)| (s + ".P", st)).collect());
+            }
+            Self::LbankPerp => {
+                let rows = lbank_v3_list(&rest.post_json(LBANK_TICKERS, LBANK_LINEAR).await?)?;
+                return Ok(rows.iter().filter_map(|r| self.ticker_row(r)).collect());
             }
             _ => {}
         }
@@ -410,6 +443,17 @@ impl Venue {
                     },
                 ))
             }
+            Self::LbankPerp => Some((
+                format!("{}.P", r["s"].as_str()?),
+                Stats {
+                    price: num(&r["c"])?,
+                    open: num(&r["o"])?,
+                    high: num(&r["h"])?,
+                    low: num(&r["l"])?,
+                    volume: num(&r["v"])?,
+                    quote_volume: num(&r["u"])?,
+                },
+            )),
             Self::Binance | Self::BinancePerp => None,
         }
     }
@@ -417,6 +461,10 @@ impl Venue {
     /// Funding rates of every perpetual, keyed by our symbol (`BTCUSDT.P`). Spot venues have
     /// none; OKX publishes funding per instrument only, so it is left out here.
     pub async fn funding(self, rest: &Rest) -> Result<Vec<(String, Funding)>> {
+        if self == Self::LbankPerp {
+            let rows = lbank_v3_list(&rest.post_json(LBANK_TICKERS, LBANK_LINEAR).await?)?;
+            return Ok(rows.iter().filter_map(|r| self.funding_row(r)).collect());
+        }
         let (path, list) = match self {
             Self::BinancePerp => ("/fapi/v1/premiumIndex", ""),
             Self::BybitPerp => ("/v5/market/tickers?category=linear", "/result/list"),
@@ -433,12 +481,13 @@ impl Venue {
     }
 
     fn funding_row(self, r: &Value) -> Option<(String, Funding)> {
-        let (rate, next) = match self {
-            Self::BinancePerp => (&r["lastFundingRate"], &r["nextFundingTime"]),
-            _ => (&r["fundingRate"], &r["nextFundingTime"]),
+        let (sym, rate, next) = match self {
+            Self::BinancePerp => (&r["symbol"], &r["lastFundingRate"], &r["nextFundingTime"]),
+            Self::LbankPerp => (&r["s"], &r["f"], &r["n"]),
+            _ => (&r["symbol"], &r["fundingRate"], &r["nextFundingTime"]),
         };
         Some((
-            format!("{}.P", r["symbol"].as_str()?),
+            format!("{}.P", sym.as_str()?),
             Funding {
                 rate: num(rate)?,
                 next_ms: int(next).filter(|&t| t > 0),
@@ -524,6 +573,7 @@ impl Venue {
                 bars.reverse();
                 Ok((bars, (end < now_ms()).then_some(end + 1)))
             }
+            Self::LbankPerp => lbank_perp_klines(rest, native, minute, start_ms, step).await,
             Self::Okx | Self::OkxPerp => {
                 let end = start_ms + 100 * step;
                 let bar = if minute { "1m" } else { "1Dutc" };
@@ -586,20 +636,40 @@ impl Venue {
                     format!(r#"{{"op":"subscribe","args":[{}]}}"#, args.join(","))
                 })
                 .collect(),
+            Self::LbankPerp => natives
+                // 10 pair-topics per message at most (more is answered with `{}` and
+                // nothing subscribes); many messages per connection are fine.
+                .chunks(5)
+                .map(|c| {
+                    let pairs = c.iter().map(|s| format!("\"{s}\"")).collect::<Vec<_>>().join(",");
+                    let topics = ["1m", "1d"]
+                        .map(|pd| format!(r#"{{"t":"kline","ch":"linear","p":{{"pairs":[{pairs}],"pd":"{pd}"}}}}"#))
+                        .join(",");
+                    format!(r#"{{"op":"sub","ts":{},"tid":"kline","tps":[{topics}]}}"#, now_ms())
+                })
+                .collect(),
             _ => Vec::new(), // Binance subscribes through the URL
         }
     }
 
+    /// Reconnect when a stream sends nothing for this long. `LBank` spot pushes klines only on
+    /// trades and never answers pings, so its long tail can be silent for over a minute.
+    pub fn idle_timeout(self) -> std::time::Duration {
+        std::time::Duration::from_secs(if self == Self::Lbank { 300 } else { 60 })
+    }
+
     /// Client keepalive to send every ~20 s, if the venue wants one.
-    pub fn heartbeat(self) -> Option<&'static str> {
-        match self.spot() {
-            Self::Bybit => Some(r#"{"op":"ping"}"#),
-            Self::Okx => Some("ping"),
+    pub fn heartbeat(self) -> Option<String> {
+        Some(match self.spot() {
+            Self::Bybit => r#"{"op":"ping"}"#.into(),
+            Self::Okx => "ping".into(),
             // Without client pings LBank's stream goes quiet and is dropped every minute or
             // two (each drop costs a reset, a backfill pass and a reseed).
-            Self::Lbank => Some(r#"{"action":"ping","ping":"keepalive"}"#),
-            _ => None,
-        }
+            Self::Lbank => r#"{"action":"ping","ping":"keepalive"}"#.into(),
+            // V3 rejects a ping without its timestamp.
+            Self::LbankPerp => format!(r#"{{"op":"ping","ts":{}}}"#, now_ms()),
+            _ => return None,
+        })
     }
 
     pub fn parse_ws(self, text: &str) -> WsMsg {
@@ -690,6 +760,7 @@ impl Venue {
                     closed: row[8] == "1",
                 })
             }
+            Self::LbankPerp => lbank_perp_ws(v),
             _ => None,
         }
     }
@@ -702,7 +773,12 @@ fn binance_perps(v: &Value) -> Result<Vec<SymbolMeta>> {
         .context("binance futures exchangeInfo")?
         .iter()
         .filter(|s| {
-            s["contractType"] == "PERPETUAL" && s["status"] == "TRADING" && s["quoteAsset"] == QUOTE
+            // TradFi perps (gold `XAUUSDT`, silver, stocks) have their own contract type.
+            matches!(
+                s["contractType"].as_str(),
+                Some("PERPETUAL" | "TRADIFI_PERPETUAL")
+            ) && s["status"] == "TRADING"
+                && s["quoteAsset"] == QUOTE
         })
         .filter_map(|s| {
             let tick = s["filters"]
@@ -733,6 +809,114 @@ fn okx_swaps(v: &Value) -> Result<Vec<SymbolMeta>> {
             let base = inst.strip_suffix("-USDT-SWAP")?;
             let tick = i["tickSz"].as_str().unwrap_or("0.01");
             Some(meta(base, inst.to_owned(), precision_from_tick(tick), ".P"))
+        })
+        .filter(|m| universe::eligible_base(&m.base))
+        .collect())
+}
+
+/// One window `[start, start + 1000 steps)` of `LBank` perp history. `startTime` alone returns
+/// the `limit` bars *before* it, so the window's end is passed.
+async fn lbank_perp_klines(
+    rest: &Rest,
+    native: &str,
+    minute: bool,
+    start_ms: i64,
+    step: i64,
+) -> Result<(Vec<Bar>, Option<i64>)> {
+    let end = start_ms + 1000 * step;
+    let iv = if minute { "1m" } else { "1d" };
+    let body = rest
+        .post_json(
+            "/api/v3/market/kline",
+            &format!(
+                r#"{{"category":"linear","symbol":"{native}","interval":"{iv}","type":"market","startTime":{end},"limit":1000}}"#
+            ),
+        )
+        .await?;
+    let mut bars: Vec<Bar> = lbank_v3_list(&body)?
+        .iter()
+        .filter_map(|r| {
+            Some(Bar {
+                time: int(&r["timestamp"])? / 1000,
+                open: num(&r["open"])?,
+                high: num(&r["high"])?,
+                low: num(&r["low"])?,
+                close: num(&r["close"])?,
+                volume: num(&r["qty"])?,
+            })
+        })
+        .filter(|b| b.time * 1000 >= start_ms && b.time * 1000 < end)
+        .collect();
+    bars.sort_by_key(|b| b.time);
+    Ok((bars, (end < now_ms()).then_some(end)))
+}
+
+/// An `LBank` V3 stream message: server pings and 1m/1d klines.
+fn lbank_perp_ws(v: &Value) -> Option<WsMsg> {
+    if v["op"] == "ping" {
+        return Some(WsMsg::Reply(format!(
+            r#"{{"op":"pong","ts":{}}}"#,
+            v["ts"].as_i64().unwrap_or_else(now_ms)
+        )));
+    }
+    if v["tps"]["t"] != "kline" {
+        return None;
+    }
+    let k = &v["data"];
+    let (interval, step) = match k["pd"].as_str()? {
+        "1m" => ("1m", 60),
+        "1d" => ("1D", 86_400),
+        _ => return None,
+    };
+    let time = int(&k["t"])? / 1000;
+    // The subscribe replays recent closed bars: history is the backfill's job, and
+    // publishing old bars would rewind clients' charts.
+    if time + 2 * step < now_ms() / 1000 {
+        return None;
+    }
+    Some(WsMsg::Kline {
+        native: k["s"].as_str()?.to_owned(),
+        interval,
+        bar: Bar {
+            time,
+            open: num(&k["o"])?,
+            high: num(&k["h"])?,
+            low: num(&k["l"])?,
+            close: num(&k["c"])?,
+            volume: num(&k["v"])?,
+        },
+        closed: k["f"].as_bool().unwrap_or(false),
+    })
+}
+
+const LBANK_TICKERS: &str = "/api/v3/market/tickers-full";
+const LBANK_LINEAR: &str = r#"{"category":"linear"}"#;
+
+/// `data.list` of an `LBank` V3 response (`code` 200 on success).
+fn lbank_v3_list(body: &str) -> Result<Vec<Value>> {
+    let mut v: Value = serde_json::from_str(body)?;
+    if v["code"] != 200 {
+        bail!("lbank v3: {} {}", v["code"], v["message"]);
+    }
+    match v["data"]["list"].take() {
+        Value::Array(rows) => Ok(rows),
+        _ => bail!("lbank v3: no data.list"),
+    }
+}
+
+/// Tradable `LBank` USDT perpetuals (`GOLDUSDT`, `BTCUSDT`) from the contract instrument list.
+fn lbank_perps(v: &Value) -> Result<Vec<SymbolMeta>> {
+    Ok(v["data"]
+        .as_array()
+        .context("lbank perp instruments")?
+        .iter()
+        .filter(|i| i["clearCurrency"] == QUOTE && i["needSuspend"] != 1)
+        .filter_map(|i| {
+            let sym = i["symbol"].as_str()?;
+            let base = sym.strip_suffix(QUOTE)?;
+            // priceTick is a JSON number (0.01, 1e-7): format it so the decimals survive.
+            let tick = num(&i["priceTick"]).map_or_else(|| "0.01".into(), |t| format!("{t:.12}"));
+            Some(meta(base, sym.to_owned(), precision_from_tick(&tick), ".P"))
         })
         .filter(|m| universe::eligible_base(&m.base))
         .collect())
@@ -848,11 +1032,14 @@ mod tests {
              "filters":[{"filterType":"PRICE_FILTER","tickSize":"0.10"}]},
             {"symbol":"BTCUSDT_261225","contractType":"CURRENT_QUARTER","status":"TRADING","quoteAsset":"USDT","baseAsset":"BTC",
              "filters":[{"filterType":"PRICE_FILTER","tickSize":"0.10"}]},
+            {"symbol":"XAUUSDT","contractType":"TRADIFI_PERPETUAL","status":"TRADING","quoteAsset":"USDT","baseAsset":"XAU",
+             "filters":[{"filterType":"PRICE_FILTER","tickSize":"0.01"}]},
             {"symbol":"USDCUSDT","contractType":"PERPETUAL","status":"TRADING","quoteAsset":"USDT","baseAsset":"USDC",
              "filters":[{"filterType":"PRICE_FILTER","tickSize":"0.0001"}]}
         ]});
         let metas = binance_perps(&info).unwrap();
-        assert_eq!(metas.len(), 1, "quarterlies and stablecoins are skipped");
+        assert_eq!(metas.len(), 2, "quarterlies and stablecoins are skipped");
+        assert_eq!(metas[1].symbol, "XAUUSDT.P", "TradFi perps (gold) are kept");
         assert_eq!(
             (
                 metas[0].symbol.as_str(),
@@ -926,6 +1113,102 @@ mod tests {
             Venue::BinancePerp
                 .ws_url(&["BTCUSDT".into()])
                 .contains("btcusdt@kline_1m")
+        );
+    }
+
+    #[test]
+    fn lbank_perps_use_the_v3_api() {
+        assert_eq!(Venue::parse("lbank-perp"), Some(Venue::LbankPerp));
+        assert_eq!(
+            (
+                Venue::LbankPerp.exchange(),
+                Venue::LbankPerp.key(),
+                Venue::LbankPerp.timezone()
+            ),
+            ("LBANK", "LBANK_PERP", "UTC")
+        );
+        let info = serde_json::json!({"data": [
+            {"symbol":"GOLDUSDT","baseCurrency":"GOLD","clearCurrency":"USDT","priceTick":0.01,"needSuspend":0},
+            {"symbol":"MOGUSDT","baseCurrency":"MOG","clearCurrency":"USDT","priceTick":1e-10,"needSuspend":0},
+            {"symbol":"OLDUSDT","baseCurrency":"OLD","clearCurrency":"USDT","priceTick":0.1,"needSuspend":1}
+        ]});
+        let got: Vec<_> = lbank_perps(&info)
+            .unwrap()
+            .into_iter()
+            .map(|m| (m.symbol, m.native, m.precision))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("GOLDUSDT.P".into(), "GOLDUSDT".into(), 2),
+                ("MOGUSDT.P".into(), "MOGUSDT".into(), 10)
+            ]
+        );
+
+        let now = now_ms();
+        let live = format!(
+            r#"{{"ts":1,"tps":{{"ch":"linear","t":"kline","p":{{"pd":"1m","pairs":["GOLDUSDT"]}}}},"data":{{"s":"GOLDUSDT","pd":"1m","o":"3681.2","h":"3682","l":"3680","c":"3681","v":"12.5","t":{},"f":false}}}}"#,
+            now / 60_000 * 60_000
+        );
+        let WsMsg::Kline {
+            native,
+            interval,
+            bar,
+            closed,
+        } = Venue::LbankPerp.parse_ws(&live)
+        else {
+            panic!()
+        };
+        assert_eq!(
+            (native.as_str(), interval, bar.time, closed),
+            ("GOLDUSDT", "1m", now / 60_000 * 60, false)
+        );
+        assert!((bar.volume - 12.5).abs() < 1e-12);
+        // The replay of old closed bars on subscribe is dropped.
+        let old = live.replace(&format!("{}", now / 60_000 * 60_000), "1795978680000");
+        assert_eq!(Venue::LbankPerp.parse_ws(&old), WsMsg::Other);
+        assert_eq!(
+            Venue::LbankPerp.parse_ws(r#"{"op":"ping","ts":42}"#),
+            WsMsg::Reply(r#"{"op":"pong","ts":42}"#.into())
+        );
+        assert!(
+            Venue::LbankPerp
+                .heartbeat()
+                .is_some_and(|h| h.contains(r#""ts":"#))
+        );
+
+        let natives: Vec<String> = (0..30).map(|i| format!("S{i}USDT")).collect();
+        let subs = Venue::LbankPerp.subscribe_messages(&natives);
+        assert_eq!(subs.len(), 6, "10 pair-topics per message at most");
+        let v: Value = serde_json::from_str(&subs[0]).unwrap();
+        assert_eq!(v["tps"][0]["p"]["pairs"].as_array().unwrap().len(), 5);
+        assert_eq!(
+            (&v["tps"][0]["p"]["pd"], &v["tps"][1]["p"]["pd"]),
+            (&Value::from("1m"), &Value::from("1d"))
+        );
+
+        let row = serde_json::json!({"s":"GOLDUSDT","c":"3680","o":"3660","h":"3685","l":"3657","v":"4277","u":"15701877","f":"0.0001","n":"1795982400000"});
+        let (sym, st) = Venue::LbankPerp.ticker_row(&row).unwrap();
+        assert_eq!(sym, "GOLDUSDT.P");
+        assert!((st.quote_volume - 15_701_877.0).abs() < 1e-9);
+        assert_eq!(
+            Venue::LbankPerp.funding_row(&row),
+            Some((
+                "GOLDUSDT.P".into(),
+                Funding {
+                    rate: 0.0001,
+                    next_ms: Some(1_795_982_400_000)
+                }
+            ))
+        );
+        assert!(
+            lbank_v3_list(r#"{"code":1710005,"message":"Timestamp missing","data":null}"#).is_err()
+        );
+        assert_eq!(
+            lbank_v3_list(r#"{"code":200,"data":{"list":[{"s":"X"}]}}"#)
+                .unwrap()
+                .len(),
+            1
         );
     }
 

@@ -24,7 +24,7 @@ pnpm dev                      # web :3000, api :4000
 
 ## Features
 
-- Live crypto charts from four exchanges — Binance (300 most traded USDT pairs), LBank, Bybit and OKX (100 each), all from their public market-data APIs (no keys): 1m–1M intervals, candles / bars / line / area / Heikin Ashi, plus time-independent Renko, line break, Kagi, Point & Figure and range bars (Rust/WASM, box size from ATR(14))
+- Live crypto charts from four exchanges — Binance (300 most traded USDT pairs), LBank (every USDT pair, plus its perpetuals: crypto, gold `LBANK:GOLDUSDT.P`, silver and stocks), Bybit and OKX (100 each), all from their public market-data APIs (no keys): 1m–1M intervals, candles / bars / line / area / Heikin Ashi, plus time-independent Renko, line break, Kagi, Point & Figure and range bars (Rust/WASM, box size from ATR(14))
 - Infinite history scroll (paging keeps the viewport), live updates, resync after reconnect
 - Indicators computed in Rust→WASM: Volume, SMA, EMA, WMA, Bollinger Bands, VWAP, RSI, MACD, Stochastic, ATR, OBV
 - 17 drawing tools (lines, ray, arrow, horizontal/vertical/cross lines, rectangle, parallel channel, Fibonacci retracement, price/date ranges, long/short positions, text) with magnet, styles, lock; drawings follow the symbol across intervals
@@ -74,7 +74,7 @@ Binance WS !miniTicker@arr ──┘     │   └──> market.symbol_stats <�
                                    └─────> Redis pub/sub bars:{ticker}:{interval} ──> gateway ──WS──> web
 ```
 
-Venues: `INGEST_VENUES=binance,lbank,bybit,okx` (default all; `services/ingest/src/venue.rs`). Per venue `INGEST_MAX_SYMBOLS_<VENUE>` / `INGEST_TOP_<VENUE>` override the universe size. LBank's daily bars follow its UTC+8 trading day (symbols carry `timezone = Asia/Shanghai`); venues without a closed-bar flag get closes inferred when the next bar starts.
+Venues: `INGEST_VENUES=binance,lbank,bybit,okx,binance-perp,bybit-perp,okx-perp,lbank-perp` (default all; `services/ingest/src/venue.rs`). Per venue `INGEST_MAX_SYMBOLS_<VENUE>` / `INGEST_TOP_<VENUE>` override the universe size. LBank's daily bars follow its UTC+8 trading day (symbols carry `timezone = Asia/Shanghai`); venues without a closed-bar flag get closes inferred when the next bar starts.
 
 Universe: on start, ingest ranks every trading USDT spot pair (stablecoin and leveraged-token bases excluded) by 24h quote volume and tracks the top `INGEST_MAX_SYMBOLS` (300); the top `INGEST_TOP` (50) get `BACKFILL_1M_DAYS` (30) of 1m history, the rest `BACKFILL_1M_DAYS_STANDARD` (7); all get `BACKFILL_1D_DAYS` (~4 years) of daily bars. `INGEST_SYMBOLS=BTCUSDT,…` pins an explicit list instead.
 

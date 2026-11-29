@@ -33,8 +33,6 @@ pub struct BarMsg<'a> {
     pub bar: Bar,
 }
 
-/// Binance silently stalls sometimes; reconnect when nothing arrives for this long.
-const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 /// Base-table writes are batched across symbols at this cadence.
 const FLUSH_EVERY: Duration = Duration::from_secs(1);
 /// Client keepalive cadence for venues that need one (Bybit, OKX drop idle sockets).
@@ -172,8 +170,10 @@ impl Group {
                     }
                 }
                 _ = tick.tick() => {
-                    if last_msg.elapsed() > IDLE_TIMEOUT {
-                        anyhow::bail!("idle for {IDLE_TIMEOUT:?}");
+                    // Binance silently stalls sometimes: reconnect when nothing arrives.
+                    let idle = self.venue.idle_timeout();
+                    if last_msg.elapsed() > idle {
+                        anyhow::bail!("idle for {idle:?}");
                     }
                     if let Some(beat) = self.venue.heartbeat()
                         && last_beat.elapsed() >= HEARTBEAT_EVERY
@@ -202,9 +202,17 @@ impl Group {
                 day.push((id, bar));
             }
         }
-        for (table, rows) in [(Table::Minute, minute), (Table::Day, day)] {
+        for (table, mut rows) in [(Table::Minute, minute), (Table::Day, day)] {
+            // Key order, like the backfill's per-symbol time-ordered writes: concurrent
+            // upserts then lock rows in the same order instead of deadlocking.
+            rows.sort_by_key(|(id, b)| (*id, b.time));
             if let Err(e) = store::upsert_bars_multi(&self.pool, table, &rows).await {
-                tracing::error!(group = %self.name, error = %e, rows = rows.len(), "batch upsert failed");
+                tracing::warn!(group = %self.name, error = %e, rows = rows.len(), "batch upsert failed; retrying next flush");
+                // Keep the rows unless a newer update for the same bar arrived meanwhile.
+                let is_minute = matches!(table, Table::Minute);
+                for (id, bar) in rows {
+                    self.dirty.entry((id, is_minute, bar.time)).or_insert(bar);
+                }
             }
         }
     }
