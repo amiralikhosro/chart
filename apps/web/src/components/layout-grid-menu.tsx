@@ -22,17 +22,16 @@ const GRIDS: { grid: Grid; label: string; cells: [number, number][] }[] = [
       [0, 1],
     ],
   },
-  {
-    grid: '2x2',
-    label: 'Four charts',
-    cells: [
-      [0, 0],
-      [1, 0],
-      [0, 1],
-      [1, 1],
-    ],
-  },
+  { grid: '1x3', label: 'Three charts side by side', cells: cells(3, 1) },
+  { grid: '3x1', label: 'Three charts stacked', cells: cells(1, 3) },
+  { grid: '2x2', label: 'Four charts', cells: cells(2, 2) },
+  { grid: '2x3', label: 'Six charts', cells: cells(3, 2) },
+  { grid: '4x2', label: 'Eight charts', cells: cells(4, 2) },
 ];
+
+function cells(cols: number, rows: number): [number, number][] {
+  return Array.from({ length: cols * rows }, (_, i) => [i % cols, Math.floor(i / cols)]);
+}
 
 const SYNCS: { key: keyof SyncOptions; label: string }[] = [
   { key: 'symbol', label: 'Symbol' },
@@ -43,8 +42,8 @@ const SYNCS: { key: keyof SyncOptions; label: string }[] = [
 
 function GridIcon({ grid }: { grid: Grid }) {
   const g = GRIDS.find((x) => x.grid === grid)!;
-  const cols = grid === '1x2' || grid === '2x2' ? 2 : 1;
-  const rows = grid === '2x1' || grid === '2x2' ? 2 : 1;
+  const cols = Math.max(...g.cells.map(([x]) => x)) + 1;
+  const rows = Math.max(...g.cells.map(([, y]) => y)) + 1;
   const w = 16 / cols;
   const h = 12 / rows;
   return (
@@ -99,7 +98,7 @@ export function LayoutGridMenu() {
           aria-label="Chart layout"
           className="absolute left-0 top-9 z-40 w-60 rounded-lg border border-border bg-surface p-2 shadow-2xl"
         >
-          <div role="group" aria-label="Grid" className="mb-2 flex gap-1">
+          <div role="group" aria-label="Grid" className="mb-2 grid grid-cols-4 gap-1">
             {GRIDS.map((g) => (
               <button
                 key={g.grid}
@@ -107,7 +106,7 @@ export function LayoutGridMenu() {
                 aria-label={g.label}
                 aria-pressed={grid === g.grid}
                 onClick={() => setGrid(g.grid)}
-                className={`grid h-9 flex-1 place-items-center rounded-md ${
+                className={`grid h-9 place-items-center rounded-md ${
                   grid === g.grid
                     ? 'bg-surface-raised text-accent'
                     : 'text-fg-muted hover:bg-surface-raised hover:text-fg'

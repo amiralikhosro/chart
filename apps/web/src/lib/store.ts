@@ -56,6 +56,7 @@ const DEFAULT_CHART: ChartState = {
   seriesKind: 'candles',
   studies: [{ uid: 'volume', type: 'volume', params: {} }],
   compare: [],
+  scale: { mode: 'normal', invert: false },
 };
 
 /** v0 stored indicator ids with baked-in params ('rsi14'); v1 stores instances. */
@@ -93,9 +94,17 @@ export function migrateWorkspace(persisted: unknown, version: number): unknown {
       seriesKind: (state.seriesKind as SeriesKind) ?? DEFAULT_CHART.seriesKind,
       studies: (state.studies as StudyInstance[]) ?? DEFAULT_CHART.studies,
       compare: [],
+      scale: DEFAULT_CHART.scale,
     };
     for (const k of ['ticker', 'interval', 'seriesKind', 'studies']) delete state[k];
     Object.assign(state, { charts: [chart], activeChart: 'c1', grid: '1', sync: DEFAULT_SYNC });
+  }
+  if (version < 3 && Array.isArray(state.charts)) {
+    // v3: per-chart price scale.
+    state.charts = (state.charts as ChartState[]).map((c) => ({
+      ...c,
+      scale: c.scale ?? DEFAULT_CHART.scale,
+    }));
   }
   return state;
 }
@@ -152,6 +161,8 @@ export interface WorkspaceState {
   /** Active chart (and every chart when interval sync is on). */
   setInterval: (interval: Interval) => void;
   setSeriesKind: (kind: SeriesKind) => void;
+  /** Active chart's price scale. */
+  setScale: (scale: ChartState['scale']) => void;
   toggleTheme: () => void;
   addToWatchlist: (ticker: string) => void;
   removeFromWatchlist: (ticker: string) => void;
@@ -283,6 +294,7 @@ export const useWorkspace = create<WorkspaceState>()(
           ),
         ),
       setSeriesKind: (seriesKind) => set((s) => updateActive(s, (c) => ({ ...c, seriesKind }))),
+      setScale: (scale) => set((s) => updateActive(s, (c) => ({ ...c, scale }))),
       toggleTheme: () => set((s) => ({ theme: s.theme === 'dark' ? 'light' : 'dark' })),
       addToWatchlist: (t) =>
         set((s) => (s.watchlist.includes(t) ? s : { watchlist: [...s.watchlist, t] })),
@@ -350,7 +362,7 @@ export const useWorkspace = create<WorkspaceState>()(
     {
       // Keep the key stable forever; schema changes go through `version` + `migrate`.
       name: 'workspace:v1',
-      version: 2,
+      version: 3,
       migrate: migrateWorkspace,
       storage: createJSONStorage(() => localStorage),
       // Rehydrated in an effect after mount so SSR markup matches the first client render.

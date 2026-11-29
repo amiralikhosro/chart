@@ -1,6 +1,8 @@
 import {
   AreaSeries,
   BarSeries,
+  BaselineSeries,
+  LineType,
   CandlestickSeries,
   ColorType,
   HistogramSeries,
@@ -27,6 +29,7 @@ import type {
   ChartTheme,
   MarkerSpec,
   PriceLineDrag,
+  ScaleOptions,
   PriceLineSpec,
   SeriesKind,
   StudySpec,
@@ -79,6 +82,7 @@ export class LwcChart implements ChartCore {
   private readonly container: HTMLElement;
   private readonly unbindLineDrag: () => void;
   private readonly heikinAshi: ChartOptions['heikinAshi'];
+  private scale: ScaleOptions = { mode: 'normal', invert: false };
 
   constructor(container: HTMLElement, options: ChartOptions) {
     this.theme = options.theme;
@@ -229,6 +233,8 @@ export class LwcChart implements ChartCore {
         state.rendered = null;
       }
       this.series.setData(this.toData(this.bars));
+      // Baseline: the level is the first loaded bar's close.
+      if (this.kind === 'baseline') this.series.applyOptions(this.seriesColors());
     });
     this.drawings.setBars(this.bars);
   }
@@ -244,6 +250,8 @@ export class LwcChart implements ChartCore {
     this.reindex();
     this.quietly(() => {
       this.series.setData(this.toData(this.bars));
+      // Baseline: the level is the first loaded bar's close.
+      if (this.kind === 'baseline') this.series.applyOptions(this.seriesColors());
       if (range) {
         this.chart
           .timeScale()
@@ -360,11 +368,28 @@ export class LwcChart implements ChartCore {
     this.updateScaleMode();
   }
 
-  /** Percent scale while comparing (all series start at 0% at the left edge). */
+  setScale(scale: ScaleOptions): void {
+    this.scale = scale;
+    this.updateScaleMode();
+  }
+
+  async snapshot(): Promise<Blob | null> {
+    const canvas = this.chart.takeScreenshot();
+    return new Promise((resolve) => canvas.toBlob((b) => resolve(b), 'image/png'));
+  }
+
+  /** The user's scale; percent while comparing (all series start at 0% at the left edge). */
   private updateScaleMode(): void {
-    this.chart.priceScale('right').applyOptions({
-      mode: this.compares.size > 0 ? PriceScaleMode.Percentage : PriceScaleMode.Normal,
-    });
+    const mode =
+      this.compares.size > 0
+        ? PriceScaleMode.Percentage
+        : {
+            normal: PriceScaleMode.Normal,
+            log: PriceScaleMode.Logarithmic,
+            percent: PriceScaleMode.Percentage,
+            indexed: PriceScaleMode.IndexedTo100,
+          }[this.scale.mode];
+    this.chart.priceScale('right').applyOptions({ mode, invertScale: this.scale.invert });
   }
 
   private profileColors() {
@@ -685,6 +710,33 @@ export class LwcChart implements ChartCore {
   private seriesColors() {
     const t = this.theme;
     switch (this.kind) {
+      case 'hollow-candles':
+        // Rising candles drawn as outlines, falling ones filled (like most terminals).
+        return {
+          upColor: 'rgba(0,0,0,0)',
+          downColor: t.down,
+          borderVisible: true,
+          borderUpColor: t.up,
+          borderDownColor: t.down,
+          wickUpColor: t.up,
+          wickDownColor: t.down,
+        };
+      case 'line-markers':
+        return { color: t.line, pointMarkersVisible: true, pointMarkersRadius: 2 };
+      case 'step-line':
+        return { color: t.line, lineType: LineType.WithSteps };
+      case 'baseline':
+        return {
+          topLineColor: t.up,
+          bottomLineColor: t.down,
+          topFillColor1: withAlpha(t.up, 0.28),
+          topFillColor2: withAlpha(t.up, 0.05),
+          bottomFillColor1: withAlpha(t.down, 0.05),
+          bottomFillColor2: withAlpha(t.down, 0.28),
+          baseValue: { type: 'price' as const, price: this.bars[0]?.close ?? 0 },
+        };
+      case 'columns':
+        return { color: t.line };
       case 'candles':
       case 'heikin-ashi':
       case 'range':
@@ -726,6 +778,11 @@ export class LwcChart implements ChartCore {
       kagi: CandlestickSeries,
       pnf: CandlestickSeries,
       range: CandlestickSeries,
+      'hollow-candles': CandlestickSeries,
+      'line-markers': LineSeries,
+      'step-line': LineSeries,
+      baseline: BaselineSeries,
+      columns: HistogramSeries,
       bars: BarSeries,
       line: LineSeries,
       area: AreaSeries,
@@ -738,15 +795,41 @@ export class LwcChart implements ChartCore {
 
   /** Series points; `transform` applies the Heikin Ashi transform for full-history calls. */
   private toData(bars: readonly Bar[], transform = true) {
-    const ohlc = this.kind !== 'line' && this.kind !== 'area';
+    const valueOnly = VALUE_KINDS.has(this.kind);
     const src =
       transform && this.kind === 'heikin-ashi' && this.heikinAshi ? this.heikinAshi(bars) : bars;
+    if (this.kind === 'columns') {
+      const { up, down } = this.theme;
+      return src.map((b) => ({
+        time: b.time as UTCTimestamp,
+        value: b.close,
+        color: b.close >= b.open ? up : down,
+      }));
+    }
     return src.map((b) =>
-      ohlc
-        ? { time: b.time as UTCTimestamp, open: b.open, high: b.high, low: b.low, close: b.close }
-        : { time: b.time as UTCTimestamp, value: b.close },
+      valueOnly
+        ? { time: b.time as UTCTimestamp, value: b.close }
+        : { time: b.time as UTCTimestamp, open: b.open, high: b.high, low: b.low, close: b.close },
     );
   }
+}
+
+/** Kinds drawn from closes only. */
+const VALUE_KINDS: ReadonlySet<SeriesKind> = new Set([
+  'line',
+  'area',
+  'line-markers',
+  'step-line',
+  'baseline',
+  'columns',
+]);
+
+/** `rgba(r, g, b, a)` / `rgb(...)` with a new alpha (theme colors are resolved rgba). */
+function withAlpha(color: string, alpha: number): string {
+  const m = color.match(/rgba?\(([^)]+)\)/);
+  if (!m) return color;
+  const [r, g, b] = m[1]!.split(',').map((x) => x.trim());
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
 function studyPriceFormat(spec: StudySpec) {

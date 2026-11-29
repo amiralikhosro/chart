@@ -6,10 +6,15 @@ import { useWorkspace } from '@/lib/store';
 
 export const CHART_TYPES: { kind: SeriesKind; label: string }[] = [
   { kind: 'candles', label: 'Candles' },
+  { kind: 'hollow-candles', label: 'Hollow candles' },
   { kind: 'heikin-ashi', label: 'Heikin Ashi' },
   { kind: 'bars', label: 'Bars' },
+  { kind: 'columns', label: 'Columns' },
   { kind: 'line', label: 'Line' },
+  { kind: 'line-markers', label: 'Line with markers' },
+  { kind: 'step-line', label: 'Step line' },
   { kind: 'area', label: 'Area' },
+  { kind: 'baseline', label: 'Baseline' },
   // Time-independent: bricks from the Rust engine (box size: ATR(14), see lib/bricks).
   { kind: 'renko', label: 'Renko' },
   { kind: 'line-break', label: 'Line break' },

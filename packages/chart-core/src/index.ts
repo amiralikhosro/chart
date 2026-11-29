@@ -18,6 +18,8 @@ export type {
   ChartTheme,
   MarkerSpec,
   PriceLineDrag,
+  ScaleMode,
+  ScaleOptions,
   PriceLineSpec,
   SeriesKind,
   StudyLine,

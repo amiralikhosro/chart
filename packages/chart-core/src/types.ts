@@ -12,6 +12,11 @@ export type SeriesKind =
   | 'line'
   | 'area'
   | 'heikin-ashi'
+  | 'hollow-candles'
+  | 'line-markers'
+  | 'step-line'
+  | 'baseline'
+  | 'columns'
   | 'renko'
   | 'line-break'
   | 'kagi'
@@ -70,6 +75,13 @@ export interface PriceLineSpec {
   lineWidth?: 1 | 2 | 3;
   /** The user can drag it vertically (e.g. a working order); see `onPriceLineDrag`. */
   draggable?: boolean;
+}
+
+export type ScaleMode = 'normal' | 'log' | 'percent' | 'indexed';
+
+export interface ScaleOptions {
+  mode: ScaleMode;
+  invert: boolean;
 }
 
 export interface PriceLineDrag {
@@ -169,6 +181,13 @@ export interface ChartCore {
   setMarkers(markers: readonly MarkerSpec[]): void;
   /** Labeled horizontal price lines on the price axis (e.g. alert levels). Replaces all. */
   setPriceLines(lines: readonly PriceLineSpec[]): void;
+  /**
+   * Price scale: normal, logarithmic, percent or indexed to 100 (from the first visible
+   * bar), optionally inverted. Comparing symbols forces percent until they are removed.
+   */
+  setScale(scale: ScaleOptions): void;
+  /** PNG of the whole chart (all panes and scales). */
+  snapshot(): Promise<Blob | null>;
   /** Drags of `draggable` price lines. A line keeps its dragged price until the next setPriceLines. */
   onPriceLineDrag(callback: (e: PriceLineDrag) => void): Unsubscribe;
   destroy(): void;

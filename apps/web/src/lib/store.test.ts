@@ -24,6 +24,7 @@ describe('workspace persistence migration', () => {
             { uid: 'bb', type: 'bb', params: { period: 20, mult: 2 } },
           ],
           compare: [],
+          scale: { mode: 'normal', invert: false },
         },
       ],
       activeChart: 'c1',
@@ -41,11 +42,27 @@ describe('workspace persistence migration', () => {
     };
     const v2 = migrateWorkspace(structuredClone(v1), 1) as { charts: unknown[]; grid: string };
     expect(v2.grid).toBe('1');
-    expect(v2.charts).toEqual([{ id: 'c1', ...v1, compare: [] }]);
+    expect(v2.charts).toEqual([
+      { id: 'c1', ...v1, compare: [], scale: { mode: 'normal', invert: false } },
+    ]);
+  });
+
+  it('gives v2 charts a default price scale and keeps existing ones', () => {
+    const v2 = {
+      charts: [{ id: 'x' }, { id: 'y', scale: { mode: 'log', invert: true } }],
+      grid: '2x2',
+    };
+    expect(migrateWorkspace(structuredClone(v2), 2)).toEqual({
+      charts: [
+        { id: 'x', scale: { mode: 'normal', invert: false } },
+        { id: 'y', scale: { mode: 'log', invert: true } },
+      ],
+      grid: '2x2',
+    });
   });
 
   it('leaves current-version state alone', () => {
-    const current = { charts: [{ id: 'x' }], grid: '2x2' };
-    expect(migrateWorkspace(structuredClone(current), 2)).toEqual(current);
+    const current = { charts: [{ id: 'x', scale: { mode: 'log', invert: false } }], grid: '2x2' };
+    expect(migrateWorkspace(structuredClone(current), 3)).toEqual(current);
   });
 });

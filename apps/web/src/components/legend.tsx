@@ -1,7 +1,7 @@
 import type { Bar, Interval } from '@repo/types';
 import { useWorkspace, type StudyInstance } from '@/lib/store';
 import { StudyChips } from './study-chips';
-import { formatPct, formatPrice, formatVolume, symbolOf } from '@/lib/format';
+import { exchangeOf, formatPct, formatPrice, formatVolume, symbolOf } from '@/lib/format';
 
 interface Props {
   compare: string[];
@@ -40,11 +40,14 @@ export function Legend({
   const tone = change == null ? 'text-fg-muted' : change >= 0 ? 'text-up' : 'text-down';
   return (
     <div
-      className="pointer-events-none absolute left-3 top-2 z-10 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 font-mono text-xs"
+      className="pointer-events-none absolute left-3 right-20 top-2 z-10 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 overflow-hidden font-mono text-xs"
       data-testid="legend"
     >
       <span className="font-sans text-sm font-semibold text-fg">
         {symbolOf(ticker)} · {interval}
+        <span className="ml-1.5 font-normal text-fg-muted" data-testid="legend-exchange">
+          {exchangeOf(ticker)}
+        </span>
         {brick && (
           <span className="ml-2 font-normal text-fg-muted" data-testid="brick-info">
             {BRICK_LABEL[brick.kind]}{' '}

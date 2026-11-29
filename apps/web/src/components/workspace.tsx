@@ -6,7 +6,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { Button } from '@repo/ui';
 import type { ToolId } from '@repo/chart-core';
 import type { Interval } from '@repo/types';
-import { symbolOf } from '@/lib/format';
+import { exchangeOf, symbolOf } from '@/lib/format';
 import { useWorkspace } from '@/lib/store';
 import { useLayoutSync } from '@/lib/use-layout-sync';
 import { layoutSync } from '@/lib/layout-sync';
@@ -19,6 +19,8 @@ import { SidePanel } from './side-panel';
 import { Toasts } from './toasts';
 import { AccountMenu } from './account-menu';
 import { ChartTypeMenu } from './chart-type-menu';
+import { ScaleMenu } from './scale-menu';
+import { SnapshotButton } from './snapshot-button';
 import { DrawingToolbar } from './drawing-toolbar';
 import { LayoutGridMenu } from './layout-grid-menu';
 import { LayoutMenu } from './layout-menu';
@@ -93,9 +95,12 @@ export function Workspace() {
           type="button"
           onClick={() => setSearchOpen(true)}
           className="mr-2 flex items-center gap-2 rounded-md px-2 py-1 font-mono text-sm font-semibold hover:bg-surface-raised"
-          aria-label={`Symbol ${symbolOf(ticker)}, change symbol`}
+          aria-label={`Symbol ${symbolOf(ticker)} on ${exchangeOf(ticker)}, change symbol`}
         >
           {symbolOf(ticker)}
+          <span className="font-sans text-[10px] font-normal text-fg-muted">
+            {exchangeOf(ticker)}
+          </span>
           <kbd className="rounded border border-border px-1 font-sans text-[10px] font-normal text-fg-muted">
             ⌘K
           </kbd>
@@ -115,6 +120,7 @@ export function Workspace() {
         </div>
         <span className="mx-2 h-5 w-px bg-border" aria-hidden />
         <ChartTypeMenu />
+        <ScaleMenu />
         <span className="mx-2 h-5 w-px bg-border" aria-hidden />
         <IndicatorsMenu />
         <LayoutGridMenu />
@@ -160,6 +166,7 @@ export function Workspace() {
           Alert
         </Button>
         <div className="ml-auto flex items-center gap-2">
+          <SnapshotButton />
           <LayoutMenu />
           <Button
             variant="ghost"
@@ -232,6 +239,10 @@ const GRID_CLASS: Record<string, string> = {
   '1x2': 'grid-cols-2 grid-rows-1',
   '2x1': 'grid-cols-1 grid-rows-2',
   '2x2': 'grid-cols-2 grid-rows-2',
+  '1x3': 'grid-cols-3 grid-rows-1',
+  '3x1': 'grid-cols-1 grid-rows-3',
+  '2x3': 'grid-cols-3 grid-rows-2',
+  '4x2': 'grid-cols-4 grid-rows-2',
 };
 
 function ChartGrid() {

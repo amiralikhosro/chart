@@ -17,6 +17,10 @@ export function formatVolume(value: number): string {
   );
 }
 
+export function exchangeOf(ticker: string): string {
+  return ticker.split(':')[0] ?? '';
+}
+
 export function symbolOf(ticker: string): string {
   return ticker.split(':')[1] ?? ticker;
 }

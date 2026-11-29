@@ -417,6 +417,11 @@ export function ChartView({ id }: { id: string }) {
     chart?.setSeriesKind(seriesKind);
   }, [chart, seriesKind]);
 
+  const scale = state?.scale;
+  useEffect(() => {
+    if (chart && scale) chart.setScale(scale);
+  }, [chart, scale]);
+
   useEffect(() => {
     chart?.setPricePrecision(precision);
   }, [chart, precision]);

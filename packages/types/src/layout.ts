@@ -35,6 +35,11 @@ const SeriesKind = z.enum([
   'line',
   'area',
   'heikin-ashi',
+  'hollow-candles',
+  'line-markers',
+  'step-line',
+  'baseline',
+  'columns',
   'renko',
   'line-break',
   'kagi',
@@ -51,12 +56,26 @@ export const ChartRecord = z.object({
   studies: z.array(StudyRecord).max(50),
   /** Other symbols overlaid as lines (percent scale). */
   compare: z.array(z.string().max(64)).max(3).default([]),
+  /** Price scale mode and direction. */
+  scale: z
+    .object({ mode: z.enum(['normal', 'log', 'percent', 'indexed']), invert: z.boolean() })
+    .default({ mode: 'normal', invert: false }),
 });
 export type ChartRecord = z.infer<typeof ChartRecord>;
 
-export const Grid = z.enum(['1', '1x2', '2x1', '2x2']);
+export const Grid = z.enum(['1', '1x2', '2x1', '1x3', '3x1', '2x2', '2x3', '4x2']);
 export type Grid = z.infer<typeof Grid>;
-export const GRID_SIZE: Record<Grid, number> = { '1': 1, '1x2': 2, '2x1': 2, '2x2': 4 };
+/** Charts per grid; names are columns × rows except the stacked ones (`2x1`, `3x1`). */
+export const GRID_SIZE: Record<Grid, number> = {
+  '1': 1,
+  '1x2': 2,
+  '2x1': 2,
+  '1x3': 3,
+  '3x1': 3,
+  '2x2': 4,
+  '2x3': 6,
+  '4x2': 8,
+};
 
 export const SyncOptions = z.object({
   symbol: z.boolean(),
@@ -69,7 +88,7 @@ export type SyncOptions = z.infer<typeof SyncOptions>;
 /** v2: several charts. The part of a workspace saved to an account (theme stays per device). */
 const LayoutStateV2 = z.object({
   version: z.literal(2),
-  charts: z.array(ChartRecord).min(1).max(4),
+  charts: z.array(ChartRecord).min(1).max(8),
   activeChart: z.string().max(32),
   grid: Grid,
   sync: SyncOptions,
@@ -111,6 +130,7 @@ export const LayoutState = z.union([
         seriesKind: v1.seriesKind,
         studies: v1.studies,
         compare: [],
+        scale: { mode: 'normal', invert: false },
       },
     ],
     activeChart: 'c1',
