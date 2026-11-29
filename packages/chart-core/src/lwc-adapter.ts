@@ -7,11 +7,14 @@ import {
   createChart,
   type IChartApi,
   type ISeriesApi,
+  type LogicalRange,
+  type MouseEventParams,
   type SeriesType,
+  type Time,
   type UTCTimestamp,
 } from 'lightweight-charts';
 import type { Bar } from '@repo/types';
-import type { ChartCore, ChartOptions, ChartTheme, SeriesKind } from './types';
+import type { ChartCore, ChartOptions, ChartTheme, SeriesKind, Unsubscribe } from './types';
 
 type AnySeries = ISeriesApi<SeriesType>;
 
@@ -21,7 +24,9 @@ export class LwcChart implements ChartCore {
   private series: AnySeries;
   private kind: SeriesKind = 'candles';
   private bars: Bar[] = [];
+  private byTime = new Map<number, Bar>();
   private theme: ChartTheme;
+  private precision = 2;
 
   constructor(container: HTMLElement, options: ChartOptions) {
     this.theme = options.theme;
@@ -34,7 +39,8 @@ export class LwcChart implements ChartCore {
     this.chart = createChart(container, {
       autoSize: true,
       localization: { timeFormatter: (t: number) => fmt.format(new Date(t * 1000)) },
-      timeScale: { timeVisible: true, secondsVisible: false },
+      timeScale: { timeVisible: true, secondsVisible: false, rightOffset: 8 },
+      crosshair: { mode: 0 },
     });
     this.applyTheme();
     this.series = this.createSeries();
@@ -50,16 +56,39 @@ export class LwcChart implements ChartCore {
 
   setBars(bars: readonly Bar[]): void {
     this.bars = [...bars];
+    this.reindex();
     this.series.setData(this.toData(this.bars));
+  }
+
+  prependBars(bars: readonly Bar[]): void {
+    const first = this.bars[0]?.time ?? Infinity;
+    const older = bars.filter((b) => b.time < first);
+    if (older.length === 0) return;
+    // setData resets the viewport; shift the logical range by the number of new bars.
+    const range = this.chart.timeScale().getVisibleLogicalRange();
+    this.bars = [...older, ...this.bars];
+    this.reindex();
+    this.series.setData(this.toData(this.bars));
+    if (range) {
+      this.chart
+        .timeScale()
+        .setVisibleLogicalRange({ from: range.from + older.length, to: range.to + older.length });
+    }
   }
 
   updateBar(bar: Bar): void {
     const last = this.bars.at(-1);
-    if (last && bar.time < last.time) return; // stale tick; LWC would throw
+    if (last && bar.time < last.time) return; // stale; LWC would throw
     if (last && bar.time === last.time) this.bars[this.bars.length - 1] = bar;
     else this.bars.push(bar);
+    this.byTime.set(bar.time, bar);
     const [point] = this.toData([bar]);
     if (point) this.series.update(point);
+  }
+
+  setPricePrecision(precision: number): void {
+    this.precision = precision;
+    this.series.applyOptions({ priceFormat: this.priceFormat() });
   }
 
   setTheme(theme: ChartTheme): void {
@@ -72,8 +101,33 @@ export class LwcChart implements ChartCore {
     this.chart.timeScale().fitContent();
   }
 
+  onNearStart(callback: () => void, threshold = 50): Unsubscribe {
+    const handler = (range: LogicalRange | null) => {
+      if (range && this.bars.length > 0 && range.from < threshold) callback();
+    };
+    const ts = this.chart.timeScale();
+    ts.subscribeVisibleLogicalRangeChange(handler);
+    return () => ts.unsubscribeVisibleLogicalRangeChange(handler);
+  }
+
+  onCrosshairBar(callback: (bar: Bar | null) => void): Unsubscribe {
+    const handler = (p: MouseEventParams<Time>) => {
+      callback(typeof p.time === 'number' ? (this.byTime.get(p.time) ?? null) : null);
+    };
+    this.chart.subscribeCrosshairMove(handler);
+    return () => this.chart.unsubscribeCrosshairMove(handler);
+  }
+
   destroy(): void {
     this.chart.remove();
+  }
+
+  private reindex(): void {
+    this.byTime = new Map(this.bars.map((b) => [b.time, b]));
+  }
+
+  private priceFormat() {
+    return { type: 'price' as const, precision: this.precision, minMove: 10 ** -this.precision };
   }
 
   private applyTheme(): void {
@@ -111,7 +165,10 @@ export class LwcChart implements ChartCore {
       line: LineSeries,
       area: AreaSeries,
     }[this.kind];
-    return this.chart.addSeries(def as typeof CandlestickSeries, this.seriesColors()) as AnySeries;
+    return this.chart.addSeries(def as typeof CandlestickSeries, {
+      ...this.seriesColors(),
+      priceFormat: this.priceFormat(),
+    }) as AnySeries;
   }
 
   private toData(bars: readonly Bar[]) {

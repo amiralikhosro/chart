@@ -1,0 +1,142 @@
+'use client';
+
+import { useQuery } from '@tanstack/react-query';
+import { useEffect, useId, useRef, useState } from 'react';
+import { searchSymbols } from '@/lib/api';
+import { symbolOf } from '@/lib/format';
+import { useWorkspace } from '@/lib/store';
+
+export function SymbolSearch() {
+  const { searchOpen, setSearchOpen, setTicker, addToWatchlist } = useWorkspace();
+  const [q, setQ] = useState('');
+  const [active, setActive] = useState(0);
+  // Enter pressed before results for the current query arrived: pick the top hit when they do.
+  const [pendingEnter, setPendingEnter] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const listId = useId();
+
+  const results = useQuery({
+    queryKey: ['symbols', q],
+    queryFn: ({ signal }) => searchSymbols(q, signal),
+    enabled: searchOpen,
+    placeholderData: (prev) => prev,
+  });
+  const items = results.data ?? [];
+  const settled = results.isSuccess && !results.isPlaceholderData && !results.isFetching;
+
+  useEffect(() => {
+    if (!pendingEnter || !settled) return;
+    setPendingEnter(false);
+    if (items[0]) setTicker(items[0].ticker);
+  }, [pendingEnter, settled, items, setTicker]);
+
+  // Typing anywhere (outside inputs) opens search pre-filled; ⌘K / Ctrl+K toggles it.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const typing = target?.closest('input, textarea, [contenteditable="true"]');
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen(!useWorkspace.getState().searchOpen);
+      } else if (!typing && !e.metaKey && !e.ctrlKey && !e.altKey && /^[a-z0-9]$/i.test(e.key)) {
+        // The input gets focus before the key's default text insertion; seed the query
+        // ourselves and suppress the insertion so the character isn't typed twice.
+        e.preventDefault();
+        setQ(e.key.toUpperCase());
+        setSearchOpen(true);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [setSearchOpen]);
+
+  useEffect(() => {
+    if (searchOpen) inputRef.current?.focus();
+    else setQ('');
+    setActive(0);
+    setPendingEnter(false);
+  }, [searchOpen]);
+
+  if (!searchOpen) return null;
+
+  const choose = (ticker: string) => setTicker(ticker);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 grid place-items-start justify-center bg-black/40 pt-[12vh]"
+      onMouseDown={(e) => e.target === e.currentTarget && setSearchOpen(false)}
+    >
+      <div
+        role="dialog"
+        aria-label="Symbol search"
+        className="w-[min(560px,92vw)] overflow-hidden rounded-lg border border-border bg-surface shadow-2xl"
+      >
+        <input
+          ref={inputRef}
+          value={q}
+          onChange={(e) => {
+            setQ(e.target.value.toUpperCase());
+            setActive(0);
+            setPendingEnter(false);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setSearchOpen(false);
+            else if (e.key === 'ArrowDown') {
+              e.preventDefault();
+              setActive((a) => Math.min(a + 1, items.length - 1));
+            } else if (e.key === 'ArrowUp') {
+              e.preventDefault();
+              setActive((a) => Math.max(a - 1, 0));
+            } else if (e.key === 'Enter') {
+              if (settled && items[active]) choose(items[active].ticker);
+              else setPendingEnter(true);
+            }
+          }}
+          placeholder="Search symbol"
+          aria-label="Search symbol"
+          role="combobox"
+          aria-expanded="true"
+          aria-controls={listId}
+          aria-activedescendant={items[active] ? `${listId}-${active}` : undefined}
+          className="w-full border-b border-border bg-transparent px-4 py-3 text-base outline-none placeholder:text-fg-muted"
+        />
+        <ul id={listId} role="listbox" className="max-h-[50vh] overflow-y-auto py-1">
+          {items.map((s, i) => (
+            <li
+              key={s.ticker}
+              id={`${listId}-${i}`}
+              role="option"
+              aria-selected={i === active}
+              onMouseEnter={() => setActive(i)}
+              onClick={() => choose(s.ticker)}
+              className={`flex cursor-pointer items-center gap-3 px-4 py-2 text-sm ${
+                i === active ? 'bg-surface-raised' : ''
+              }`}
+            >
+              <span className="w-28 font-mono font-semibold">{symbolOf(s.ticker)}</span>
+              <span className="flex-1 truncate text-fg-muted">{s.name}</span>
+              <span className="text-xs text-fg-muted">{s.exchange}</span>
+              <button
+                type="button"
+                className="rounded px-1.5 text-fg-muted hover:bg-bg hover:text-fg"
+                aria-label={`Add ${symbolOf(s.ticker)} to watchlist`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  addToWatchlist(s.ticker);
+                }}
+              >
+                +
+              </button>
+            </li>
+          ))}
+          {results.isSuccess && items.length === 0 && (
+            <li className="px-4 py-6 text-center text-sm text-fg-muted">No symbols match “{q}”</li>
+          )}
+          {results.isError && (
+            <li className="px-4 py-6 text-center text-sm text-down">Search is unavailable</li>
+          )}
+        </ul>
+      </div>
+    </div>
+  );
+}

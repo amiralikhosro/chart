@@ -1,29 +1,138 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
-test('workspace renders a chart and switches series/theme without errors', async ({ page }) => {
+// The backend is mocked so this runs in CI without Postgres/Redis/ingest:
+// REST via page.route, the gateway via page.routeWebSocket.
+
+const HOUR = 3600;
+const END = Math.floor(Date.UTC(2026, 10, 28, 12) / 1000);
+
+function makeBars(count: number, step: number, end = END) {
+  return Array.from({ length: count }, (_, i) => {
+    const close = 100 + Math.sin(i / 8) * 5 + i * 0.01;
+    return {
+      time: end - (count - i) * step,
+      open: close - 0.5,
+      high: close + 1,
+      low: close - 1,
+      close,
+      volume: 1000 + i,
+    };
+  });
+}
+
+const SYMBOLS = [
+  {
+    id: 1,
+    ticker: 'BINANCE:BTCUSDT',
+    name: 'BTC / USDT',
+    exchange: 'BINANCE',
+    assetClass: 'crypto',
+    timezone: 'UTC',
+    pricePrecision: 2,
+  },
+  {
+    id: 2,
+    ticker: 'BINANCE:ETHUSDT',
+    name: 'ETH / USDT',
+    exchange: 'BINANCE',
+    assetClass: 'crypto',
+    timezone: 'UTC',
+    pricePrecision: 2,
+  },
+];
+
+async function mockBackend(page: Page) {
+  const barRequests: URL[] = [];
+  await page.route('**/health', (r) =>
+    r.fulfill({ json: { status: 'ok', checks: { db: 'ok', redis: 'ok' } } }),
+  );
+  await page.route('**/v1/symbols**', (r) => {
+    const q = new URL(r.request().url()).searchParams.get('q') ?? '';
+    r.fulfill({ json: { symbols: SYMBOLS.filter((s) => s.ticker.includes(q.toUpperCase())) } });
+  });
+  await page.route('**/v1/quotes**', (r) =>
+    r.fulfill({
+      json: {
+        quotes: [
+          { ticker: 'BINANCE:BTCUSDT', price: 100, dayOpen: 99, changePct: 1.01, time: END },
+        ],
+      },
+    }),
+  );
+  await page.route('**/v1/bars**', (r) => {
+    const url = new URL(r.request().url());
+    barRequests.push(url);
+    const to = Number(url.searchParams.get('to') ?? END + HOUR);
+    const older = url.searchParams.has('to');
+    r.fulfill({
+      json: {
+        ticker: url.searchParams.get('ticker'),
+        interval: url.searchParams.get('interval'),
+        bars: makeBars(older ? 200 : 300, HOUR, to),
+        noMoreData: older,
+      },
+    });
+  });
+  let pushBar: (close: number) => void = () => {};
+  await page.routeWebSocket(/:4100\/ws/, (ws) => {
+    ws.send(JSON.stringify({ op: 'hello', version: 'test' }));
+    ws.onMessage((raw) => {
+      const msg = JSON.parse(String(raw));
+      if (msg.op === 'subscribe') ws.send(JSON.stringify({ op: 'subscribed', ...msg }));
+    });
+    pushBar = (close) =>
+      ws.send(
+        JSON.stringify({
+          op: 'bar',
+          ticker: 'BINANCE:BTCUSDT',
+          interval: '1D',
+          closed: false,
+          bar: { time: END, open: 99, high: close, low: 98, close, volume: 5 },
+        }),
+      );
+  });
+  return { barRequests, push: (close: number) => pushBar(close) };
+}
+
+test('workspace: live data, symbol search, history paging, theme', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  page.on('console', (m) => {
-    // The API may be offline in CI; only app errors fail the test.
-    if (m.type() === 'error' && !m.text().includes('localhost:4000')) errors.push(m.text());
-  });
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  const backend = await mockBackend(page);
 
   await page.goto('/');
-  const canvas = page.locator('main canvas').first();
-  await expect(canvas).toBeVisible();
-  const box = await canvas.boundingBox();
-  expect(box?.width).toBeGreaterThan(300);
-  expect(box?.height).toBeGreaterThan(200);
+  await expect(page.getByTestId('realtime-status')).toContainText('Live');
+  await expect(page.getByTestId('chart').locator('canvas').first()).toBeVisible();
+  await expect(page.getByTestId('legend')).toContainText('BTCUSDT · 1h');
 
-  for (const label of ['Bars', 'Line', 'Area', 'Candles']) {
-    await page.getByRole('button', { name: label, exact: true }).click();
-    await expect(page.getByRole('button', { name: label, exact: true })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
+  // Watchlist: REST snapshot, then a live 1D update.
+  await expect(page.getByTestId('last-BINANCE:BTCUSDT')).toHaveText('100.00');
+  backend.push(123.45);
+  await expect(page.getByTestId('last-BINANCE:BTCUSDT')).toHaveText('123.45');
+
+  // Typing opens symbol search pre-filled (no doubled first character).
+  await page.getByTestId('chart').click();
+  await page.keyboard.type('ETH');
+  await expect(page.getByRole('combobox', { name: 'Search symbol' })).toHaveValue('ETH');
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('legend')).toContainText('ETHUSDT · 1h');
+
+  // Dragging right scrolls into the past and requests an older page with `to`.
+  const box = (await page.getByTestId('chart').boundingBox())!;
+  for (let i = 0; i < 5; i++) {
+    await page.mouse.move(box.x + 100, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width - 100, box.y + box.height / 2, { steps: 5 });
+    await page.mouse.up();
   }
-  await page.getByRole('button', { name: '1D' }).click();
+  await expect.poll(() => backend.barRequests.some((u) => u.searchParams.has('to'))).toBe(true);
+
+  // Interval + theme persist across reload.
+  await page.getByRole('button', { name: '4h', exact: true }).click();
   await page.getByRole('button', { name: /light theme/i }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await page.reload();
+  await expect(page.getByTestId('legend')).toContainText('ETHUSDT · 4h');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
 
   await page.screenshot({ path: 'test-results/workspace.png' });

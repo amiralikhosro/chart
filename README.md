@@ -14,8 +14,9 @@ pnpm install
 pnpm infra:up                 # Postgres + TimescaleDB, Redis
 pnpm --filter @repo/api db:migrate
 pnpm wasm                     # build Rust indicator engine → packages/engine-wasm/pkg
+pnpm ingest                   # Binance backfill + live stream → TimescaleDB/Redis (runs migrations)
+pnpm gateway                  # realtime WebSocket gateway :4100
 pnpm dev                      # web :3000, api :4000
-cargo run -p gateway          # realtime gateway :4100
 ```
 
 ## Layout
@@ -41,6 +42,16 @@ cargo run -p gateway          # realtime gateway :4100
 | `pnpm --filter @repo/web e2e`                               | Playwright smoke test                         |
 | `pnpm rust:check`                                           | cargo fmt + clippy + test                     |
 | `pnpm --filter @repo/api db:generate`                       | new Drizzle migration from `src/db/schema.ts` |
+
+## Data flow
+
+```
+Binance REST ──backfill──┐
+Binance WS (11 intervals)─┴─> ingest ──> TimescaleDB (bars_1m, bars_1d) <── api /v1/bars (time_bucket)
+                                 └─────> Redis pub/sub bars:{ticker}:{interval} ──> gateway ──WS──> web
+```
+
+1m/1d are stored; other intervals are bucketed at query time. Initial backfill: 90 days of 1m and ~4 years of 1d (≈5 minutes for 8 symbols). If `HTTPS_PROXY` is set, ingest tunnels the WebSocket through it.
 
 ## Ports
 

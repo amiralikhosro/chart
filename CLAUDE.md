@@ -20,6 +20,9 @@ Master plan: `docs/PLAN.md` — read it before starting any workstream. Skills m
 
 See README.md. Verify changes with `pnpm lint typecheck test` (turbo), `pnpm rust:check`, and `pnpm --filter @repo/web e2e` for UI changes. Rust binaries live in `~/.cargo/bin` (add to PATH).
 
-- Market-data DDL lives in `infra/postgres/init.sql` (TimescaleDB); app tables are Drizzle (`apps/api/src/db/schema.ts`) — never mix them.
+- Market-data DDL is versioned SQL in `infra/postgres/migrations/` (TimescaleDB), applied by `services/ingest` on startup via `sqlx::migrate!`; app tables are Drizzle (`apps/api/src/db/schema.ts`) — never mix them. Rust uses runtime `sqlx::query` only (no compile-time macros: CI has no DB).
+- Live bars: ingest streams every interval natively from Binance and publishes `bars:{ticker}:{interval}`; clients replace the bar with the same time — never aggregate live bars in the browser.
+- Backfill progress lives in `market.backfill_state`, not `max(ts)` (live writes the newest bar first).
+- Bucketed queries must snap the lower bound with the same `time_bucket` call (else the oldest bucket is partial).
 - Chart colors must be resolved to rgba before reaching the renderer (`apps/web/src/lib/css-color.ts`); tokens are oklch.
 - TypeScript is pinned to ~6.0 because typescript-eslint 8.x does not support TS 7 yet; revisit when it does.

@@ -3,7 +3,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { HealthStatus } from '@repo/types';
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
+import { API_URL } from '@/lib/config';
 
 export function ApiStatus() {
   const { data, isError } = useQuery({

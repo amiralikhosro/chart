@@ -3,6 +3,7 @@ import { buildApp } from './app';
 import { createDb } from './db/client';
 import { loadEnv } from './env';
 import { createAuth } from './lib/auth';
+import { createMarketRepo } from './market/repo';
 
 const env = loadEnv();
 const { sql, db } = createDb(env.DATABASE_URL);
@@ -12,6 +13,7 @@ const app = await buildApp({
   webOrigin: env.WEB_ORIGIN,
   logger: true,
   auth: createAuth(db, env),
+  market: createMarketRepo(sql),
   probes: { db: () => sql`select 1`, redis: () => redis.ping() },
 });
 
