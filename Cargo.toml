@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/engine-core", "crates/engine-wasm", "services/gateway", "services/ingest", "services/alerts"]
+members = ["crates/engine-core", "crates/engine-wasm", "crates/lang", "services/gateway", "services/ingest", "services/alerts"]
 
 [workspace.package]
 edition = "2024"
@@ -10,6 +10,7 @@ license = "UNLICENSED"
 
 [workspace.dependencies]
 engine-core = { path = "crates/engine-core" }
+lang = { path = "crates/lang" }
 axum = { version = "0.8.9", features = ["ws"] }
 tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "signal", "net", "time", "sync", "io-util"] }
 tower-http = { version = "0.7", features = ["cors", "trace"] }

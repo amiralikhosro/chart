@@ -1,0 +1,236 @@
+#![allow(clippy::float_cmp, clippy::needless_range_loop)] // exact expected values in tests
+
+//! End-to-end: source → check → run, cross-checked against engine-core's golden fixtures.
+
+use lang::{Bars, Severity, check, run};
+
+fn csv(text: &str) -> Vec<Vec<f64>> {
+    let mut lines = text.lines();
+    let cols = lines.next().unwrap().split(',').count();
+    let mut out = vec![Vec::new(); cols];
+    for line in lines {
+        for (i, cell) in line.split(',').enumerate() {
+            out[i].push(if cell == "nan" {
+                f64::NAN
+            } else {
+                cell.parse().unwrap()
+            });
+        }
+    }
+    out
+}
+
+macro_rules! golden {
+    ($name:literal) => {
+        csv(include_str!(concat!(
+            "../../engine-core/tests/golden/",
+            $name,
+            ".csv"
+        )))
+    };
+}
+
+fn input() -> Vec<Vec<f64>> {
+    golden!("input")
+}
+
+fn bars(c: &[Vec<f64>]) -> Bars<'_> {
+    Bars {
+        time: &c[0],
+        open: &c[1],
+        high: &c[2],
+        low: &c[3],
+        close: &c[4],
+        volume: &c[5],
+    }
+}
+
+fn plots(src: &str) -> Vec<Vec<f64>> {
+    let c = check(src).unwrap_or_else(|e| panic!("{src}\n{e:?}"));
+    let data = input();
+    run(&c, &[], bars(&data))
+        .plots
+        .into_iter()
+        .map(|p| p.values)
+        .collect()
+}
+
+fn assert_close(name: &str, got: &[f64], want: &[f64]) {
+    assert_eq!(got.len(), want.len(), "{name}: length");
+    for (i, (g, w)) in got.iter().zip(want).enumerate() {
+        if w.is_nan() {
+            assert!(g.is_nan(), "{name}[{i}]: expected na, got {g}");
+        } else {
+            assert!(
+                (g - w).abs() <= 1e-9 * w.abs().max(1.0),
+                "{name}[{i}]: got {g}, want {w}"
+            );
+        }
+    }
+}
+
+#[test]
+fn builtin_ta_matches_the_engine() {
+    let p = plots(
+        "indicator \"ta\"\nplot(ta.sma(close, 20))\nplot(ta.ema(close, 20))\nplot(ta.wma(close, 20))\nplot(ta.rsi(close, 14))\nplot(ta.atr(14))",
+    );
+    assert_close("sma", &p[0], &golden!("sma_20")[0]);
+    assert_close("ema", &p[1], &golden!("ema_20")[0]);
+    assert_close("wma", &p[2], &golden!("wma_20")[0]);
+    assert_close("rsi", &p[3], &golden!("rsi_14")[0]);
+    assert_close("atr", &p[4], &golden!("atr_14")[0]);
+}
+
+#[test]
+fn indicators_written_in_the_language_match_the_engine() {
+    // Bollinger Bands from primitives.
+    let p = plots(
+        "indicator \"bb\" (overlay: true)\nlet len = input.int(\"Length\", 20)\nlet mult = input.float(\"Mult\", 2)\nlet basis = ta.sma(close, len)\nlet dev = mult * ta.stdev(close, len)\nplot(basis)\nplot(basis + dev)\nplot(basis - dev)",
+    );
+    let bb = golden!("bbands_20_2");
+    assert_close("bb.mid", &p[0], &bb[0]);
+    assert_close("bb.up", &p[1], &bb[1]);
+    assert_close("bb.lo", &p[2], &bb[2]);
+    // MACD from EMAs (same seeding as engine-core).
+    let p = plots(
+        "indicator \"macd\"\nlet m = ta.ema(close, 12) - ta.ema(close, 26)\nlet s = ta.ema(m, 9)\nplot(m)\nplot(s)\nplot(m - s, style: \"histogram\")",
+    );
+    let macd = golden!("macd_12_26_9");
+    assert_close("macd", &p[0], &macd[0]);
+    assert_close("macd.signal", &p[1], &macd[1]);
+    assert_close("macd.hist", &p[2], &macd[2]);
+    // OBV with var + history.
+    let p = plots(
+        "indicator \"obv\"\nvar obv = 0\nif bar_index == 0 { obv := volume } else if close > close[1] { obv := obv + volume } else if close < close[1] { obv := obv - volume }\nplot(obv)",
+    );
+    assert_close("obv", &p[0], &golden!("obv")[0]);
+}
+
+#[test]
+fn var_let_and_history_semantics() {
+    let data = vec![
+        vec![0.0, 60.0, 120.0, 180.0],
+        vec![1.0; 4],
+        vec![1.0; 4],
+        vec![1.0; 4],
+        vec![10.0, 11.0, 9.0, 12.0],
+        vec![1.0; 4],
+    ];
+    let c = check(
+        "var count = 0\ncount := count + 1\nlet up = close > close[1]\nlet onlyUp = 0\nif up { plot(1) }\nplot(count)\nplot(close[1])\nplot(up ? 1 : 0)",
+    );
+    // plot inside `if` is rejected...
+    let errs = c.unwrap_err();
+    assert!(errs[0].message.contains("top level"));
+    // ...so use a ternary.
+    let c = check("var count = 0\ncount := count + 1\nlet up = close > close[1]\nplot(count)\nplot(close[1])\nplot(up ? 1 : na)").unwrap();
+    let out = run(&c, &[], bars(&data));
+    assert_eq!(out.plots[0].values, vec![1.0, 2.0, 3.0, 4.0]);
+    assert!(out.plots[1].values[0].is_nan());
+    assert_eq!(&out.plots[1].values[1..], &[10.0, 11.0, 9.0]);
+    let up = &out.plots[2].values;
+    assert!(up[0].is_nan() && up[1] == 1.0 && up[2].is_nan() && up[3] == 1.0);
+}
+
+#[test]
+fn per_bar_colors_and_inputs() {
+    let c = check("let len = input.int(\"Len\", 3, min: 2, max: 5)\nplot(ta.sma(close, len), color: close > open ? #00ff00 : #ff0000)").unwrap();
+    assert_eq!(c.meta.inputs[0].default, 3.0);
+    let data = input();
+    let out = run(&c, &[99.0], bars(&data)); // clamped to 5
+    assert!(out.plots[0].values[3].is_nan() && !out.plots[0].values[4].is_nan());
+    let colors = out.plots[0].colors.as_ref().unwrap();
+    let expect = |i: usize| {
+        if data[4][i] > data[1][i] {
+            f64::from(0x00ff_00ffu32)
+        } else {
+            f64::from(0xff00_00ffu32)
+        }
+    };
+    for i in 0..10 {
+        assert_eq!(colors[i], expect(i));
+    }
+}
+
+#[test]
+fn errors_point_at_the_problem() {
+    let e = check("let x = close\nlet y = x + true").unwrap_err();
+    assert_eq!(e[0].span.line, 2);
+    assert!(e[0].message.contains("arithmetic needs numbers"));
+    let e = check("let len = close\nplot(ta.sma(close, len))").unwrap_err();
+    assert!(e[0].message.contains("length must be fixed"));
+    let e = check("plot(ta.smaa(close, 3))").unwrap_err();
+    assert!(e[0].message.contains("unknown function `ta.smaa`"));
+    let e = check("let a = 1\na := 2").unwrap_err();
+    assert!(e[0].message.contains("not a `var`"));
+    let e = check("strategy.entry(\"L\", strategy.long)").unwrap_err();
+    assert!(e[0].message.contains("strategy"));
+    let e = check("let x = close[-1]\nplot(x)").unwrap_err();
+    assert!(e[0].message.contains("future"));
+    // Collects several errors at once.
+    assert_eq!(check("plot(foo)\nplot(bar)").unwrap_err().len(), 2);
+}
+
+#[test]
+fn warns_about_conditional_ta() {
+    let c = check("plot(close > open ? ta.sma(close, 3) : 0)").unwrap();
+    assert!(
+        c.warnings
+            .iter()
+            .any(|w| w.severity == Severity::Warning && w.message.contains("inside a condition"))
+    );
+}
+
+#[test]
+fn backtest_fills_next_open_and_reverses() {
+    // Bars: open/close chosen so P&L is easy to check by hand.
+    let data = vec![
+        vec![0.0, 1.0, 2.0, 3.0, 4.0],
+        vec![100.0, 100.0, 110.0, 120.0, 90.0], // open
+        vec![200.0; 5],
+        vec![50.0; 5],
+        vec![100.0, 105.0, 115.0, 100.0, 95.0], // close
+        vec![1.0; 5],
+    ];
+    let c = check(
+        "strategy \"flip\" (initial_capital: 1000, qty_percent: 100)\nif bar_index == 0 { strategy.entry(\"L\", strategy.long) }\nif bar_index == 2 { strategy.entry(\"S\", strategy.short) }\nif bar_index == 3 { strategy.close_all() }",
+    )
+    .unwrap();
+    let bt = run(&c, &[], bars(&data)).backtest.unwrap();
+    // Long 10 units @100 (bar 1 open) → reversed @120 (bar 3 open): +200.
+    // Short 1200/120 = 10 units @120 → closed @90 (bar 4 open): +300.
+    assert_eq!(bt.trades.len(), 2);
+    assert_eq!(
+        (bt.trades[0].entry_price, bt.trades[0].exit_price),
+        (100.0, Some(120.0))
+    );
+    assert!((bt.trades[0].pnl - 200.0).abs() < 1e-9);
+    assert_eq!(bt.trades[1].direction, "short");
+    assert!((bt.trades[1].pnl - 300.0).abs() < 1e-9);
+    assert!((bt.metrics.net_profit - 500.0).abs() < 1e-9);
+    assert_eq!(bt.metrics.win_rate, Some(100.0));
+    assert_eq!(bt.metrics.profit_factor, None); // no losing trades
+    assert_eq!(bt.equity.len(), 5);
+    // Equity marks the open long at bar 2's close: 1000 + 10 * (115 - 100).
+    assert!((bt.equity[2] - 1150.0).abs() < 1e-9);
+}
+
+#[test]
+fn backtest_commission_and_open_position() {
+    let data = vec![
+        vec![0.0, 1.0, 2.0],
+        vec![100.0, 100.0, 100.0],
+        vec![100.0; 3],
+        vec![100.0; 3],
+        vec![100.0, 100.0, 110.0],
+        vec![1.0; 3],
+    ];
+    let c = check("strategy \"c\" (initial_capital: 1010, commission_percent: 1)\nif bar_index == 0 { strategy.entry(\"L\", strategy.long) }").unwrap();
+    let bt = run(&c, &[], bars(&data)).backtest.unwrap();
+    // Sized so position + 1% fee fit: 10 units, fee 10. Open at the end: unrealized +100 - fee.
+    assert_eq!(bt.trades.len(), 1);
+    assert!(bt.trades[0].exit_time.is_none());
+    assert!((bt.trades[0].qty - 10.0).abs() < 1e-9);
+    assert!((bt.trades[0].pnl - 90.0).abs() < 1e-9);
+    assert_eq!(bt.metrics.closed_trades, 0);
+}

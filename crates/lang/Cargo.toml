@@ -1,0 +1,17 @@
+[package]
+name = "lang"
+description = "ChartScript: indicator/strategy language — lexer, parser, checker, bar-by-bar interpreter, backtester."
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+engine-core.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+approx.workspace = true
+
+[lints]
+workspace = true

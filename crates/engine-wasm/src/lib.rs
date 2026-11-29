@@ -120,3 +120,142 @@ pub fn volume_profile(
     ];
     Ok(flat(&[&head, &p.rows]))
 }
+
+// ---------------------------------------------------------------- ChartScript
+
+#[derive(serde::Serialize)]
+struct CheckResult<'a> {
+    ok: bool,
+    diagnostics: Vec<lang::Diagnostic>,
+    meta: Option<&'a lang::Meta>,
+}
+
+/// Editor linting: never throws. JSON `{ ok, diagnostics: [{severity, message, line, col,
+/// endLine, endCol}], meta }`.
+#[wasm_bindgen]
+pub fn check_script(source: &str) -> String {
+    let json = match lang::check(source) {
+        Ok(c) => serde_json::to_string(&CheckResult {
+            ok: true,
+            diagnostics: c.warnings.clone(),
+            meta: Some(&c.meta),
+        }),
+        Err(errors) => serde_json::to_string(&CheckResult {
+            ok: false,
+            diagnostics: errors,
+            meta: None,
+        }),
+    };
+    json.unwrap_or_default()
+}
+
+/// Functions and values for completion/hover: JSON `{ funcs: [...], values: [...] }`.
+#[wasm_bindgen]
+pub fn script_builtins() -> String {
+    #[derive(serde::Serialize)]
+    struct Value {
+        name: &'static str,
+        ty: lang::builtins::Ty,
+        doc: &'static str,
+    }
+    let values: Vec<Value> = lang::builtins::VALUES
+        .iter()
+        .map(|(name, ty, doc)| Value { name, ty: *ty, doc })
+        .collect();
+    serde_json::json!({ "funcs": lang::builtins::FUNCS, "values": values }).to_string()
+}
+
+/// A compiled script; run it as many times as needed (new bars, new inputs).
+#[wasm_bindgen]
+pub struct Script {
+    compiled: lang::Compiled,
+}
+
+#[wasm_bindgen]
+impl Script {
+    /// Throws with the JSON diagnostics array when the script doesn't compile.
+    #[wasm_bindgen(constructor)]
+    pub fn new(source: &str) -> Result<Script, JsError> {
+        lang::check(source)
+            .map(|compiled| Script { compiled })
+            .map_err(|e| JsError::new(&serde_json::to_string(&e).unwrap_or_default()))
+    }
+
+    /// JSON `Meta`: kind, name, overlay, inputs, plots, hlines, strategy settings.
+    pub fn meta(&self) -> String {
+        serde_json::to_string(&self.compiled.meta).unwrap_or_default()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn run(
+        &self,
+        inputs: &[f64],
+        time: &[f64],
+        open: &[f64],
+        high: &[f64],
+        low: &[f64],
+        close: &[f64],
+        volume: &[f64],
+    ) -> Result<ScriptRun, JsError> {
+        let n = close.len();
+        if [time.len(), open.len(), high.len(), low.len(), volume.len()]
+            .iter()
+            .any(|&l| l != n)
+        {
+            return Err(JsError::new("bar columns must have equal lengths"));
+        }
+        let bars = lang::Bars {
+            time,
+            open,
+            high,
+            low,
+            close,
+            volume,
+        };
+        Ok(ScriptRun {
+            out: lang::run(&self.compiled, inputs, bars),
+        })
+    }
+}
+
+#[wasm_bindgen]
+pub struct ScriptRun {
+    out: lang::Output,
+}
+
+#[wasm_bindgen]
+impl ScriptRun {
+    pub fn plot_count(&self) -> usize {
+        self.out.plots.len()
+    }
+    pub fn plot_values(&self, i: usize) -> Vec<f64> {
+        self.out
+            .plots
+            .get(i)
+            .map_or_else(Vec::new, |p| p.values.clone())
+    }
+    /// Per-bar packed RGBA (NaN = default); empty when the plot's color is constant.
+    pub fn plot_colors(&self, i: usize) -> Vec<f64> {
+        self.out
+            .plots
+            .get(i)
+            .and_then(|p| p.colors.clone())
+            .unwrap_or_default()
+    }
+    /// JSON hlines with prices resolved from the inputs.
+    pub fn hlines(&self) -> String {
+        serde_json::to_string(&self.out.hlines).unwrap_or_default()
+    }
+    /// JSON `{ trades, metrics }`, or an empty string for indicators.
+    pub fn backtest(&self) -> String {
+        self.out.backtest.as_ref().map_or_else(String::new, |b| {
+            serde_json::to_string(b).unwrap_or_default()
+        })
+    }
+    pub fn equity(&self) -> Vec<f64> {
+        self.out
+            .backtest
+            .as_ref()
+            .map_or_else(Vec::new, |b| b.equity.clone())
+    }
+}

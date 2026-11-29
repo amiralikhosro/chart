@@ -1,0 +1,75 @@
+# ChartScript reference
+
+ChartScript is the platform's own language for indicators and strategies. It runs once per
+bar, from the oldest bar to the newest, in a WASM sandbox in the browser (and later on
+servers for alerts and screeners). **There are no loops**: every script finishes in time
+proportional to the number of bars, so no published script can hang the page.
+
+```text
+indicator "RSI bands" (overlay: false)
+
+let len = input.int("Length", 14, min: 1, max: 200)
+let r = ta.rsi(close, len)
+
+plot(r, "RSI", color: r > 70 ? #e5484d : r < 30 ? #30a46c : #2f8cf0)
+hline(70, "Overbought")
+hline(30, "Oversold")
+```
+
+## Header
+
+`indicator "Name" (overlay: true|false)` — overlay draws on the price pane; otherwise the
+script gets its own pane.
+
+`strategy "Name" (initial_capital: 10000, qty_percent: 100, commission_percent: 0.1)` —
+enables `strategy.*` orders and the strategy tester.
+
+## Statements
+
+| Statement                                  | Meaning                                                                  |
+| ------------------------------------------ | ------------------------------------------------------------------------ |
+| `let x = expr`                             | A value computed on every bar. `x[1]` is its value one bar ago.          |
+| `let n = 14` / `let n = input.int(…)`      | A constant (usable as a `length`).                                       |
+| `var x = expr`                             | Initialized once, on the first bar; keeps its value between bars.        |
+| `x := expr`                                | Update a `var`.                                                          |
+| `if cond { … } else if … { … } else { … }` | Conditional statements. A `let` inside a branch that didn't run is `na`. |
+| `plot(…)`, `hline(…)`                      | Output (top level only).                                                 |
+| `strategy.entry/close/close_all(…)`        | Orders (strategies).                                                     |
+
+Statements end at the end of a line or `;`. A line ending in an operator, `,` or an open
+`(`/`[` continues on the next line. Comments start with `//`.
+
+## Values and types
+
+Numbers (`na` = not available; any arithmetic with `na` gives `na`), booleans
+(`true/false`, `and or not`), colors (`#rrggbb`, `#rrggbbaa`, `color.rgb(r, g, b, alpha)`,
+`color.red …`) and text (titles and ids only). `cond ? a : b` picks a value.
+
+History: `name[n]` on any `let`/`var` name or built-in series (`close[1]`). The offset is
+a whole number ≥ 0 — there is no access to future bars.
+
+## Built-in series
+
+`open high low close volume time bar_index hl2 hlc3 ohlc4`
+
+## Functions
+
+- **Inputs:** `input.int(title, default, min:, max:, step:)`, `input.float(…)`,
+  `input.bool(title, default)` — shown in the indicator settings.
+- **Output:** `plot(series, title, color:, width: 1–4, style: "line" | "histogram" | "area")`,
+  `hline(price, title, color:)`.
+- **na:** `is_na(x)`, `nz(x, replacement = 0)`.
+- **Math:** `math.abs max min sqrt log exp pow round floor ceil sign`.
+- **TA** (stateful per call; `length` must be fixed): `ta.sma ema wma rma rsi stdev highest
+lowest change roc atr tr cum crossover crossunder cross`. Results match the platform's
+  built-in indicators exactly (tested against the engine's golden fixtures). A `ta.*` call
+  inside an `if` branch or `? :` only updates on bars where it runs — the editor warns.
+- **Strategy:** `strategy.entry(id, strategy.long | strategy.short)`, `strategy.close(id)`,
+  `strategy.close_all()`.
+
+## Strategy semantics
+
+Orders placed on a bar fill at the **next bar's open**. One net position: an entry in the
+other direction closes and reverses; an entry in the same direction is ignored. Position
+size = `qty_percent` of equity at the fill; commission is charged on both sides. Equity is
+marked to each bar's close. An open position at the end is reported with unrealized P&L.

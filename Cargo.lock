@@ -508,6 +508,9 @@ name = "engine-wasm"
 version = "0.0.0"
 dependencies = [
  "engine-core",
+ "lang",
+ "serde",
+ "serde_json",
  "wasm-bindgen",
 ]
 
@@ -1178,6 +1181,15 @@ dependencies = [
  "cfg-if",
  "futures-util",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "lang"
+version = "0.0.0"
+dependencies = [
+ "approx",
+ "engine-core",
+ "serde",
 ]
 
 [[package]]
