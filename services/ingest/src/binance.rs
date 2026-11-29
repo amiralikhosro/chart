@@ -2,24 +2,15 @@
 
 use std::time::Duration;
 
+use tokio::sync::Semaphore;
+
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
-/// (our interval, Binance interval). Every interval the UI offers is streamed natively,
-/// so clients never aggregate live bars themselves.
-pub const INTERVALS: &[(&str, &str)] = &[
-    ("1m", "1m"),
-    ("3m", "3m"),
-    ("5m", "5m"),
-    ("15m", "15m"),
-    ("30m", "30m"),
-    ("1h", "1h"),
-    ("2h", "2h"),
-    ("4h", "4h"),
-    ("1D", "1d"),
-    ("1W", "1w"),
-    ("1M", "1M"),
-];
+/// (our interval, Binance interval) of the streams ingest subscribes to. Every other
+/// interval is aggregated from these server-side (`aggregate.rs`), so clients never
+/// aggregate live bars themselves.
+pub const INTERVALS: &[(&str, &str)] = &[("1m", "1m"), ("1D", "1d")];
 
 pub fn to_ours(binance: &str) -> Option<&'static str> {
     INTERVALS
@@ -127,15 +118,19 @@ pub fn parse_ws(text: &str) -> Result<LiveKline> {
     })
 }
 
-/// Combined-stream URL for every symbol × interval.
-pub fn stream_url(base: &str, symbols: &[String]) -> String {
-    let streams: Vec<String> = symbols
+/// Kline stream names for every symbol × [`INTERVALS`].
+pub fn kline_streams(symbols: &[String]) -> Vec<String> {
+    symbols
         .iter()
         .flat_map(|s| {
             let s = s.to_lowercase();
             INTERVALS.iter().map(move |(_, b)| format!("{s}@kline_{b}"))
         })
-        .collect();
+        .collect()
+}
+
+/// Combined-stream URL.
+pub fn stream_url(base: &str, streams: &[String]) -> String {
     format!("{base}/stream?streams={}", streams.join("/"))
 }
 
@@ -157,7 +152,12 @@ pub struct SymbolMeta {
 pub struct Rest {
     http: reqwest::Client,
     base: String,
+    /// Caps concurrent requests across every backfill task.
+    permits: Semaphore,
 }
+
+/// Binance allows 6000 request weight per minute per IP; slow down well before it.
+const WEIGHT_SOFT_LIMIT: u64 = 4000;
 
 impl Rest {
     pub fn new(base: &str) -> Result<Self> {
@@ -168,15 +168,36 @@ impl Rest {
                 .user_agent("charting-ingest/0.0")
                 .build()?,
             base: base.trim_end_matches('/').to_owned(),
+            permits: Semaphore::new(12),
         })
     }
 
     async fn get(&self, path_and_query: &str) -> Result<String> {
         let url = format!("{}{path_and_query}", self.base);
+        let _permit = self.permits.acquire().await?;
         for attempt in 0..5u32 {
             let res = self.http.get(&url).send().await;
             match res {
-                Ok(r) if r.status().is_success() => return Ok(r.text().await?),
+                Ok(r) if r.status().is_success() => {
+                    let used = r
+                        .headers()
+                        .get("x-mbx-used-weight-1m")
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(|v| v.parse::<u64>().ok())
+                        .unwrap_or(0);
+                    let body = r.text().await?;
+                    if used > WEIGHT_SOFT_LIMIT {
+                        // The window is a calendar minute: wait for the next one.
+                        let secs = 61
+                            - (std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map_or(0, |d| d.as_secs())
+                                % 60);
+                        tracing::info!(used, secs, "request weight high; pausing");
+                        tokio::time::sleep(Duration::from_secs(secs)).await;
+                    }
+                    return Ok(body);
+                }
                 Ok(r) if r.status().as_u16() == 429 || r.status().as_u16() == 418 => {
                     let wait = r
                         .headers()
@@ -209,6 +230,19 @@ impl Rest {
             ))
             .await?;
         parse_rest_klines(&body)
+    }
+
+    /// Every eligible USDT spot pair (`universe::parse_exchange_info`).
+    pub async fn universe(&self) -> Result<Vec<SymbolMeta>> {
+        let body = self
+            .get("/api/v3/exchangeInfo?permissions=SPOT&symbolStatus=TRADING&showPermissionSets=false")
+            .await?;
+        crate::universe::parse_exchange_info(&body)
+    }
+
+    /// 24h statistics for every symbol (weight 80).
+    pub async fn tickers_24h(&self) -> Result<Vec<(String, crate::universe::Stats)>> {
+        crate::universe::parse_tickers(&self.get("/api/v3/ticker/24hr").await?)
     }
 
     pub async fn exchange_info(&self, symbols: &[String]) -> Result<Vec<SymbolMeta>> {
@@ -286,11 +320,15 @@ mod tests {
     }
 
     #[test]
-    fn builds_stream_url_for_all_intervals() {
-        let url = stream_url("wss://x", &["BTCUSDT".into()]);
-        assert!(url.starts_with("wss://x/stream?streams=btcusdt@kline_1m/"));
-        assert!(url.ends_with("btcusdt@kline_1M"));
-        assert_eq!(url.matches("@kline_").count(), INTERVALS.len());
+    fn builds_stream_url_for_native_intervals() {
+        let url = stream_url(
+            "wss://x",
+            &kline_streams(&["BTCUSDT".into(), "ETHUSDT".into()]),
+        );
+        assert_eq!(
+            url,
+            "wss://x/stream?streams=btcusdt@kline_1m/btcusdt@kline_1d/ethusdt@kline_1m/ethusdt@kline_1d"
+        );
     }
 
     #[test]

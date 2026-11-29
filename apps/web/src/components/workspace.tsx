@@ -22,6 +22,7 @@ import { LayoutGridMenu } from './layout-grid-menu';
 import { LayoutMenu } from './layout-menu';
 import { IndicatorsMenu } from './indicators-menu';
 import { StatusBar } from './status-bar';
+import { SiteNav } from './site-nav';
 import { SymbolSearch } from './symbol-search';
 
 // Canvas charts are browser-only.
@@ -39,7 +40,7 @@ export function Workspace() {
   const setSearchOpen = useWorkspace((s) => s.setSearchOpen);
 
   useEffect(() => {
-    void useWorkspace.persist.rehydrate();
+    void Promise.resolve(useWorkspace.persist.rehydrate()).then(openLinkedSymbol);
     void useScriptEditor.persist.rehydrate();
   }, []);
   const editorOpen = useScriptEditor((s) => s.open);
@@ -81,8 +82,9 @@ export function Workspace() {
   }, [theme]);
 
   return (
-    <div className="grid h-dvh grid-rows-[auto_1fr_auto]">
-      <header className="flex items-center gap-1 border-b border-border bg-surface px-2 py-1">
+    <div className="grid h-dvh grid-cols-[minmax(0,1fr)] grid-rows-[auto_1fr_auto]">
+      <header className="flex min-w-0 flex-wrap items-center gap-1 border-b border-border bg-surface px-2 py-1">
+        <SiteNav className="mr-1 border-r border-border pr-2" />
         <button
           type="button"
           onClick={() => setSearchOpen(true)}
@@ -175,6 +177,19 @@ export function Workspace() {
       )}
     </div>
   );
+}
+
+/**
+ * `/?symbol=EXCHANGE:SYMBOL` (links from the screener, heatmap and symbol pages) opens that
+ * symbol on the active chart, then drops the parameter so a reload keeps the saved layout.
+ */
+function openLinkedSymbol() {
+  const url = new URL(window.location.href);
+  const symbol = url.searchParams.get('symbol');
+  if (!symbol) return;
+  if (/^[A-Z0-9_]+:[A-Z0-9._-]+$/.test(symbol)) useWorkspace.getState().setTicker(symbol);
+  url.searchParams.delete('symbol');
+  window.history.replaceState(null, '', url.pathname + url.search + url.hash);
 }
 
 /** Alt+key drawing shortcuts (shown in tool tooltips). */

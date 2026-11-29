@@ -1,12 +1,29 @@
 import type { Sql } from 'postgres';
-import type { Bar, BarsQuery, BarsResponse, Quote, SymbolInfo } from '@repo/types';
+import {
+  PerformancePeriod,
+  type Bar,
+  type BarsQuery,
+  type BarsResponse,
+  type Quote,
+  type ScreenerQuery,
+  type ScreenerResponse,
+  type SymbolInfo,
+  type SymbolOverview,
+} from '@repo/types';
+import { PERIOD_SQL, screenerSql } from './screener';
 import { barsSql } from './sql';
 
 export interface MarketRepo {
   searchSymbols(q: string, limit: number): Promise<SymbolInfo[]>;
   bars(query: BarsQuery, nowSeconds: number): Promise<BarsResponse | null>;
   quotes(tickers: string[]): Promise<Quote[]>;
+  screener(query: ScreenerQuery): Promise<ScreenerResponse>;
+  overview(ticker: string): Promise<SymbolOverview | null>;
 }
+
+const num = (v: unknown) => (v == null ? null : Number(v));
+const pct = (price: number | null, base: number | null) =>
+  price == null || base == null || base === 0 ? null : (price / base - 1) * 100;
 
 interface SymbolRow {
   id: number;
@@ -97,6 +114,85 @@ export function createMarketRepo(sql: Sql): MarketRepo {
         changePct: r.open === 0 ? 0 : ((r.close - r.open) / r.open) * 100,
         time: Number(r.time),
       }));
+    },
+
+    async screener(query) {
+      const { text, params } = screenerSql(query);
+      const rows = await sql.unsafe<Record<string, unknown>[]>(text, params);
+      return {
+        total: Number(rows[0]?.total ?? 0),
+        rows: rows.map((r) => ({
+          ticker: String(r.ticker),
+          name: String(r.name),
+          base: String(r.base),
+          pricePrecision: Number(r.price_precision),
+          rank: num(r.volume_rank),
+          price: Number(r.price),
+          changePct: Number(r.change_pct),
+          changeWeekPct: num(r.change_week),
+          changeMonthPct: num(r.change_month),
+          high: Number(r.high),
+          low: Number(r.low),
+          volume: Number(r.volume),
+          quoteVolume: Number(r.quote_volume),
+          updatedAt: Number(r.updated_at),
+        })),
+      };
+    },
+
+    async overview(ticker) {
+      const periods = PerformancePeriod.options;
+      // Period subqueries are constants from PERIOD_SQL; the ticker is a parameter.
+      const [r] = await sql.unsafe<Record<string, unknown>[]>(
+        `SELECT s.ticker, s.name, s.exchange, s.base, s.quote, s.price_precision, s.tier, s.volume_rank,
+                st.price, st.change_pct_24h, st.high_24h, st.low_24h, st.volume_24h, st.quote_volume_24h,
+                extract(epoch FROM st.updated_at)::bigint AS updated_at,
+                coalesce(st.price, (SELECT close FROM market.bars_1d WHERE symbol_id = s.id ORDER BY ts DESC LIMIT 1)) AS last,
+                ${periods.map((k, i) => `${PERIOD_SQL[k]} AS p${i}`).join(',\n                ')},
+                y.high52, y.low52, a.ath, extract(epoch FROM a.first_ts)::bigint AS first_ts
+         FROM market.symbols s
+         LEFT JOIN market.symbol_stats st ON st.symbol_id = s.id
+         LEFT JOIN LATERAL (
+           SELECT max(high) AS high52, min(low) AS low52 FROM market.bars_1d
+           WHERE symbol_id = s.id AND ts > now() - INTERVAL '52 weeks'
+         ) y ON true
+         LEFT JOIN LATERAL (
+           SELECT max(high) AS ath, min(ts) AS first_ts FROM market.bars_1d WHERE symbol_id = s.id
+         ) a ON true
+         WHERE s.ticker = $1`,
+        [ticker],
+      );
+      if (!r) return null;
+      const last = num(r.last);
+      return {
+        ticker: String(r.ticker),
+        name: String(r.name),
+        exchange: String(r.exchange),
+        base: String(r.base),
+        quote: String(r.quote),
+        pricePrecision: Number(r.price_precision),
+        tracked: r.tier != null,
+        rank: num(r.volume_rank),
+        stats:
+          r.price == null
+            ? null
+            : {
+                price: Number(r.price),
+                changePct: Number(r.change_pct_24h),
+                high: Number(r.high_24h),
+                low: Number(r.low_24h),
+                volume: Number(r.volume_24h),
+                quoteVolume: Number(r.quote_volume_24h),
+                updatedAt: Number(r.updated_at),
+              },
+        performance: Object.fromEntries(
+          periods.map((k, i) => [k, pct(last, num(r[`p${i}`]))]),
+        ) as SymbolOverview['performance'],
+        high52w: num(r.high52),
+        low52w: num(r.low52),
+        allTimeHigh: num(r.ath),
+        historyStart: num(r.first_ts),
+      };
     },
   };
 }

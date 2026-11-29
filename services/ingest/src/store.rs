@@ -3,7 +3,9 @@
 use anyhow::Result;
 use sqlx::PgPool;
 
+use crate::aggregate::{Derived, Seed};
 use crate::binance::{Bar, SymbolMeta};
+use crate::universe::{Stats, Tier};
 
 #[derive(Debug, Clone, Copy)]
 pub enum Table {
@@ -39,12 +41,19 @@ impl Table {
     }
 }
 
-pub async fn upsert_symbol(pool: &PgPool, exchange: &str, meta: &SymbolMeta) -> Result<i32> {
+pub async fn upsert_symbol(
+    pool: &PgPool,
+    exchange: &str,
+    meta: &SymbolMeta,
+    tier: Tier,
+    rank: i32,
+) -> Result<i32> {
     let id = sqlx::query_scalar(
-        "INSERT INTO market.symbols (ticker, exchange, base, quote, name, price_precision)
-         VALUES ($1, $2, $3, $4, $5, $6)
+        "INSERT INTO market.symbols (ticker, exchange, base, quote, name, price_precision, tier, volume_rank)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
          ON CONFLICT (ticker) DO UPDATE
-           SET name = EXCLUDED.name, price_precision = EXCLUDED.price_precision
+           SET name = EXCLUDED.name, price_precision = EXCLUDED.price_precision,
+               tier = EXCLUDED.tier, volume_rank = EXCLUDED.volume_rank
          RETURNING id",
     )
     .bind(format!("{exchange}:{}", meta.symbol))
@@ -53,9 +62,146 @@ pub async fn upsert_symbol(pool: &PgPool, exchange: &str, meta: &SymbolMeta) -> 
     .bind(&meta.quote)
     .bind(format!("{} / {}", meta.base, meta.quote))
     .bind(i16::from(meta.precision))
+    .bind(tier.as_str())
+    .bind(rank)
     .fetch_one(pool)
     .await?;
     Ok(id)
+}
+
+/// Symbols of `exchange` not in `tracked` stop being tracked (and leave the screener).
+pub async fn untrack_others(pool: &PgPool, exchange: &str, tracked: &[i32]) -> Result<u64> {
+    let r = sqlx::query(
+        "UPDATE market.symbols SET tier = NULL, volume_rank = NULL
+         WHERE exchange = $1 AND tier IS NOT NULL AND id <> ALL($2)",
+    )
+    .bind(exchange)
+    .bind(tracked)
+    .execute(pool)
+    .await?;
+    Ok(r.rows_affected())
+}
+
+/// Batch upsert of the latest 24h stats.
+pub async fn upsert_stats(pool: &PgPool, rows: &[(i32, Stats)]) -> Result<()> {
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let col = |f: fn(&Stats) -> f64| rows.iter().map(|(_, s)| f(s)).collect::<Vec<_>>();
+    sqlx::query(
+        "INSERT INTO market.symbol_stats
+           (symbol_id, price, open_24h, high_24h, low_24h, volume_24h, quote_volume_24h, change_pct_24h, updated_at)
+         SELECT u.id, u.p, u.o, u.h, u.l, u.v, u.q, u.c, now()
+         FROM UNNEST($1::int[], $2::float8[], $3::float8[], $4::float8[], $5::float8[], $6::float8[], $7::float8[], $8::float8[])
+           AS u(id, p, o, h, l, v, q, c)
+         ON CONFLICT (symbol_id) DO UPDATE
+           SET price = EXCLUDED.price, open_24h = EXCLUDED.open_24h, high_24h = EXCLUDED.high_24h,
+               low_24h = EXCLUDED.low_24h, volume_24h = EXCLUDED.volume_24h,
+               quote_volume_24h = EXCLUDED.quote_volume_24h, change_pct_24h = EXCLUDED.change_pct_24h,
+               updated_at = now()",
+    )
+    .bind(rows.iter().map(|(id, _)| *id).collect::<Vec<_>>())
+    .bind(col(|s| s.price))
+    .bind(col(|s| s.open))
+    .bind(col(|s| s.high))
+    .bind(col(|s| s.low))
+    .bind(col(|s| s.volume))
+    .bind(col(|s| s.quote_volume))
+    .bind(col(Stats::change_pct))
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Live writes for many symbols in one statement (same guard as [`upsert_bars`]).
+/// At most one row per (symbol, time): callers dedupe.
+pub async fn upsert_bars_multi(pool: &PgPool, table: Table, rows: &[(i32, Bar)]) -> Result<()> {
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let t = table.name();
+    let sql = format!(
+        "INSERT INTO {t} (symbol_id, ts, open, high, low, close, volume)
+         SELECT u.id, to_timestamp(u.t::double precision), u.o, u.h, u.l, u.c, u.v
+         FROM UNNEST($1::int[], $2::bigint[], $3::float8[], $4::float8[], $5::float8[], $6::float8[], $7::float8[])
+           AS u(id, t, o, h, l, c, v)
+         ON CONFLICT (symbol_id, ts) DO UPDATE
+           SET open = EXCLUDED.open, high = EXCLUDED.high, low = EXCLUDED.low,
+               close = EXCLUDED.close, volume = EXCLUDED.volume
+           WHERE EXCLUDED.volume >= {t}.volume"
+    );
+    let col = |f: fn(&Bar) -> f64| rows.iter().map(|(_, b)| f(b)).collect::<Vec<_>>();
+    sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(rows.iter().map(|(id, _)| *id).collect::<Vec<_>>())
+        .bind(rows.iter().map(|(_, b)| b.time).collect::<Vec<_>>())
+        .bind(col(|b| b.open))
+        .bind(col(|b| b.high))
+        .bind(col(|b| b.low))
+        .bind(col(|b| b.close))
+        .bind(col(|b| b.volume))
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Seeds for derived buckets: aggregates the stored source bars in `[start, boundary)`
+/// for each `(symbol, interval, boundary)`. One query per source table.
+pub async fn seeds(
+    pool: &PgPool,
+    table: Table,
+    keys: &[(i32, Derived, i64)],
+) -> Result<Vec<(i32, Derived, Seed)>> {
+    if keys.is_empty() {
+        return Ok(Vec::new());
+    }
+    let t = table.name();
+    let sql = format!(
+        "SELECT u.k::int, first(b.open, b.ts), max(b.high), min(b.low), last(b.close, b.ts), sum(b.volume)
+         FROM UNNEST($1::int[], $2::bigint[], $3::bigint[]) WITH ORDINALITY AS u(id, s, e, k)
+         JOIN {t} b ON b.symbol_id = u.id
+           AND b.ts >= to_timestamp(u.s::double precision) AND b.ts < to_timestamp(u.e::double precision)
+         GROUP BY u.k"
+    );
+    let starts: Vec<i64> = keys
+        .iter()
+        .map(|(_, iv, boundary)| iv.bucket(*boundary))
+        .collect();
+    let rows: Vec<(i32, f64, f64, f64, f64, f64)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .bind(keys.iter().map(|k| k.0).collect::<Vec<_>>())
+        .bind(&starts)
+        .bind(keys.iter().map(|k| k.2).collect::<Vec<_>>())
+        .fetch_all(pool)
+        .await?;
+    let mut out: Vec<(i32, Derived, Seed)> = keys
+        .iter()
+        .zip(&starts)
+        .map(|(&(id, iv, boundary), &start)| {
+            (
+                id,
+                iv,
+                Seed {
+                    start,
+                    boundary,
+                    agg: None,
+                },
+            )
+        })
+        .collect();
+    for (k, open, high, low, close, volume) in rows {
+        // ORDINALITY is 1-based.
+        if let Some(slot) = usize::try_from(k - 1).ok().and_then(|i| out.get_mut(i)) {
+            let start = slot.2.start;
+            slot.2.agg = Some(Bar {
+                time: start,
+                open,
+                high,
+                low,
+                close,
+                volume,
+            });
+        }
+    }
+    Ok(out)
 }
 
 /// Batch upsert. The `volume >=` guard keeps a newer snapshot of a forming bar from

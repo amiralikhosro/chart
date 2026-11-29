@@ -3,11 +3,14 @@
 
 #![allow(clippy::missing_errors_doc)] // internal service crate
 
+pub mod aggregate;
 pub mod backfill;
 pub mod binance;
 pub mod live;
 pub mod proxy;
+pub mod stats;
 pub mod store;
+pub mod universe;
 
 use std::collections::HashMap;
 
@@ -21,6 +24,8 @@ pub struct Instrument {
     pub symbol: String,
     /// Canonical ticker, e.g. `BINANCE:BTCUSDT`.
     pub ticker: String,
+    /// Days of 1m history to backfill on first sight (per tier).
+    pub minute_days: i64,
 }
 
 pub type Instruments = HashMap<String, Instrument>;

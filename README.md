@@ -21,9 +21,9 @@ pnpm alerts                   # price-alert evaluator (Redis bars → Postgres e
 pnpm dev                      # web :3000, api :4000
 ```
 
-## Features (Phase 1)
+## Features
 
-- Live crypto charts (8 Binance pairs): 1m–1M intervals, candles / bars / line / area / Heikin Ashi
+- Live crypto charts for the whole Binance USDT spot market (the 300 most traded pairs by default): 1m–1M intervals, candles / bars / line / area / Heikin Ashi
 - Infinite history scroll (paging keeps the viewport), live updates, resync after reconnect
 - Indicators computed in Rust→WASM: Volume, SMA, EMA, WMA, Bollinger Bands, VWAP, RSI, MACD, Stochastic, ATR, OBV
 - 17 drawing tools (lines, ray, arrow, horizontal/vertical/cross lines, rectangle, parallel channel, Fibonacci retracement, price/date ranges, long/short positions, text) with magnet, styles, lock; drawings follow the symbol across intervals
@@ -35,6 +35,7 @@ pnpm dev                      # web :3000, api :4000
 - Server-side price alerts (cross / cross up / cross down / above / below; once or every time), live in-app toasts + desktop notifications, HMAC-signed webhooks with SSRF protection; alert levels drawn on the chart
 - Indicator settings (edit parameters, multiple instances of the same indicator)
 - Symbol search (type anywhere or ⌘K), live watchlist, OHLC legend, light/dark, persisted workspace
+- Market pages: live **screener** (`/screener`: sort/filter by price, 24h/1W/1M change, range, volume; presets; state in the URL), **heatmap** (`/heatmap`: squarified treemap sized by volume, colored by 24h/1W/1M change) and server-rendered **symbol pages** (`/symbols/BINANCE-BTCUSDT`: price, 1-year chart, performance, 52-week range, key stats) with a sitemap; `/?symbol=EXCHANGE:SYMBOL` opens a chart
 
 ## Layout
 
@@ -63,12 +64,15 @@ pnpm dev                      # web :3000, api :4000
 ## Data flow
 
 ```
-Binance REST ──backfill──┐
-Binance WS (11 intervals)─┴─> ingest ──> TimescaleDB (bars_1m, bars_1d) <── api /v1/bars (time_bucket)
-                                 └─────> Redis pub/sub bars:{ticker}:{interval} ──> gateway ──WS──> web
+Binance REST ──backfill──────┐
+Binance WS (1m + 1D klines) ─┼─> ingest ──> TimescaleDB (bars_1m, bars_1d) <── api /v1/bars (time_bucket)
+Binance WS !miniTicker@arr ──┘     │   └──> market.symbol_stats <── api /v1/screener, /v1/symbols/:t/overview
+                                   └─────> Redis pub/sub bars:{ticker}:{interval} ──> gateway ──WS──> web
 ```
 
-1m/1d are stored; other intervals are bucketed at query time. Initial backfill: 90 days of 1m and ~4 years of 1d (≈5 minutes for 8 symbols). If `HTTPS_PROXY` is set, ingest tunnels the WebSocket through it.
+Universe: on start, ingest ranks every trading USDT spot pair (stablecoin and leveraged-token bases excluded) by 24h quote volume and tracks the top `INGEST_MAX_SYMBOLS` (300); the top `INGEST_TOP` (50) get `BACKFILL_1M_DAYS` (30) of 1m history, the rest `BACKFILL_1M_DAYS_STANDARD` (7); all get `BACKFILL_1D_DAYS` (~4 years) of daily bars. `INGEST_SYMBOLS=BTCUSDT,…` pins an explicit list instead.
+
+Only 1m and 1D are streamed (2 streams per symbol, 100 symbols per connection); ingest derives 3m–4h from 1m and 1W/1M from 1D itself (`services/ingest/src/aggregate.rs`, seeded from the database after each gap backfill) and publishes every interval. First start backfills for roughly 10–20 minutes; restarts resume from `market.backfill_state`. If `HTTPS_PROXY` is set, ingest tunnels the WebSockets through it.
 
 ## Ports
 

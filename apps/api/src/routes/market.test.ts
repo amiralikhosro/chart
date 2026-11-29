@@ -14,6 +14,8 @@ function repo(overrides: Partial<MarketRepo> = {}): MarketRepo {
       noMoreData: true,
     })),
     quotes: vi.fn(async () => []),
+    screener: vi.fn(async () => ({ rows: [], total: 0 })),
+    overview: vi.fn(async () => null),
     ...overrides,
   };
 }
@@ -51,5 +53,23 @@ describe('market routes', () => {
     const market = repo();
     await (await app(market)).inject('/v1/quotes?tickers=A:B,A:B,,C:D');
     expect(market.quotes).toHaveBeenCalledWith(['A:B', 'C:D']);
+  });
+
+  it('parses screener filters and rejects unknown sorts', async () => {
+    const market = repo();
+    const a = await app(market);
+    const res = await a.inject('/v1/screener?minChange=-5&minVolume=1e6&sort=change&dir=asc&limit=50');
+    expect(res.statusCode).toBe(200);
+    expect(market.screener).toHaveBeenCalledWith(
+      expect.objectContaining({ minChange: -5, minVolume: 1e6, sort: 'change', dir: 'asc', limit: 50, offset: 0, q: '' }),
+    );
+    expect((await a.inject('/v1/screener?sort=marketcap')).statusCode).toBe(400);
+    expect((await a.inject('/v1/screener?limit=5000')).statusCode).toBe(400);
+  });
+
+  it('validates overview tickers and 404s unknown ones', async () => {
+    const a = await app(repo());
+    expect((await a.inject('/v1/symbols/BINANCE%3ABTCUSDT/overview')).statusCode).toBe(404);
+    expect((await a.inject('/v1/symbols/not-a-ticker/overview')).statusCode).toBe(400);
   });
 });

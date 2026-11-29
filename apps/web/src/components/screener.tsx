@@ -1,0 +1,334 @@
+'use client';
+
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import Link from 'next/link';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { useMemo, useState } from 'react';
+import { ScreenerQuery, type ScreenerRow, type ScreenerSort } from '@repo/types';
+import { formatPct, formatPrice, formatVolume } from '@/lib/format';
+import { chartPath, fetchScreener, screenerSearch, symbolPath } from '@/lib/markets-api';
+
+const PAGE = 100;
+
+interface Column {
+  key: string;
+  label: string;
+  sort?: ScreenerSort;
+  align?: 'right';
+  cell: (r: ScreenerRow) => React.ReactNode;
+}
+
+function Change({ value }: { value: number | null }) {
+  if (value == null) return <span className="text-fg-muted">—</span>;
+  const tone = value > 0 ? 'text-up' : value < 0 ? 'text-down' : 'text-fg-muted';
+  return <span className={tone}>{formatPct(value)}</span>;
+}
+
+const COLUMNS: Column[] = [
+  {
+    key: 'name',
+    label: 'Symbol',
+    sort: 'name',
+    cell: (r) => (
+      <Link href={symbolPath(r.ticker)} className="font-mono font-semibold hover:text-accent">
+        {r.base}
+        <span className="font-normal text-fg-muted">/USDT</span>
+      </Link>
+    ),
+  },
+  {
+    key: 'price',
+    label: 'Price',
+    sort: 'price',
+    align: 'right',
+    cell: (r) => formatPrice(r.price, r.pricePrecision),
+  },
+  {
+    key: 'change',
+    label: 'Chg 24h',
+    sort: 'change',
+    align: 'right',
+    cell: (r) => <Change value={r.changePct} />,
+  },
+  {
+    key: 'week',
+    label: 'Chg 1W',
+    sort: 'changeWeek',
+    align: 'right',
+    cell: (r) => <Change value={r.changeWeekPct} />,
+  },
+  {
+    key: 'month',
+    label: 'Chg 1M',
+    sort: 'changeMonth',
+    align: 'right',
+    cell: (r) => <Change value={r.changeMonthPct} />,
+  },
+  {
+    key: 'high',
+    label: 'High 24h',
+    align: 'right',
+    cell: (r) => formatPrice(r.high, r.pricePrecision),
+  },
+  {
+    key: 'low',
+    label: 'Low 24h',
+    align: 'right',
+    cell: (r) => formatPrice(r.low, r.pricePrecision),
+  },
+  {
+    key: 'range',
+    label: 'Range 24h',
+    sort: 'range',
+    align: 'right',
+    cell: (r) => (r.low > 0 ? `${(((r.high - r.low) / r.low) * 100).toFixed(2)}%` : '—'),
+  },
+  {
+    key: 'volume',
+    label: 'Volume 24h',
+    sort: 'volume',
+    align: 'right',
+    cell: (r) => `$${formatVolume(r.quoteVolume)}`,
+  },
+];
+
+const PRESETS: { label: string; params: Partial<ScreenerQuery> }[] = [
+  { label: 'Most traded', params: { sort: 'volume', dir: 'desc' } },
+  { label: 'Gainers', params: { sort: 'change', dir: 'desc', minChange: 0 } },
+  { label: 'Losers', params: { sort: 'change', dir: 'asc', maxChange: 0 } },
+  { label: 'Most volatile', params: { sort: 'range', dir: 'desc' } },
+  { label: 'Weekly leaders', params: { sort: 'changeWeek', dir: 'desc' } },
+];
+
+const VOLUME_FLOORS = [
+  { label: 'Any volume', value: undefined },
+  { label: '≥ $1M', value: 1e6 },
+  { label: '≥ $10M', value: 1e7 },
+  { label: '≥ $100M', value: 1e8 },
+];
+
+/** Query state lives in the URL so a screen can be shared and survives reloads. */
+function useScreenerParams() {
+  const search = useSearchParams();
+  const router = useRouter();
+  const path = usePathname();
+  const parsed = ScreenerQuery.safeParse(Object.fromEntries(search));
+  const params: ScreenerQuery = parsed.success ? parsed.data : ScreenerQuery.parse({});
+  const set = (next: Partial<ScreenerQuery>, reset = true) => {
+    // Merge into the live URL, not this render's params: two quick changes (a preset, then
+    // a search) must not resurrect what the first one removed.
+    const live = ScreenerQuery.safeParse(
+      Object.fromEntries(new URLSearchParams(window.location.search)),
+    );
+    const current = live.success ? live.data : params;
+    const merged: Partial<ScreenerQuery> = { ...current, ...next, ...(reset ? { offset: 0 } : {}) };
+    // Defaults stay out of the URL.
+    const defaults = ScreenerQuery.parse({});
+    for (const k of Object.keys(merged) as (keyof ScreenerQuery)[]) {
+      if (merged[k] === defaults[k]) delete merged[k];
+    }
+    const qs = screenerSearch(merged);
+    router.replace(qs ? `${path}?${qs}` : path, { scroll: false });
+  };
+  return { params, set };
+}
+
+export function Screener() {
+  const { params, set } = useScreenerParams();
+  const [query, setQuery] = useState(params.q);
+  const { data, isError, isFetching } = useQuery({
+    queryKey: ['screener', params],
+    queryFn: ({ signal }) => fetchScreener({ ...params, limit: PAGE }, signal),
+    refetchInterval: 5_000,
+    placeholderData: keepPreviousData,
+  });
+  const activePreset = useMemo(
+    () =>
+      PRESETS.findIndex(
+        (p) =>
+          (Object.keys(p.params) as (keyof ScreenerQuery)[]).every(
+            (k) => params[k] === p.params[k],
+          ) &&
+          params.minChange === p.params.minChange &&
+          params.maxChange === p.params.maxChange,
+      ),
+    [params],
+  );
+  const total = data?.total ?? 0;
+  const page = Math.floor(params.offset / PAGE);
+
+  const toggleSort = (sort: ScreenerSort) =>
+    set({ sort, dir: params.sort === sort && params.dir === 'desc' ? 'asc' : 'desc' });
+
+  return (
+    <div className="mx-auto flex w-full max-w-7xl flex-col gap-3 px-4 py-4">
+      <div className="flex flex-wrap items-baseline gap-3">
+        <h1 className="text-xl font-semibold">Crypto screener</h1>
+        <p className="text-sm text-fg-muted">
+          {data ? `${total} pairs` : 'Loading…'} · USDT spot · updates every 5s
+        </p>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <div role="group" aria-label="Presets" className="flex flex-wrap gap-1">
+          {PRESETS.map((p, i) => (
+            <button
+              key={p.label}
+              type="button"
+              aria-pressed={i === activePreset}
+              onClick={() => set({ minChange: undefined, maxChange: undefined, ...p.params })}
+              className={`h-7 rounded-md border px-2.5 text-sm ${
+                i === activePreset
+                  ? 'border-accent bg-accent/15 text-fg'
+                  : 'border-border text-fg-muted hover:bg-surface-raised hover:text-fg'
+              }`}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+        <form
+          className="ml-auto flex items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            set({ q: query.trim() });
+          }}
+        >
+          <input
+            type="search"
+            aria-label="Search symbols"
+            placeholder="Search…"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              if (e.target.value === '') set({ q: '' });
+            }}
+            onBlur={() => query.trim() !== params.q && set({ q: query.trim() })}
+            className="h-7 w-40 rounded-md border border-border bg-bg px-2 text-sm outline-none focus:border-accent"
+          />
+          <select
+            aria-label="Minimum 24h volume"
+            value={params.minVolume ?? ''}
+            onChange={(e) =>
+              set({ minVolume: e.target.value ? Number(e.target.value) : undefined })
+            }
+            className="h-7 rounded-md border border-border bg-bg px-1 text-sm"
+          >
+            {VOLUME_FLOORS.map((v) => (
+              <option key={v.label} value={v.value ?? ''}>
+                {v.label}
+              </option>
+            ))}
+          </select>
+        </form>
+      </div>
+
+      {isError && (
+        <p role="alert" className="rounded-md border border-down/40 bg-down/10 px-3 py-2 text-sm">
+          Market data is unavailable right now. Retrying…
+        </p>
+      )}
+
+      <div className="overflow-x-auto rounded-lg border border-border">
+        <table
+          className="w-full min-w-[56rem] border-collapse text-sm tabular-nums"
+          aria-busy={isFetching}
+        >
+          <thead className="sticky top-0 bg-surface text-xs text-fg-muted">
+            <tr>
+              <th scope="col" className="w-10 px-3 py-2 text-right font-medium">
+                #
+              </th>
+              {COLUMNS.map((c) => {
+                const sorted = c.sort && params.sort === c.sort;
+                return (
+                  <th
+                    key={c.key}
+                    scope="col"
+                    aria-sort={
+                      sorted ? (params.dir === 'asc' ? 'ascending' : 'descending') : undefined
+                    }
+                    className={`px-3 py-2 font-medium ${c.align === 'right' ? 'text-right' : 'text-left'}`}
+                  >
+                    {c.sort ? (
+                      <button
+                        type="button"
+                        onClick={() => toggleSort(c.sort!)}
+                        className={`inline-flex items-center gap-1 hover:text-fg ${sorted ? 'text-fg' : ''}`}
+                      >
+                        {c.label}
+                        <span aria-hidden className="w-2">
+                          {sorted ? (params.dir === 'asc' ? '▲' : '▼') : ''}
+                        </span>
+                      </button>
+                    ) : (
+                      c.label
+                    )}
+                  </th>
+                );
+              })}
+              <th scope="col" className="px-3 py-2">
+                <span className="sr-only">Actions</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {data?.rows.map((r, i) => (
+              <tr key={r.ticker} className="border-t border-border hover:bg-surface-raised/60">
+                <td className="px-3 py-1.5 text-right text-fg-muted">{params.offset + i + 1}</td>
+                {COLUMNS.map((c) => (
+                  <td
+                    key={c.key}
+                    className={`px-3 py-1.5 ${c.align === 'right' ? 'text-right' : ''}`}
+                  >
+                    {c.cell(r)}
+                  </td>
+                ))}
+                <td className="px-3 py-1.5 text-right">
+                  <Link
+                    href={chartPath(r.ticker)}
+                    className="rounded px-1.5 py-0.5 text-xs text-fg-muted hover:bg-surface hover:text-accent"
+                    aria-label={`Open ${r.base} chart`}
+                  >
+                    Chart
+                  </Link>
+                </td>
+              </tr>
+            ))}
+            {data && data.rows.length === 0 && (
+              <tr>
+                <td colSpan={COLUMNS.length + 2} className="px-3 py-8 text-center text-fg-muted">
+                  No pairs match these filters.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {total > PAGE && (
+        <div className="flex items-center justify-end gap-2 text-sm">
+          <span className="text-fg-muted">
+            {params.offset + 1}–{Math.min(params.offset + PAGE, total)} of {total}
+          </span>
+          <button
+            type="button"
+            disabled={page === 0}
+            onClick={() => set({ offset: (page - 1) * PAGE }, false)}
+            className="h-7 rounded-md border border-border px-2.5 hover:bg-surface-raised disabled:opacity-40"
+          >
+            Previous
+          </button>
+          <button
+            type="button"
+            disabled={params.offset + PAGE >= total}
+            onClick={() => set({ offset: (page + 1) * PAGE }, false)}
+            className="h-7 rounded-md border border-border px-2.5 hover:bg-surface-raised disabled:opacity-40"
+          >
+            Next
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -173,6 +173,25 @@ test('workspace: live data, symbol search, history paging, theme', async ({ page
   expect(errors).toEqual([]);
 });
 
+test('deep link: /?symbol= opens that symbol, then leaves a clean URL; nav reaches the market pages', async ({
+  page,
+}) => {
+  await mockBackend(page);
+  await page.route('**/v1/screener**', (r) => r.fulfill({ json: { rows: [], total: 0 } }));
+  await page.goto('/?symbol=BINANCE%3AETHUSDT');
+  await expect(page.getByTestId('legend')).toContainText('ETHUSDT · 1h');
+  await expect(page).toHaveURL(/\/$/);
+  // An invalid symbol is ignored.
+  await page.goto('/?symbol=%3Cscript%3E');
+  await expect(page.getByTestId('legend')).toContainText('ETHUSDT · 1h');
+
+  const nav = page.getByRole('navigation', { name: 'Main' });
+  await expect(nav.getByRole('link', { name: 'Chart' })).toHaveAttribute('aria-current', 'page');
+  await nav.getByRole('link', { name: 'Screener' }).click();
+  await expect(page.getByRole('heading', { name: 'Crypto screener' })).toBeVisible();
+  await expect(page.getByText('No pairs match these filters.')).toBeVisible();
+});
+
 test('drawing tools: create, style, drag, delete; drawings follow the symbol across intervals', async ({
   page,
 }) => {

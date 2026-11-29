@@ -2,19 +2,18 @@
 //! have been in progress) up to now, or `days` back on first run. Progress is persisted per
 //! page so an interrupted backfill resumes instead of leaving a hole.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
+use futures_util::StreamExt;
 use sqlx::PgPool;
+use tokio::sync::mpsc;
 
 use crate::Instrument;
 use crate::binance::Rest;
 use crate::store::{self, Table};
-
-static RUNNING: AtomicBool = AtomicBool::new(false);
-/// A reconnect happened during a pass; symbols the pass already finished need another one.
-static RERUN: AtomicBool = AtomicBool::new(false);
 
 fn now_ms() -> i64 {
     SystemTime::now()
@@ -51,35 +50,116 @@ pub async fn instrument(
     Ok(total)
 }
 
-/// Backfill every instrument (daily first: it is cheap and makes 1D/1W/1M usable at once).
-/// A call made while a pass is running queues exactly one follow-up pass instead of
-/// overlapping it, so gaps from a reconnect mid-pass are still filled.
-pub async fn all(
-    rest: &Rest,
-    pool: &PgPool,
-    insts: &[Instrument],
-    minute_days: i64,
-    day_days: i64,
-) {
-    if RUNNING.swap(true, Ordering::SeqCst) {
-        RERUN.store(true, Ordering::SeqCst);
-        tracing::info!("backfill running; queued a follow-up pass");
-        return;
+/// Symbols backfilled concurrently per group (the REST client caps requests globally).
+const CONCURRENCY: usize = 6;
+
+/// Backfills one connection group's instruments. A trigger while a pass is running queues
+/// exactly one follow-up pass instead of overlapping it, so a gap from a reconnect mid-pass
+/// is still filled. After each completed pass it reports the newest trigger that pass
+/// covers, so the stream knows when history is contiguous again.
+pub struct Backfiller {
+    pub rest: Arc<Rest>,
+    pub pool: PgPool,
+    pub insts: Vec<Instrument>,
+    pub day_days: i64,
+    running: AtomicBool,
+    rerun: AtomicBool,
+    requested: AtomicU64,
+    done: mpsc::UnboundedSender<u64>,
+}
+
+impl Backfiller {
+    pub fn new(
+        rest: Arc<Rest>,
+        pool: PgPool,
+        insts: Vec<Instrument>,
+        day_days: i64,
+    ) -> (Arc<Self>, mpsc::UnboundedReceiver<u64>) {
+        let (done, rx) = mpsc::unbounded_channel();
+        let b = Self {
+            rest,
+            pool,
+            insts,
+            day_days,
+            running: AtomicBool::new(false),
+            rerun: AtomicBool::new(false),
+            requested: AtomicU64::new(0),
+            done,
+        };
+        (Arc::new(b), rx)
     }
-    loop {
-        for (table, days) in [(Table::Day, day_days), (Table::Minute, minute_days)] {
-            for inst in insts {
-                match instrument(rest, pool, inst, table, days).await {
-                    Ok(n) => {
-                        tracing::info!(ticker = %inst.ticker, table = table.name(), bars = n, "backfilled");
-                    }
-                    Err(e) => tracing::error!(ticker = %inst.ticker, error = %e, "backfill failed"),
-                }
+
+    /// Request a pass; returns the trigger number a completion must reach to cover it.
+    pub fn trigger(self: &Arc<Self>) -> u64 {
+        let n = self.requested.fetch_add(1, Ordering::SeqCst) + 1;
+        // Flag first, then claim: a pass that is just finishing either sees the flag or
+        // has already released `running` for us to claim.
+        self.rerun.store(true, Ordering::SeqCst);
+        if !self.running.swap(true, Ordering::SeqCst) {
+            self.rerun.store(false, Ordering::SeqCst); // the new pass covers it
+            let me = self.clone();
+            tokio::spawn(async move { me.run().await });
+        }
+        n
+    }
+
+    async fn run(&self) {
+        loop {
+            self.passes().await;
+            self.running.store(false, Ordering::SeqCst);
+            // A trigger between the last rerun check and releasing `running` lands here.
+            if !self.rerun.swap(false, Ordering::SeqCst)
+                || self.running.swap(true, Ordering::SeqCst)
+            {
+                break;
             }
         }
-        if !RERUN.swap(false, Ordering::SeqCst) {
-            break;
+    }
+
+    async fn passes(&self) {
+        loop {
+            let covers = self.requested.load(Ordering::SeqCst);
+            let started = std::time::Instant::now();
+            let mut bars = 0;
+            // Daily first: cheap, and makes 1D/1W/1M usable at once.
+            for table in [Table::Day, Table::Minute] {
+                // Owned clones: borrowed items make the spawned future's closure
+                // higher-ranked, which `tokio::spawn` can't prove Send for.
+                let (rest, pool, day_days) = (self.rest.clone(), self.pool.clone(), self.day_days);
+                let results: Vec<_> = futures_util::stream::iter(self.insts.clone())
+                    .map(move |inst| {
+                        let (rest, pool) = (rest.clone(), pool.clone());
+                        async move {
+                            let days = match table {
+                                Table::Day => day_days,
+                                Table::Minute => inst.minute_days,
+                            };
+                            let r = instrument(&rest, &pool, &inst, table, days).await;
+                            (inst, r)
+                        }
+                    })
+                    .buffer_unordered(CONCURRENCY)
+                    .collect()
+                    .await;
+                for (inst, r) in results {
+                    match r {
+                        Ok(n) => bars += n,
+                        Err(e) => {
+                            tracing::error!(ticker = %inst.ticker, table = table.name(), error = %e, "backfill failed");
+                        }
+                    }
+                }
+            }
+            tracing::info!(
+                symbols = self.insts.len(),
+                bars,
+                secs = started.elapsed().as_secs(),
+                "backfill pass done"
+            );
+            let _ = self.done.send(covers);
+            if !self.rerun.swap(false, Ordering::SeqCst) {
+                break;
+            }
         }
     }
-    RUNNING.store(false, Ordering::SeqCst);
 }

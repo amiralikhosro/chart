@@ -1,7 +1,12 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { BarsQuery } from '@repo/types';
+import { BarsQuery, ScreenerQuery } from '@repo/types';
 import type { MarketRepo } from '../market/repo';
+
+const TickerParam = z
+  .string()
+  .max(40)
+  .regex(/^[A-Z0-9_]+:[A-Z0-9._-]+$/);
 
 const SymbolsQuery = z.object({
   q: z.string().trim().max(32).default(''),
@@ -45,6 +50,23 @@ export function marketRoutes(
     if (!res) return reply.code(404).send({ error: 'not_found', message: 'Unknown ticker' });
     // History pages are immutable; the newest page changes every tick.
     reply.header('cache-control', parsed.data.to ? 'public, max-age=300' : 'no-store');
+    return res;
+  });
+
+  app.get('/v1/screener', async (req, reply) => {
+    const parsed = ScreenerQuery.safeParse(req.query);
+    if (!parsed.success) return reply.code(400).send(badRequest(parsed.error));
+    // Stats are rewritten every few seconds; a short shared cache absorbs polling.
+    reply.header('cache-control', 'public, max-age=5');
+    return repo.screener(parsed.data);
+  });
+
+  app.get<{ Params: { ticker: string } }>('/v1/symbols/:ticker/overview', async (req, reply) => {
+    const ticker = TickerParam.safeParse(req.params.ticker);
+    if (!ticker.success) return reply.code(400).send(badRequest(ticker.error));
+    const res = await repo.overview(ticker.data);
+    if (!res) return reply.code(404).send({ error: 'not_found', message: 'Unknown ticker' });
+    reply.header('cache-control', 'public, max-age=10');
     return res;
   });
 
