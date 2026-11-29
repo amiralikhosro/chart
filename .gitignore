@@ -13,3 +13,7 @@ test-results/
 playwright-report/
 *.tsbuildinfo
 next-env.d.ts
+
+# graphify: the graph is committed, its extraction cache is not
+graphify-out/cache/
+.claude/settings.json.graphify-bak
