@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use broker::db;
@@ -173,9 +173,14 @@ async fn execute(ctx: Arc<Ctx>, mut triggers: mpsc::UnboundedReceiver<Trigger>) 
 async fn watch_prices(ctx: Arc<Ctx>, client: redis::Client) {
     let mut backoff = Duration::from_secs(1);
     loop {
+        let started = Instant::now();
         match price_loop(&ctx, &client).await {
             Ok(()) => tracing::warn!("price stream ended"),
             Err(e) => tracing::error!(error = %e, "price stream failed"),
+        }
+        // A connection that lived a while was healthy: start the backoff over.
+        if started.elapsed() > Duration::from_secs(60) {
+            backoff = Duration::from_secs(1);
         }
         tokio::time::sleep(backoff).await;
         backoff = (backoff * 2).min(Duration::from_secs(30));

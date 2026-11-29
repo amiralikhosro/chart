@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import type { Quote } from '@repo/types';
 import { fetchQuotes } from '@/lib/api';
-import { exchangeOf, formatPct, formatPrice, symbolOf } from '@/lib/format';
+import { autoPrecision, exchangeOf, formatPct, formatPrice, symbolOf } from '@/lib/format';
 import { getRealtime } from '@/lib/realtime-client';
 import { useWorkspace } from '@/lib/store';
 import { useToasts } from '@/lib/toasts';
@@ -85,7 +85,7 @@ export function Watchlist() {
                   </span>
                 </span>
                 <span className="w-24 text-right font-mono tabular-nums" data-testid={`last-${t}`}>
-                  {q ? formatPrice(q.price, q.price < 1 ? 4 : 2) : '—'}
+                  {q ? formatPrice(q.price, autoPrecision(q.price)) : '—'}
                 </span>
                 <span className={`w-16 text-right font-mono tabular-nums ${tone}`}>
                   {q ? formatPct(q.changePct) : '—'}
@@ -95,7 +95,7 @@ export function Watchlist() {
                 type="button"
                 onClick={() => removeFromWatchlist(t)}
                 aria-label={`Remove ${symbolOf(t)} on ${exchangeOf(t)}`}
-                className="absolute right-1 top-1/2 hidden -translate-y-1/2 rounded bg-surface-raised px-1.5 text-fg-muted hover:text-down group-hover:block"
+                className="absolute right-1 top-1/2 -translate-y-1/2 rounded bg-surface-raised px-1.5 text-fg-muted opacity-0 hover:text-down focus-visible:opacity-100 group-hover:opacity-100"
               >
                 ×
               </button>

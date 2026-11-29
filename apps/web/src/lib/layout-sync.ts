@@ -134,6 +134,8 @@ class LayoutSync {
         s.grid !== prev.grid ||
         s.sync !== prev.sync ||
         s.watchlist !== prev.watchlist ||
+        s.watchlists !== prev.watchlists ||
+        s.activeWatchlist !== prev.activeWatchlist ||
         s.drawings !== prev.drawings ||
         s.drawingStyle !== prev.drawingStyle ||
         s.magnet !== prev.magnet

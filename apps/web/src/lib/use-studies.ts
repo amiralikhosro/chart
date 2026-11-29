@@ -32,6 +32,8 @@ export function useStudies(opts: {
   const barsRef = useRef<readonly Bar[]>([]);
   const frame = useRef<number | null>(null);
   const shown = useRef(new Set<string>());
+  /** Script study uids of this chart (their results are dropped on unmount). */
+  const scriptUids = useRef<string[]>([]);
   /** Strategy trade markers per study, merged onto the price series. */
   const markers = useRef(new Map<string, MarkerSpec[]>());
   const latest = useRef(opts);
@@ -61,6 +63,7 @@ export function useStudies(opts: {
     if (bars.length === 0) return;
     const cols = toColumns(bars);
     const seen = new Map<string, number>();
+    scriptUids.current = active.filter((a) => !a.def).map((a) => a.inst.uid);
     for (const { inst, def } of active) {
       if (!def) {
         // ChartScript instance: compile (cached) + run; errors surface on its chip.
@@ -126,6 +129,10 @@ export function useStudies(opts: {
       // make `??=` above believe a frame is still pending forever.
       if (frame.current !== null) cancelAnimationFrame(frame.current);
       frame.current = null;
+      // The chart is going away (grid shrunk, page left): its script results must not
+      // linger in the tester and chips.
+      const results = useScriptResults.getState();
+      for (const uid of scriptUids.current) results.drop(uid);
     },
     [],
   );

@@ -595,6 +595,9 @@ impl Venue {
         match self.spot() {
             Self::Bybit => Some(r#"{"op":"ping"}"#),
             Self::Okx => Some("ping"),
+            // Without client pings LBank's stream goes quiet and is dropped every minute or
+            // two (each drop costs a reset, a backfill pass and a reseed).
+            Self::Lbank => Some(r#"{"action":"ping","ping":"keepalive"}"#),
             _ => None,
         }
     }

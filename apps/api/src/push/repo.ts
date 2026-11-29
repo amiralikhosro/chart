@@ -13,8 +13,12 @@ export interface PushSubscriptionInput {
 }
 
 export interface PushRepo {
-  /** Saves (or moves to this user) a browser's subscription; false at the per-user cap. */
-  save(userId: string, s: PushSubscriptionInput): Promise<boolean>;
+  /**
+   * Saves a browser's subscription. 'limit' at the per-user cap; 'conflict' when another
+   * user holds this endpoint with different keys (only the browser itself knows the keys,
+   * so knowing an endpoint alone can't redirect someone else's notifications).
+   */
+  save(userId: string, s: PushSubscriptionInput): Promise<'ok' | 'limit' | 'conflict'>;
   remove(userId: string, endpoint: string): Promise<boolean>;
   count(userId: string): Promise<number>;
 }
@@ -28,11 +32,21 @@ export function createPushRepo(db: Db): PushRepo {
           .select({ n: count() })
           .from(pushSubscription)
           .where(eq(pushSubscription.userId, userId))) as [{ n: number }];
-        const existing = await tx
-          .select({ userId: pushSubscription.userId })
+        const [existing] = await tx
+          .select({
+            userId: pushSubscription.userId,
+            p256dh: pushSubscription.p256dh,
+            auth: pushSubscription.auth,
+          })
           .from(pushSubscription)
           .where(eq(pushSubscription.endpoint, s.endpoint));
-        if (existing[0]?.userId !== userId && n >= MAX_PUSH_SUBSCRIPTIONS) return false;
+        if (
+          existing &&
+          existing.userId !== userId &&
+          (existing.p256dh !== s.p256dh || existing.auth !== s.auth)
+        )
+          return 'conflict' as const;
+        if (existing?.userId !== userId && n >= MAX_PUSH_SUBSCRIPTIONS) return 'limit' as const;
         // An endpoint belongs to one browser profile: the last user to sign in there owns it.
         await tx
           .insert(pushSubscription)
@@ -41,7 +55,7 @@ export function createPushRepo(db: Db): PushRepo {
             target: pushSubscription.endpoint,
             set: { userId, p256dh: s.p256dh, auth: s.auth, userAgent: s.userAgent },
           });
-        return true;
+        return 'ok' as const;
       });
     },
 

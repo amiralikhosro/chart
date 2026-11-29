@@ -1,7 +1,7 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { Button } from '@repo/ui';
 import type { ToolId } from '@repo/chart-core';
@@ -39,6 +39,7 @@ export function Workspace() {
   // Selectors: re-render on these fields only, not on every drag/tick in the store.
   const ticker = useWorkspace((s) => s.ticker);
   const interval = useWorkspace((s) => s.interval);
+  const [panelOpen, setPanelOpen] = useState(false);
   const theme = useWorkspace((s) => s.theme);
   const setInterval = useWorkspace((s) => s.setInterval);
   const toggleTheme = useWorkspace((s) => s.toggleTheme);
@@ -90,7 +91,8 @@ export function Workspace() {
 
   return (
     <div className="grid h-dvh grid-cols-[minmax(0,1fr)] grid-rows-[auto_1fr_auto]">
-      <header className="flex min-w-0 flex-wrap items-center gap-1 border-b border-border bg-surface px-2 py-1">
+      {/* Phones: one row that scrolls sideways instead of wrapping over the chart. */}
+      <header className="flex min-w-0 flex-nowrap items-center gap-1 overflow-x-auto border-b border-border bg-surface px-2 py-1 md:flex-wrap md:overflow-visible">
         <SiteNav className="mr-1 border-r border-border pr-2" />
         <button
           type="button"
@@ -177,8 +179,20 @@ export function Workspace() {
           </Button>
           <AccountMenu />
         </div>
+        {/* Pinned to the header's edge on phones, where the header scrolls sideways. */}
+        <div className="sticky right-0 bg-surface pl-1 md:hidden">
+          <Button
+            variant="ghost"
+            className="whitespace-nowrap"
+            aria-expanded={panelOpen}
+            aria-controls="side-panel"
+            onClick={() => setPanelOpen((o) => !o)}
+          >
+            {panelOpen ? 'Close panel' : 'Panel'}
+          </Button>
+        </div>
       </header>
-      <div className="grid min-h-0 grid-cols-[auto_1fr_17rem]">
+      <div className="relative grid min-h-0 grid-cols-[auto_1fr] md:grid-cols-[auto_1fr_17rem]">
         <DrawingToolbar />
         <main
           className={`grid min-h-0 min-w-0 ${editorOpen ? 'grid-rows-[1fr_minmax(14rem,38%)]' : 'grid-rows-1'}`}
@@ -188,7 +202,17 @@ export function Workspace() {
           </div>
           {editorOpen && <ScriptEditor />}
         </main>
-        <SidePanel />
+        {/* Phones: the side panel is a drawer over the chart, opened from the header. */}
+        <div
+          id="side-panel"
+          className={`min-h-0 flex-col ${
+            panelOpen
+              ? 'absolute inset-y-0 right-0 z-30 flex w-[min(20rem,90vw)] shadow-2xl md:static md:w-auto md:shadow-none'
+              : 'hidden md:flex'
+          }`}
+        >
+          <SidePanel />
+        </div>
       </div>
       <StatusBar />
       <SymbolSearch />

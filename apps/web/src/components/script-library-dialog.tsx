@@ -1,7 +1,8 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { useModal } from '@/lib/use-modal';
 import { authClient } from '@/lib/auth-client';
 import { useScriptEditor } from '@/lib/script-editor-state';
 import { NEW_SCRIPT, SCRIPT_LIBRARY } from '@/lib/script-library';
@@ -14,6 +15,8 @@ type Tab = 'builtin' | 'mine' | 'community';
 export function ScriptLibrary({ onClose }: { onClose: () => void }) {
   const [tab, setTab] = useState<Tab>('builtin');
   const [q, setQ] = useState('');
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useModal(dialogRef, onClose);
   const { data: session } = authClient.useSession();
   const openEditor = useScriptEditor((s) => s.openEditor);
   const mine = useQuery({
@@ -88,9 +91,10 @@ export function ScriptLibrary({ onClose }: { onClose: () => void }) {
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
       <div
+        ref={dialogRef}
         role="dialog"
+        aria-modal="true"
         aria-label="Scripts"
-        onKeyDown={(e) => e.key === 'Escape' && onClose()}
         className="flex h-[min(560px,85vh)] w-[min(640px,94vw)] flex-col overflow-hidden rounded-lg border border-border bg-surface shadow-2xl"
       >
         <div role="tablist" className="flex border-b border-border px-2">

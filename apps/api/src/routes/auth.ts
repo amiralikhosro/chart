@@ -10,6 +10,9 @@ export function authRoutes(app: FastifyInstance, auth: Auth) {
     async handler(request, reply) {
       const url = new URL(request.url, `${request.protocol}://${request.host}`);
       const headers = toHeaders(request.headers);
+      // Rate limits key on this: the socket address, never a client-supplied header.
+      for (const h of ['x-forwarded-for', 'x-real-ip', 'x-client-ip']) headers.delete(h);
+      headers.set('x-client-ip', request.ip);
       const response = await auth.handler(
         new Request(url, {
           method: request.method,

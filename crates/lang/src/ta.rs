@@ -6,6 +6,10 @@ use engine_core::{Ema, Indicator, Rsi, Sma, Wma};
 
 use crate::compile::TaKind;
 
+/// Longest window any `ta.*` call keeps (lengths above are clamped). Bounds the memory and
+/// per-bar work of scripts from other users; far beyond any practical indicator period.
+pub const MAX_LENGTH: usize = 5_000;
+
 pub enum TaState {
     Sma(Sma),
     Ema(Ema),
@@ -60,7 +64,7 @@ impl TaState {
     #[must_use]
     pub fn new(kind: TaKind, length: f64, length2: f64) -> Self {
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let whole = |v: f64| (v.max(1.0).round() as usize).min(100_000);
+        let whole = |v: f64| (v.max(1.0).round() as usize).min(MAX_LENGTH);
         let n = whole(length);
         let sma = || Sma::new(n).expect("n >= 1");
         match kind {

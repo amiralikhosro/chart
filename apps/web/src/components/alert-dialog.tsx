@@ -1,7 +1,8 @@
 'use client';
 
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useModal } from '@/lib/use-modal';
 import {
   describeCondition,
   Interval,
@@ -76,6 +77,8 @@ export function AlertDialog({
   const [webhookUrl, setWebhookUrl] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [secret, setSecret] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLFormElement>(null);
+  useModal(dialogRef, onClose);
   const qc = useQueryClient();
 
   // Prefill with the current price when no level was given.
@@ -177,9 +180,10 @@ export function AlertDialog({
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
       <form
+        ref={dialogRef}
         role="dialog"
+        aria-modal="true"
         aria-label="Create alert"
-        onKeyDown={(e) => e.key === 'Escape' && onClose()}
         onSubmit={(e) => {
           e.preventDefault();
           void submit();

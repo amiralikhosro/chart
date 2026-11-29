@@ -81,7 +81,7 @@ export const ScreenerQuery = z.object({
   sort: ScreenerSort.default('volume'),
   dir: z.enum(['asc', 'desc']).default('desc'),
   limit: z.coerce.number().int().min(1).max(500).default(100),
-  offset: z.coerce.number().int().min(0).default(0),
+  offset: z.coerce.number().int().min(0).max(10_000).default(0),
 });
 export type ScreenerQuery = z.infer<typeof ScreenerQuery>;
 

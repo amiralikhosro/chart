@@ -1,5 +1,6 @@
 'use client';
 
+import { openEventStream } from './event-stream';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { PaperEvent, type ModifyOrder, type PaperState, type PlaceOrder } from '@repo/types';
@@ -64,9 +65,8 @@ export function usePaperStream() {
   const userId = session?.user.id;
   useEffect(() => {
     if (!userId || typeof EventSource === 'undefined') return;
-    const source = new EventSource(paperApi.streamUrl, { withCredentials: true });
-    source.addEventListener('paper', (e) => {
-      const parsed = PaperEvent.safeParse(JSON.parse((e as MessageEvent<string>).data));
+    const onPaper = (data: unknown) => {
+      const parsed = PaperEvent.safeParse(data);
       if (!parsed.success) return;
       const { type, order, fill, reason } = parsed.data;
       const what = `${order.side === 'buy' ? 'Buy' : 'Sell'} ${order.type} ${symbolOf(order.ticker)}`;
@@ -82,10 +82,12 @@ export function usePaperStream() {
           .push({ title: `Rejected: ${what}`, body: reason ?? '', tone: 'error' });
       }
       void qc.invalidateQueries({ queryKey: PAPER_KEY });
+    };
+    return openEventStream(paperApi.streamUrl, {
+      events: { paper: onPaper },
+      // Anything missed while disconnected: just refetch.
+      onOpen: () => void qc.invalidateQueries({ queryKey: PAPER_KEY }),
     });
-    // Anything missed while disconnected: just refetch.
-    source.addEventListener('open', () => void qc.invalidateQueries({ queryKey: PAPER_KEY }));
-    return () => source.close();
   }, [userId, qc]);
 }
 

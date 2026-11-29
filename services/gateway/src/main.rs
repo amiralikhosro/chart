@@ -19,6 +19,7 @@ async fn main() -> std::io::Result<()> {
 
     let hub = Arc::new(Hub::default());
     tokio::spawn(gateway::run_redis(redis_url, hub.clone()));
+    tokio::spawn(gateway::prune_topics(hub.clone()));
 
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
     let listener = tokio::net::TcpListener::bind(addr).await?;

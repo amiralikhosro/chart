@@ -51,13 +51,18 @@ export function pushRoutes(
           return reply.code(503).send({ error: 'unavailable', message: 'Push is not configured' });
         const body = Subscription.safeParse(req.body);
         if (!body.success) return reply.code(400).send(bad(body.error));
-        const ok = await deps.repo.save(req.userId, {
+        const saved = await deps.repo.save(req.userId, {
           endpoint: body.data.endpoint,
           p256dh: body.data.keys.p256dh,
           auth: body.data.keys.auth,
           userAgent: String(req.headers['user-agent'] ?? '').slice(0, 300),
         });
-        if (!ok) return reply.code(409).send({ error: 'limit', message: 'Too many devices' });
+        if (saved === 'limit')
+          return reply.code(409).send({ error: 'limit', message: 'Too many devices' });
+        if (saved === 'conflict')
+          return reply
+            .code(409)
+            .send({ error: 'conflict', message: 'This subscription belongs to another browser' });
         return reply.code(201).send({ ok: true });
       });
 

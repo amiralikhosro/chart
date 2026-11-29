@@ -242,7 +242,9 @@ impl Aggregator {
             time: b.start,
             ..combine(b.done, src)
         };
-        let closed = closed && iv.next(b.start) == src.time + iv.source_step();
+        // The last source bar of the bucket closes it. `<=`, not `==`: LBank's days start at
+        // 16:00 UTC, so its last day of a week/month ends past the bucket boundary.
+        let closed = closed && iv.next(b.start) <= src.time + iv.source_step();
         Some(Update {
             interval: iv,
             bar,
@@ -390,6 +392,28 @@ mod tests {
         let next = a.on_source(1, true, bar(T0 + 180, 2.0, 2.0, 2.0, 2.0, 4.0), false);
         let m3 = next.iter().find(|u| u.interval == Derived::M3).unwrap();
         assert_eq!(m3.bar, bar(T0 + 180, 2.0, 2.0, 2.0, 2.0, 4.0));
+    }
+
+    #[test]
+    fn weeks_close_on_the_last_day_even_when_days_start_at_16_utc() {
+        // LBank: trading days start 16:00 UTC, so a week's last day bar is Sunday 16:00.
+        let mut a = Aggregator::default();
+        let week = Derived::W1.bucket(T0);
+        let sat = T0 - 8 * 3600; // Saturday 16:00 UTC
+        a.seed(
+            1,
+            Derived::W1,
+            Seed {
+                start: week,
+                boundary: sat,
+                agg: Some(bar(week, 1.0, 2.0, 0.5, 1.5, 10.0)),
+            },
+        );
+        let u = a.on_source(1, false, bar(sat, 1.5, 1.6, 1.4, 1.5, 1.0), true);
+        assert!(!u.iter().any(|u| u.interval == Derived::W1 && u.closed));
+        let sun = T0 + 16 * 3600;
+        let u = a.on_source(1, false, bar(sun, 1.5, 1.7, 1.4, 1.6, 1.0), true);
+        assert!(u.iter().any(|u| u.interval == Derived::W1 && u.closed));
     }
 
     #[test]

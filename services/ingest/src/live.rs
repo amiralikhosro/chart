@@ -4,7 +4,7 @@
 //! Every (re)connect triggers a gap backfill; derived intervals publish again once the
 //! group's history is contiguous (backfill done) and their buckets are seeded from it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -120,6 +120,8 @@ impl Group {
                     // Subscribed first, then backfilled: no gap between history and live.
                     // Updates missed while disconnected invalidate every running bucket.
                     self.agg.reset();
+                    // Bars from before the disconnect are stale: never publish them as closes.
+                    self.open_bars.clear();
                     self.contiguous = false;
                     self.generation = self.backfiller.trigger();
                     if let Err(e) = self.consume(ws).await {
@@ -225,15 +227,25 @@ impl Group {
                 }
             }
         }
+        let mut seeded = HashSet::new();
         for (table, keys) in [(Table::Minute, minute), (Table::Day, day)] {
             match store::seeds(&self.pool, table, &keys).await {
                 Ok(seeds) => {
                     for (id, iv, seed) in seeds {
                         self.agg.seed(id, iv, seed);
+                        seeded.insert((id, matches!(table, Table::Minute)));
                     }
                 }
                 // The keys become pending again on their next update and retry then.
                 Err(e) => tracing::error!(group = %self.name, error = %e, "seeding failed"),
+            }
+        }
+        // The seed covers stored bars *before* the boundary (the newest source bar seen).
+        // That bar itself must be counted now: if it already closed, the next update is the
+        // following bar and it would otherwise be skipped for the rest of the bucket.
+        for (id, is_minute) in seeded {
+            if let Some(&(bar, closed)) = self.open_bars.get(&(id, is_minute)) {
+                self.agg.on_source(id, is_minute, bar, closed);
             }
         }
     }

@@ -12,6 +12,8 @@ export interface DepthSymbol {
 type Level = [number, number];
 const LEVELS = 50;
 const TTL_MS = 1000;
+/** A failing venue isn't asked again for this long (same IP as ingest: avoid bans). */
+const FAIL_TTL_MS = 5000;
 
 const levels = (rows: unknown): Level[] =>
   Array.isArray(rows)
@@ -81,18 +83,22 @@ export function depthRequest(
  * viewers poll (requests in flight are shared).
  */
 export function createDepthSource(fetchJson: (url: string) => Promise<unknown> = defaultFetch) {
-  const cache = new Map<string, { at: number; value: Promise<DepthResponse> }>();
+  const cache = new Map<string, { at: number; ttl: number; value: Promise<DepthResponse> }>();
   return (s: DepthSymbol): Promise<DepthResponse> | null => {
     const req = depthRequest(s);
     if (!req) return null;
     const hit = cache.get(s.ticker);
-    if (hit && Date.now() - hit.at < TTL_MS) return hit.value;
+    if (hit && Date.now() - hit.at < hit.ttl) return hit.value;
     const value = fetchJson(req.url).then((body) => {
       const [bids, asks] = req.read(body);
       return { ticker: s.ticker, bids, asks, time: Date.now() };
     });
-    value.catch(() => cache.delete(s.ticker));
-    cache.set(s.ticker, { at: Date.now(), value });
+    const entry = { at: Date.now(), ttl: TTL_MS, value };
+    value.catch(() => {
+      entry.at = Date.now();
+      entry.ttl = FAIL_TTL_MS;
+    });
+    cache.set(s.ticker, entry);
     if (cache.size > 500) cache.delete(cache.keys().next().value!);
     return value;
   };

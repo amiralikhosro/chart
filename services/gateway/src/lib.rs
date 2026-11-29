@@ -26,6 +26,10 @@ pub const INTERVALS: &[&str] = &[
 const MAX_SUBSCRIPTIONS: usize = 64;
 /// Per-topic buffer; a client further behind than this skips ahead (Lagged).
 const TOPIC_CAPACITY: usize = 256;
+/// Longest ticker accepted (`EXCHANGE:SYMBOL`): real ones are well under 30 characters.
+const MAX_TICKER_LEN: usize = 40;
+/// Client messages are tiny JSON commands.
+const MAX_MESSAGE_BYTES: usize = 4096;
 
 /// Messages sent by clients.
 #[derive(Debug, Deserialize, PartialEq)]
@@ -83,6 +87,15 @@ impl Hub {
         self.sender(topic).subscribe()
     }
 
+    /// Drops topics nobody listens to any more (unsubscribed or disconnected clients), so
+    /// clients cycling through made-up tickers can't grow the map without bound.
+    pub fn prune(&self) -> usize {
+        let mut topics = self.topics.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = topics.len();
+        topics.retain(|_, tx| tx.receiver_count() > 0);
+        before - topics.len()
+    }
+
     pub fn topic_count(&self) -> usize {
         self.topics
             .lock()
@@ -96,13 +109,16 @@ impl Hub {
 /// # Errors
 /// Returns a message describing the invalid ticker or interval.
 pub fn topic(ticker: &str, interval: &str) -> Result<String, String> {
-    let valid_ticker = ticker.split_once(':').is_some_and(|(ex, sym)| {
-        !ex.is_empty()
-            && !sym.is_empty()
-            && ticker.chars().all(|c| {
-                c.is_ascii_uppercase() || c.is_ascii_digit() || matches!(c, ':' | '_' | '.' | '-')
-            })
-    });
+    let valid_ticker = ticker.len() <= MAX_TICKER_LEN
+        && ticker.split_once(':').is_some_and(|(ex, sym)| {
+            !ex.is_empty()
+                && !sym.is_empty()
+                && ticker.chars().all(|c| {
+                    c.is_ascii_uppercase()
+                        || c.is_ascii_digit()
+                        || matches!(c, ':' | '_' | '.' | '-')
+                })
+        });
     if !valid_ticker {
         return Err(format!("invalid ticker {ticker:?}"));
     }
@@ -126,7 +142,9 @@ async fn health(State(hub): State<Arc<Hub>>) -> impl IntoResponse {
 }
 
 async fn ws_handler(ws: WebSocketUpgrade, State(hub): State<Arc<Hub>>) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| handle_socket(socket, hub))
+    ws.max_message_size(MAX_MESSAGE_BYTES)
+        .max_frame_size(MAX_MESSAGE_BYTES)
+        .on_upgrade(move |socket| handle_socket(socket, hub))
 }
 
 fn encode(msg: &ServerMsg) -> Arc<str> {
@@ -221,12 +239,30 @@ async fn forward(mut rx: broadcast::Receiver<Arc<str>>, out: mpsc::Sender<Arc<st
 pub async fn run_redis(url: String, hub: Arc<Hub>) {
     let mut backoff = Duration::from_secs(1);
     loop {
+        let started = tokio::time::Instant::now();
         match listen(&url, &hub).await {
             Ok(()) => tracing::warn!("redis pub/sub stream ended"),
             Err(e) => tracing::error!(error = %e, "redis pub/sub failed"),
         }
+        // A connection that lived a while was healthy: start the backoff over, so a blip
+        // after an earlier outage doesn't cost the maximum wait.
+        if started.elapsed() > Duration::from_secs(60) {
+            backoff = Duration::from_secs(1);
+        }
         tokio::time::sleep(backoff).await;
         backoff = (backoff * 2).min(Duration::from_secs(30));
+    }
+}
+
+/// Periodic cleanup of topics without listeners. Runs forever.
+pub async fn prune_topics(hub: Arc<Hub>) {
+    let mut every = tokio::time::interval(Duration::from_secs(30));
+    loop {
+        every.tick().await;
+        let dropped = hub.prune();
+        if dropped > 0 {
+            tracing::debug!(dropped, "pruned idle topics");
+        }
     }
 }
 
@@ -249,6 +285,20 @@ mod tests {
     use tower::ServiceExt;
 
     use super::*;
+
+    #[tokio::test]
+    async fn idle_topics_are_pruned_and_long_tickers_refused() {
+        let hub = Hub::default();
+        let rx = hub.subscribe("BINANCE:BTCUSDT:1m");
+        let junk = hub.subscribe("X:JUNK:1m");
+        drop(junk);
+        assert_eq!(hub.prune(), 1);
+        assert_eq!(hub.topic_count(), 1);
+        drop(rx);
+        assert_eq!(hub.prune(), 1);
+        assert!(topic(&format!("A:{}", "B".repeat(60)), "1m").is_err());
+        assert!(topic("BINANCE:BTCUSDT.P", "1m").is_ok());
+    }
 
     #[tokio::test]
     async fn health_is_ok() {

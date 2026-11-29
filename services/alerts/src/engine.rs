@@ -165,6 +165,28 @@ impl Engine {
             self.by_ticker.entry(a.ticker.clone()).or_default().push(a);
         }
         self.by_ticker.retain(|_, v| !v.is_empty());
+        self.prune_cooldowns();
+    }
+
+    /// Cooldowns of alerts that no longer exist (deleted, fired once) are dropped, so the
+    /// map doesn't grow with every alert ever fired.
+    fn prune_cooldowns(&mut self) {
+        let live: std::collections::HashSet<&str> = self
+            .by_ticker
+            .values()
+            .flatten()
+            .map(|a| a.id.as_str())
+            .collect();
+        self.last_fired.retain(|id, _| live.contains(id.as_str()));
+    }
+
+    /// Puts back a `once` alert whose fire couldn't be recorded (DB error): it left the
+    /// engine when it fired, and must keep being watched until a fire is stored.
+    pub fn restore(&mut self, alert: AlertDef) {
+        let list = self.by_ticker.entry(alert.ticker.clone()).or_default();
+        if !list.iter().any(|a| a.id == alert.id) {
+            list.push(alert);
+        }
     }
 
     /// Replaces everything (startup, or after a missed notification).
@@ -173,6 +195,7 @@ impl Engine {
         for a in alerts {
             self.by_ticker.entry(a.ticker.clone()).or_default().push(a);
         }
+        self.prune_cooldowns();
     }
 
     pub fn len(&self) -> usize {

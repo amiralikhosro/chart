@@ -39,7 +39,10 @@ pub fn apply(pos: Position, q: f64, price: f64) -> Applied {
     let closing = q.abs().min(pos.qty.abs());
     let realized = closing * (price - pos.avg) * pos.qty.signum();
     let qty = pos.qty + q;
-    let position = if qty.abs() < DUST {
+    // Residue relative to the sizes involved: 1e9 units of a tiny coin leave float dust far
+    // above an absolute epsilon, which would otherwise linger as a ghost position.
+    let dust = DUST.max(pos.qty.abs().max(q.abs()) * 1e-12);
+    let position = if qty.abs() < dust {
         Position::default()
     } else if qty.signum() == pos.qty.signum() {
         Position { qty, avg: pos.avg } // partially reduced: entry price unchanged
@@ -65,6 +68,15 @@ pub fn notional(p: Position) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn closing_a_huge_position_in_parts_leaves_it_flat() {
+        let mut p = apply(Position::default(), 1_234_567_890.1, 0.000_012).position;
+        for part in [-1_000_000_000.03, -234_567_890.07] {
+            p = apply(p, part, 0.000_013).position;
+        }
+        assert!(p.is_flat(), "{p:?}");
+    }
+
     use super::*;
 
     fn pos(qty: f64, avg: f64) -> Position {

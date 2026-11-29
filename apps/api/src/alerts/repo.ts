@@ -5,6 +5,8 @@ import type { Db } from '../db/client';
 import { alert, alertEvent } from '../db/schema';
 
 export const MAX_ALERTS_PER_USER = 200;
+/** Script alerts run user code on every bar close; far fewer of those per user. */
+export const MAX_SCRIPT_ALERTS_PER_USER = 20;
 
 export type AlertPatch = Partial<
   Pick<Alert, 'condition' | 'price' | 'frequency' | 'message' | 'webhookUrl'> & {
@@ -65,6 +67,13 @@ export function createAlertRepo(db: Db): AlertRepo {
           .from(alert)
           .where(eq(alert.userId, userId))) as [{ n: number }];
         if (n >= MAX_ALERTS_PER_USER) return null;
+        if (input.kind === 'script') {
+          const [{ k }] = (await tx
+            .select({ k: count() })
+            .from(alert)
+            .where(and(eq(alert.userId, userId), eq(alert.kind, 'script')))) as [{ k: number }];
+          if (k >= MAX_SCRIPT_ALERTS_PER_USER) return null;
+        }
         const common = {
           userId,
           kind: input.kind,

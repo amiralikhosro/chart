@@ -57,6 +57,20 @@
       "when": 1795977662432,
       "tag": "0007_drawing_alerts_push",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795978582306,
+      "tag": "0008_fk_and_oco_indexes",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1795979156194,
+      "tag": "0009_script_fire_bar",
+      "breakpoints": true
     }
   ]
 }

@@ -1,0 +1,1 @@
+ALTER TABLE "alert" ADD COLUMN "last_fired_bar" bigint;

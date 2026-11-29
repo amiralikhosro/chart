@@ -1,4 +1,5 @@
 import cors from '@fastify/cors';
+import rateLimit from '@fastify/rate-limit';
 import Fastify from 'fastify';
 import type { Auth } from './lib/auth';
 import { authRoutes } from './routes/auth';
@@ -33,6 +34,8 @@ export interface AppDeps {
   paper?: Omit<PaperDeps, 'webOrigin'>;
   push?: { repo: PushRepo; getUserId: GetUserId; publicKey: string | null };
   logger?: boolean;
+  /** Requests per IP per minute (tests raise it). */
+  rateLimitPerMinute?: number;
 }
 
 export async function buildApp(deps: AppDeps) {
@@ -41,6 +44,14 @@ export async function buildApp(deps: AppDeps) {
     origin: deps.webOrigin,
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  });
+  // Per-IP request budget for every route (auth has its own, stricter limits). Generous
+  // for a busy workspace (quotes, depth and screener polling), tight enough to stop scraping
+  // loops and floods.
+  await app.register(rateLimit, {
+    max: deps.rateLimitPerMinute ?? 600,
+    timeWindow: '1 minute',
+    allowList: (req) => req.url === '/health',
   });
   healthRoutes(app, deps.probes);
   if (deps.auth) authRoutes(app, deps.auth);

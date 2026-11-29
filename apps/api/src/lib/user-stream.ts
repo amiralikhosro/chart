@@ -30,6 +30,9 @@ export function createUserStream(subscriber: Redis, prefix: string): UserStream 
 }
 
 const HEARTBEAT_MS = 25_000;
+/** Open event streams per user and kind: a few tabs/devices, not thousands of sockets. */
+export const MAX_STREAMS_PER_USER = 6;
+const open = new Map<string, number>();
 
 /**
  * Serves a server-sent event stream of `event` messages for one user. The response is
@@ -40,6 +43,15 @@ export function serveUserEvents(
   reply: FastifyReply,
   opts: { stream: UserStream; userId: string; event: string; webOrigin: string },
 ) {
+  const key = `${opts.event}:${opts.userId}`;
+  const n = open.get(key) ?? 0;
+  if (n >= MAX_STREAMS_PER_USER) {
+    return reply
+      .code(429)
+      .header('retry-after', '30')
+      .send({ error: 'too_many_streams', message: 'Too many open event streams' });
+  }
+  open.set(key, n + 1);
   reply.hijack();
   reply.raw.writeHead(200, {
     'content-type': 'text/event-stream; charset=utf-8',
@@ -57,5 +69,8 @@ export function serveUserEvents(
   req.raw.on('close', () => {
     clearInterval(beat);
     off();
+    const left = (open.get(key) ?? 1) - 1;
+    if (left > 0) open.set(key, left);
+    else open.delete(key);
   });
 }

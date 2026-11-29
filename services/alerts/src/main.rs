@@ -51,6 +51,8 @@ struct Ctx {
     scripts: Mutex<Scripts>,
     /// None when no VAPID key is configured (push disabled).
     pusher: Option<Pusher>,
+    /// Script alert runs in flight at once (on the blocking pool).
+    script_slots: tokio::sync::Semaphore,
 }
 
 fn flag(key: &str) -> bool {
@@ -79,6 +81,7 @@ async fn main() -> Result<()> {
         engine: Mutex::new(Engine::default()),
         scripts: Mutex::new(Scripts::default()),
         pusher: Pusher::from_env(),
+        script_slots: tokio::sync::Semaphore::new(2),
         pool,
     });
     if ctx.pusher.is_none() {
@@ -154,9 +157,14 @@ async fn watch_changes(ctx: Arc<Ctx>, mut listener: PgListener) {
 async fn watch_prices(ctx: Arc<Ctx>, client: redis::Client) {
     let mut backoff = Duration::from_secs(1);
     loop {
+        let started = Instant::now();
         match price_loop(&ctx, &client).await {
             Ok(()) => tracing::warn!("price stream ended"),
             Err(e) => tracing::error!(error = %e, "price stream failed"),
+        }
+        // A connection that lived a while was healthy: start the backoff over.
+        if started.elapsed() > Duration::from_secs(60) {
+            backoff = Duration::from_secs(1);
         }
         tokio::time::sleep(backoff).await;
         backoff = (backoff * 2).min(Duration::from_secs(30));
@@ -235,6 +243,9 @@ async fn deliver(ctx: Arc<Ctx>, fire: Fire) {
         Ok(None) => return, // no longer active (paused/edited/another instance won)
         Err(e) => {
             tracing::error!(error = %e, alert = %a.id, "recording fire failed");
+            if a.once {
+                ctx.engine.lock().await.restore(a.clone());
+            }
             return;
         }
     };
@@ -267,8 +278,19 @@ async fn evaluate_scripts(
             }
         };
     history.merge_last(closed);
+    let history = Arc::new(history);
     for a in alerts {
-        if !a.fires_on_last(&history) {
+        // Scripts are user code: run them on the blocking pool, a couple at a time, so a heavy
+        // one never stalls price alerts, webhooks and pushes on the async workers.
+        let Ok(permit) = ctx.script_slots.acquire().await else {
+            return;
+        };
+        let (alert, h) = (a.clone(), history.clone());
+        let fires = tokio::task::spawn_blocking(move || alert.fires_on_last(&h))
+            .await
+            .unwrap_or(false);
+        drop(permit);
+        if !fires {
             continue;
         }
         let event = match db::record_script_fire(&ctx.pool, &a, closed.close, closed.time).await {

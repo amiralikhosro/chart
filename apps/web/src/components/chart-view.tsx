@@ -83,6 +83,9 @@ export function ChartView({ id }: { id: string }) {
   const replayPick = useWorkspace((s) => s.replayPick === id);
   /** Bar replay: the history being replayed and how far into it we are. */
   const [replay, setReplay] = useState<{ bars: Bar[]; cursor: number } | null>(null);
+  // Replay belongs to one symbol and interval: a switch ends it (else the old symbol's
+  // replayed bars stay on screen under the new one's legend, drawings and price lines).
+  useEffect(() => setReplay(null), [ticker, interval]);
   /** The feed's current bars (for replay start and the volume profile). */
   const barsRef = useRef<readonly Bar[]>([]);
   const drawingsForTicker = useWorkspace((s) => s.drawings[ticker]);
@@ -174,6 +177,9 @@ export function ChartView({ id }: { id: string }) {
   const paper = usePaper();
   const { modify } = usePaperActions();
   const dragging = useRef(false);
+  // Bumped when a drag ends: the lines are re-drawn from the data even when it didn't change
+  // (a rejected move leaves the account identical, and the line must snap back).
+  const [linesRev, setLinesRev] = useState(0);
   useEffect(() => {
     if (!chart || !palette || dragging.current) return;
     chart.setPriceLines([
@@ -188,7 +194,7 @@ export function ChartView({ id }: { id: string }) {
         })),
       ...tradeLines(paper.data, ticker, palette),
     ]);
-  }, [chart, palette, alerts.data, paper.data, ticker]);
+  }, [chart, palette, alerts.data, paper.data, ticker, linesRev]);
   useEffect(() => {
     if (!chart) return;
     return chart.onPriceLineDrag(({ id, price, phase }) => {
@@ -197,10 +203,11 @@ export function ChartView({ id }: { id: string }) {
       dragging.current = phase === 'move';
       if (phase !== 'end') return;
       const order = paper.data?.openOrders.find((o) => o.id === orderId);
-      if (!order) return;
+      if (!order) return setLinesRev((n) => n + 1);
       const p = Number(price.toFixed(precision));
       modify.mutate(
         order.type === 'stop' ? { id: orderId, stopPrice: p } : { id: orderId, limitPrice: p },
+        { onSettled: () => setLinesRev((n) => n + 1) },
       );
     });
   }, [chart, paper.data, modify, precision]);

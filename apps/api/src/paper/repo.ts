@@ -141,30 +141,34 @@ export function createPaperRepo(db: Db): PaperRepo {
 
     async place(userId, input) {
       const acc = await account(userId);
-      const [{ n }] = (await db
-        .select({ n: count() })
-        .from(paperOrder)
-        .where(and(eq(paperOrder.accountId, acc.id), eq(paperOrder.status, 'open')))) as [
-        { n: number },
-      ];
-      if (n >= MAX_OPEN_ORDERS) return { error: `At most ${MAX_OPEN_ORDERS} open orders` };
-      const [row] = await db
-        .insert(paperOrder)
-        .values({
-          accountId: acc.id,
-          ticker: input.ticker,
-          side: input.side,
-          type: input.type,
-          qty: input.qty,
-          limitPrice: input.type === 'limit' ? input.limitPrice! : null,
-          stopPrice: input.type === 'stop' ? input.stopPrice! : null,
-          takeProfit: input.takeProfit ?? null,
-          stopLoss: input.stopLoss ?? null,
-          reduceOnly: input.reduceOnly,
-        })
-        .returning();
-      await notify(acc.id);
-      return { order: toOrder(row!) };
+      // Serialized per account so parallel orders can't slip past the cap.
+      return db.transaction(async (db) => {
+        await db.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${'paper:' + acc.id}))`);
+        const [{ n }] = (await db
+          .select({ n: count() })
+          .from(paperOrder)
+          .where(and(eq(paperOrder.accountId, acc.id), eq(paperOrder.status, 'open')))) as [
+          { n: number },
+        ];
+        if (n >= MAX_OPEN_ORDERS) return { error: `At most ${MAX_OPEN_ORDERS} open orders` };
+        const [row] = await db
+          .insert(paperOrder)
+          .values({
+            accountId: acc.id,
+            ticker: input.ticker,
+            side: input.side,
+            type: input.type,
+            qty: input.qty,
+            limitPrice: input.type === 'limit' ? input.limitPrice! : null,
+            stopPrice: input.type === 'stop' ? input.stopPrice! : null,
+            takeProfit: input.takeProfit ?? null,
+            stopLoss: input.stopLoss ?? null,
+            reduceOnly: input.reduceOnly,
+          })
+          .returning();
+        await db.execute(sql`SELECT pg_notify('paper_changed', ${acc.id})`);
+        return { order: toOrder(row!) };
+      });
     },
 
     async modify(userId, orderId, patch) {

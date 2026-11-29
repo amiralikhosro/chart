@@ -92,6 +92,17 @@ export class ChartFeed {
       const res = await this.deps.fetchBars({ ...this.args(), limit: 500 });
       if (this.disposed) return;
       const lastTime = this.bars.at(-1)?.time ?? -Infinity;
+      const first = res.bars[0];
+      if (first && first.time > lastTime) {
+        // Down longer than one page (a laptop asleep overnight on 1m): appending would
+        // leave a hole, so the newest page replaces the history; scrolling back pages in
+        // the rest as usual.
+        this.bars = [...res.bars];
+        this.noMoreData = res.noMoreData;
+        this.chart.setBars(res.bars);
+        this.emitReady();
+        return;
+      }
       for (const b of res.bars) if (b.time >= lastTime) this.onLive(b);
     } catch {
       // Next reconnect retries.

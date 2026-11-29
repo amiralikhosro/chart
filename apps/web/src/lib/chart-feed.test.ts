@@ -92,6 +92,19 @@ describe('ChartFeed', () => {
     expect(chart.updateBar.mock.calls.map(([b]) => b.time)).toEqual([120, 180, 240]);
   });
 
+  it('replaces the history when the gap is longer than one resync page', async () => {
+    const { chart, deps, reconnect } = setup([
+      page([bar(60), bar(120)]),
+      page([bar(6000), bar(6060)]),
+    ]);
+    const feed = new ChartFeed(chart, deps, 'T', '1m');
+    await feed.start();
+    reconnect();
+    await vi.waitFor(() => expect(chart.setBars).toHaveBeenCalledTimes(2));
+    expect(chart.setBars).toHaveBeenLastCalledWith([bar(6000), bar(6060)]);
+    expect(chart.updateBar).not.toHaveBeenCalled();
+  });
+
   it('ignores results that land after dispose', async () => {
     let release!: (r: BarsResponse) => void;
     const { chart, deps } = setup([]);

@@ -269,16 +269,16 @@ pub async fn record_script_fire(
     bar_time: i64,
 ) -> Result<Option<EventMsg>> {
     let mut tx = pool.begin().await?;
-    #[allow(clippy::cast_precision_loss)]
+    // Guarded on the bar itself, not on wall-clock time: a fire recorded late for one bar
+    // must not suppress the next bar's.
     let updated = sqlx::query(
-        "UPDATE alert SET last_triggered_at = now(), \
+        "UPDATE alert SET last_triggered_at = now(), last_fired_bar = $2, \
            status = CASE WHEN frequency = 'once' THEN 'triggered'::alert_status ELSE status END \
          WHERE id = $1::uuid AND status = 'active' \
-           AND (last_triggered_at IS NULL OR last_triggered_at < to_timestamp($2::float8))",
+           AND (last_fired_bar IS NULL OR last_fired_bar < $2)",
     )
     .bind(&a.id)
-    // Any fire for an earlier bar happened before this bar's earliest possible close.
-    .bind((bar_time + 60) as f64)
+    .bind(bar_time)
     .execute(&mut *tx)
     .await?;
     if updated.rows_affected() == 0 {
@@ -325,7 +325,8 @@ pub async fn latest_closes(pool: &PgPool) -> Result<Vec<(String, f64)>> {
     let rows = sqlx::query(
         "SELECT s.ticker, b.close FROM market.symbols s \
          CROSS JOIN LATERAL (SELECT close FROM market.bars_1m WHERE symbol_id = s.id \
-                             ORDER BY ts DESC LIMIT 1) b",
+                             ORDER BY ts DESC LIMIT 1) b \
+         WHERE s.tier IS NOT NULL",
     )
     .fetch_all(pool)
     .await?;

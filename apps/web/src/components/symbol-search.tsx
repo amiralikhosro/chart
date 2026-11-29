@@ -2,14 +2,19 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useId, useRef, useState } from 'react';
+import { useModal } from '@/lib/use-modal';
 import { searchSymbols } from '@/lib/api';
 import { fetchExchanges } from '@/lib/markets-api';
 import { symbolOf } from '@/lib/format';
 import { useWorkspace } from '@/lib/store';
 
 export function SymbolSearch() {
-  const { searchOpen, searchMode, setSearchOpen, setTicker, addCompare, addToWatchlist } =
-    useWorkspace();
+  const searchOpen = useWorkspace((s) => s.searchOpen);
+  const searchMode = useWorkspace((s) => s.searchMode);
+  const setSearchOpen = useWorkspace((s) => s.setSearchOpen);
+  const setTicker = useWorkspace((s) => s.setTicker);
+  const addCompare = useWorkspace((s) => s.addCompare);
+  const addToWatchlist = useWorkspace((s) => s.addToWatchlist);
   const [q, setQ] = useState('');
   // Provider filter; '' = every exchange.
   const [exchange, setExchange] = useState('');
@@ -24,6 +29,8 @@ export function SymbolSearch() {
   const [pendingEnter, setPendingEnter] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const listId = useId();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useModal(dialogRef, () => setSearchOpen(false), searchOpen);
 
   const results = useQuery({
     queryKey: ['symbols', q, exchange],
@@ -46,7 +53,10 @@ export function SymbolSearch() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      const typing = target?.closest('input, textarea, [contenteditable="true"]');
+      // Typing into any control, or inside an open dialog, is not "start a symbol search".
+      const typing = target?.closest(
+        'input, textarea, select, [contenteditable="true"], [role="dialog"], [role="menu"]',
+      );
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setSearchOpen(!useWorkspace.getState().searchOpen);
@@ -77,7 +87,9 @@ export function SymbolSearch() {
       onMouseDown={(e) => e.target === e.currentTarget && setSearchOpen(false)}
     >
       <div
+        ref={dialogRef}
         role="dialog"
+        aria-modal="true"
         aria-label="Symbol search"
         className="w-[min(560px,92vw)] overflow-hidden rounded-lg border border-border bg-surface shadow-2xl"
       >

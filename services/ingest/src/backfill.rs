@@ -51,6 +51,10 @@ pub async fn instrument(
 /// Symbols backfilled concurrently per group (the REST client caps requests globally).
 const CONCURRENCY: usize = 6;
 
+/// Retries of a backfill pass that had failures before its coverage is reported anyway.
+const MAX_FAILED_PASSES: u32 = 3;
+const RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// Backfills one connection group's instruments. A trigger while a pass is running queues
 /// exactly one follow-up pass instead of overlapping it, so a gap from a reconnect mid-pass
 /// is still filled. After each completed pass it reports the newest trigger that pass
@@ -115,8 +119,10 @@ impl Backfiller {
     }
 
     async fn passes(&self) {
+        let mut failed_passes = 0;
         loop {
             let covers = self.requested.load(Ordering::SeqCst);
+            let mut failures = 0;
             let started = std::time::Instant::now();
             let mut bars = 0;
             // Daily first: cheap, and makes 1D/1W/1M usable at once.
@@ -143,6 +149,7 @@ impl Backfiller {
                     match r {
                         Ok(n) => bars += n,
                         Err(e) => {
+                            failures += 1;
                             tracing::error!(ticker = %inst.ticker, table = table.name(), error = %e, "backfill failed");
                         }
                     }
@@ -154,6 +161,23 @@ impl Backfiller {
                 secs = started.elapsed().as_secs(),
                 "backfill pass done"
             );
+            // A pass with failures (rate limit, timeout) leaves holes: derived intervals seeded
+            // from it would be wrong until the bucket ends. Retry a few times first; a symbol
+            // that keeps failing (delisted) mustn't block its whole group forever, though.
+            if failures > 0 && failed_passes < MAX_FAILED_PASSES {
+                failed_passes += 1;
+                tracing::warn!(
+                    failures,
+                    attempt = failed_passes,
+                    "backfill incomplete; retrying"
+                );
+                tokio::time::sleep(RETRY_AFTER).await;
+                continue;
+            }
+            if failures > 0 {
+                tracing::warn!(failures, "backfill still incomplete; seeding anyway");
+            }
+            failed_passes = 0;
             let _ = self.done.send(covers);
             if !self.rerun.swap(false, Ordering::SeqCst) {
                 break;

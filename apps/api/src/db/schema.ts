@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
+  bigint,
   boolean,
   check,
   doublePrecision,
@@ -154,6 +155,8 @@ export const alert = pgTable(
     webhookSecret: text('webhook_secret').notNull(),
     status: alertStatus('status').notNull().default('active'),
     lastTriggeredAt: timestamp('last_triggered_at', { withTimezone: true }),
+    /** Script alerts: open time (UNIX s) of the bar they last fired on (one fire per bar). */
+    lastFiredBar: bigint('last_fired_bar', { mode: 'number' }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -188,7 +191,12 @@ export const alertEvent = pgTable(
     /** HTTP status of the webhook delivery (null: none configured / not attempted). */
     webhookStatus: smallint('webhook_status'),
   },
-  (t) => [index('alert_event_user_fired_idx').on(t.userId, t.firedAt)],
+  (t) => [
+    index('alert_event_user_fired_idx').on(t.userId, t.firedAt),
+    // Cascade from alert deletes, and the retention prune (fired_at alone).
+    index('alert_event_alert_idx').on(t.alertId),
+    index('alert_event_fired_idx').on(t.firedAt),
+  ],
 );
 
 /**
@@ -288,6 +296,10 @@ export const paperOrder = pgTable(
   (t) => [
     index('paper_order_account_status_idx').on(t.accountId, t.status),
     index('paper_order_open_idx').on(t.status, t.ticker),
+    // OCO cancel inside every fill transaction: open siblings of one group.
+    index('paper_order_oco_open_idx')
+      .on(t.ocoGroup)
+      .where(sql`${t.status} = 'open'`),
   ],
 );
 
@@ -323,5 +335,9 @@ export const paperFill = pgTable(
     realizedPnl: doublePrecision('realized_pnl').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index('paper_fill_account_created_idx').on(t.accountId, t.createdAt)],
+  (t) => [
+    index('paper_fill_account_created_idx').on(t.accountId, t.createdAt),
+    // FK cascade when an account reset deletes its orders.
+    index('paper_fill_order_idx').on(t.orderId),
+  ],
 );

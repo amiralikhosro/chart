@@ -26,7 +26,7 @@ export function SidePanel() {
     </button>
   );
   return (
-    <aside className="flex min-h-0 flex-col border-l border-border bg-surface">
+    <aside className="flex min-h-0 flex-1 flex-col border-l border-border bg-surface">
       <div role="tablist" className="flex border-b border-border">
         {tabBtn('watchlist', 'Watchlist')}
         {tabBtn('book', 'Book')}

@@ -240,6 +240,10 @@ pub struct Compiled {
     pub warnings: Vec<Diagnostic>,
 }
 
+/// `ta.*` call sites per script: each keeps a window of up to `ta::MAX_LENGTH` bars and runs
+/// on every bar, so this bounds what one script (possibly another user's) can cost.
+pub const MAX_TA_CALLS: usize = 128;
+
 #[derive(Debug, Clone, Copy)]
 enum Binding {
     Slot { slot: usize, ty: Ty, var: bool },
@@ -1127,6 +1131,13 @@ impl Checker {
                     }
                     nodes.push(n);
                 }
+            }
+            if self.ta.len() >= MAX_TA_CALLS {
+                self.err(
+                    span,
+                    format!("at most {MAX_TA_CALLS} ta.* calls per script"),
+                );
+                return None;
             }
             let lit1 = ConstVal::Lit(1.0);
             self.ta.push(TaSpec {

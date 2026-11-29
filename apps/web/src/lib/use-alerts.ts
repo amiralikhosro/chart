@@ -1,5 +1,6 @@
 'use client';
 
+import { openEventStream } from './event-stream';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { AlertEvent, describeCondition } from '@repo/types';
@@ -26,7 +27,6 @@ export function useAlertStream() {
 
   useEffect(() => {
     if (!userId || typeof EventSource === 'undefined') return;
-    const source = new EventSource(alertsApi.streamUrl, { withCredentials: true });
     let lastSeen = new Date().toISOString();
     let opened = false;
     const show = (ev: AlertEvent) => {
@@ -42,20 +42,23 @@ export function useAlertStream() {
       void qc.invalidateQueries({ queryKey: ['alerts'] });
       void qc.invalidateQueries({ queryKey: ['alert-events'] });
     };
-    source.addEventListener('alert', (e) => {
-      const parsed = AlertEvent.safeParse(JSON.parse((e as MessageEvent<string>).data));
-      if (parsed.success) show(parsed.data);
+    return openEventStream(alertsApi.streamUrl, {
+      events: {
+        alert: (data) => {
+          const parsed = AlertEvent.safeParse(data);
+          if (parsed.success) show(parsed.data);
+        },
+      },
+      // The stream drops events while reconnecting: fetch what fired in the gap.
+      onOpen: () => {
+        if (opened) {
+          void alertsApi
+            .events(lastSeen)
+            .then((events) => events.reverse().slice(-3).forEach(show))
+            .catch(() => {});
+        }
+        opened = true;
+      },
     });
-    // The stream drops events while reconnecting: fetch what fired in the gap.
-    source.addEventListener('open', () => {
-      if (opened) {
-        void alertsApi
-          .events(lastSeen)
-          .then((events) => events.reverse().slice(-3).forEach(show))
-          .catch(() => {});
-      }
-      opened = true;
-    });
-    return () => source.close();
   }, [userId, qc]);
 }

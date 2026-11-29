@@ -15,13 +15,27 @@ pub fn is_internal(ip: IpAddr) -> bool {
                 return is_internal_v4(v4);
             }
             let s = v6.segments();
+            // Addresses that embed an IPv4 one are judged by it: NAT64 64:ff9b::/96 and
+            // 6to4 2002::/16 can otherwise route to a private IPv4 host.
+            if s[0] == 0x64 && s[1] == 0xff9b && s[2..6] == [0, 0, 0, 0] {
+                return is_internal_v4(v4_from(s[6], s[7]));
+            }
+            if s[0] == 0x2002 {
+                return is_internal_v4(v4_from(s[1], s[2]));
+            }
             v6.is_loopback()
                 || v6.is_unspecified()
                 || v6.is_multicast()
                 || (s[0] & 0xfe00) == 0xfc00 // unique local fc00::/7
                 || (s[0] & 0xffc0) == 0xfe80 // link-local fe80::/10
+                || v6.to_ipv4().is_some_and(|v4| s[0..6] == [0; 6] && is_internal_v4(v4)) // ::a.b.c.d
         }
     }
+}
+
+/// The IPv4 address carried in two IPv6 segments.
+fn v4_from(hi: u16, lo: u16) -> Ipv4Addr {
+    Ipv4Addr::from((u32::from(hi) << 16) | u32::from(lo))
 }
 
 fn is_internal_v4(ip: Ipv4Addr) -> bool {
@@ -33,6 +47,9 @@ fn is_internal_v4(ip: Ipv4Addr) -> bool {
         || ip.is_multicast()
         || ip.is_broadcast()
         || (o[0] == 100 && (o[1] & 0xc0) == 64) // 100.64.0.0/10 CGNAT
+        || (o[0] == 198 && (o[1] & 0xfe) == 18) // 198.18.0.0/15 benchmarking
+        || (o[0] == 192 && o[1] == 0 && o[2] == 0) // 192.0.0.0/24 IETF protocol assignments
+        || o[0] >= 240 // 240.0.0.0/4 reserved (and broadcast)
         || o[0] == 0
 }
 
@@ -68,6 +85,23 @@ pub async fn resolve(url: &str, allow_internal: bool) -> Result<(Url, String, So
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn embedded_and_reserved_ranges_are_internal() {
+        for ip in [
+            "64:ff9b::a00:1",   // NAT64 → 10.0.0.1
+            "2002:c0a8:101::1", // 6to4 → 192.168.1.1
+            "198.18.0.5",
+            "240.1.2.3",
+            "192.0.0.8",
+            "::127.0.0.1",
+        ] {
+            assert!(super::is_internal(ip.parse().unwrap()), "{ip}");
+        }
+        for ip in ["8.8.8.8", "2606:4700::1111", "64:ff9b::808:808"] {
+            assert!(!super::is_internal(ip.parse().unwrap()), "{ip}");
+        }
+    }
+
     use std::net::Ipv6Addr;
 
     use super::*;

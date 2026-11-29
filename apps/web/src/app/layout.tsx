@@ -8,9 +8,18 @@ export const metadata: Metadata = {
   description: 'Real-time charts, indicators and market analysis.',
 };
 
+/**
+ * Applies the saved theme before first paint (the store only hydrates after React mounts,
+ * which flashed the dark default for light-theme users). Reads `workspace:v1` only.
+ */
+const THEME_BOOT = `try{var t=JSON.parse(localStorage.getItem('workspace:v1')||'{}').state;if(t&&(t.theme==='light'||t.theme==='dark'))document.documentElement.dataset.theme=t.theme}catch(e){}`;
+
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en" data-theme="dark" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_BOOT }} />
+      </head>
       <body>
         <Providers>{children}</Providers>
       </body>

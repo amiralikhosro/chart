@@ -10,7 +10,7 @@ async function app(
   opts: { user?: string | null; key?: string | null; repo?: Partial<PushRepo> } = {},
 ) {
   const repo: PushRepo = {
-    save: vi.fn(async () => true),
+    save: vi.fn(async () => 'ok' as const),
     remove: vi.fn(async () => true),
     count: vi.fn(async () => 1),
     ...opts.repo,
@@ -59,7 +59,7 @@ describe('push routes', () => {
       (await anon.a.inject({ method: 'POST', url: '/v1/push/subscriptions', payload: {} }))
         .statusCode,
     ).toBe(401);
-    const full = await app({ repo: { save: vi.fn(async () => false) } });
+    const full = await app({ repo: { save: vi.fn(async () => 'limit' as const) } });
     expect(
       (
         await full.a.inject({

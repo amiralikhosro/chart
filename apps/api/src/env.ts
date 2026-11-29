@@ -11,7 +11,11 @@ const Env = z.object({
   DATABASE_URL: z.url(),
   REDIS_URL: z.url(),
   WEB_ORIGIN: z.url(),
-  BETTER_AUTH_SECRET: z.string().min(32),
+  // The .env.example placeholder is public: refuse to sign sessions with it.
+  BETTER_AUTH_SECRET: z
+    .string()
+    .min(32)
+    .refine((s) => !/change-?me/i.test(s), 'Set a real BETTER_AUTH_SECRET (not the example value)'),
   BETTER_AUTH_URL: z.url(),
   /** Web Push public key (base64url); push is off when unset. */
   VAPID_PUBLIC_KEY: z

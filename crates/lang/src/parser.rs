@@ -6,7 +6,12 @@ use crate::lexer::{Tok, Token};
 use crate::span::{Diagnostic, Span};
 
 pub fn parse(tokens: &[Token]) -> Result<Program, Diagnostic> {
-    let mut p = Parser { t: tokens, i: 0 };
+    let mut p = Parser {
+        t: tokens,
+        i: 0,
+        depth: 0,
+        tree: 0,
+    };
     p.skip_newlines();
     let header = if matches!(p.peek(), Tok::Indicator | Tok::Strategy) {
         Some(p.header()?)
@@ -28,11 +33,54 @@ pub fn parse(tokens: &[Token]) -> Result<Program, Diagnostic> {
 struct Parser<'a> {
     t: &'a [Token],
     i: usize,
+    /// Syntactic nesting: parentheses/sub-expressions, unary chains, blocks, `else if`.
+    depth: usize,
+    /// Depth of the tree being built: nesting plus left-nested operator chains.
+    tree: usize,
 }
+
+/// Limits that keep a script from another user from exhausting the stack (a native stack
+/// overflow aborts the alerts service; in WASM it kills the viewer's engine). Nesting costs
+/// ~10 parser frames per level, so it gets a tight budget; the checker, compiler and VM
+/// recurse over the whole tree, which the second budget bounds. Real scripts stay far below
+/// both; `a + b + c …` chains of ~150 terms still compile.
+pub const MAX_NESTING: usize = 48;
+pub const MAX_TREE_DEPTH: usize = 200;
 
 type R<T> = Result<T, Diagnostic>;
 
 impl Parser<'_> {
+    /// One nesting level deeper (and one tree level). Callers undo with [`Self::shallower`].
+    fn deeper(&mut self) -> R<()> {
+        self.depth += 1;
+        self.taller(1)?;
+        if self.depth > MAX_NESTING {
+            return Err(self.too_deep());
+        }
+        Ok(())
+    }
+
+    fn shallower(&mut self) {
+        self.depth -= 1;
+        self.tree -= 1;
+    }
+
+    /// `n` more tree levels without more nesting (an operator chain).
+    fn taller(&mut self, n: usize) -> R<()> {
+        self.tree += n;
+        if self.tree > MAX_TREE_DEPTH {
+            return Err(self.too_deep());
+        }
+        Ok(())
+    }
+
+    fn too_deep(&self) -> Diagnostic {
+        Diagnostic::error(
+            self.span(),
+            "expression nested too deeply: split it into several `let`s",
+        )
+    }
+
     fn peek(&self) -> &Tok {
         &self.t[self.i].tok
     }
@@ -173,7 +221,11 @@ impl Parser<'_> {
         let then = self.block()?;
         let otherwise = if self.eat(&Tok::Else) {
             if matches!(self.peek(), Tok::If) {
-                vec![self.if_stmt()?]
+                // `else if` nests one level per branch.
+                self.deeper()?;
+                let chained = self.if_stmt()?;
+                self.shallower();
+                vec![chained]
             } else {
                 self.block()?
             }
@@ -189,6 +241,13 @@ impl Parser<'_> {
     }
 
     fn block(&mut self) -> R<Vec<Stmt>> {
+        self.deeper()?;
+        let b = self.block_inner();
+        self.shallower();
+        b
+    }
+
+    fn block_inner(&mut self) -> R<Vec<Stmt>> {
         self.expect(&Tok::LBrace, "`{`")?;
         let mut out = Vec::new();
         loop {
@@ -231,6 +290,13 @@ impl Parser<'_> {
     }
 
     fn expr(&mut self) -> R<Expr> {
+        self.deeper()?;
+        let e = self.expr_inner();
+        self.shallower();
+        e
+    }
+
+    fn expr_inner(&mut self) -> R<Expr> {
         let cond = self.or()?;
         if self.eat(&Tok::Question) {
             let a = self.expr()?;
@@ -252,12 +318,16 @@ impl Parser<'_> {
         single: bool,
     ) -> R<Expr> {
         let mut left = next(self)?;
+        // Each operator in a chain nests the tree one level deeper (left-associative).
+        let mut levels = 0;
         while let Some(op) = ops
             .iter()
             .find(|(t, _)| t == self.peek())
             .map(|(_, op)| *op)
         {
             self.bump();
+            self.taller(1)?;
+            levels += 1;
             let right = next(self)?;
             let span = left.span.to(right.span);
             left = Expr {
@@ -268,6 +338,7 @@ impl Parser<'_> {
                 break; // comparisons don't chain
             }
         }
+        self.tree -= levels;
         Ok(left)
     }
 
@@ -280,7 +351,9 @@ impl Parser<'_> {
     fn not(&mut self) -> R<Expr> {
         if matches!(self.peek(), Tok::Not) {
             let start = self.bump().span;
+            self.deeper()?;
             let e = self.not()?;
+            self.shallower();
             let span = start.to(e.span);
             return Ok(Expr {
                 kind: ExprKind::Not(Box::new(e)),
@@ -324,7 +397,9 @@ impl Parser<'_> {
     fn unary(&mut self) -> R<Expr> {
         if matches!(self.peek(), Tok::Minus) {
             let start = self.bump().span;
+            self.deeper()?;
             let e = self.unary()?;
+            self.shallower();
             let span = start.to(e.span);
             return Ok(Expr {
                 kind: ExprKind::Neg(Box::new(e)),

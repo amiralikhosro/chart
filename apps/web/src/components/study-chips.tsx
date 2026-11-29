@@ -1,6 +1,7 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { useModal } from '@/lib/use-modal';
 import type { Interval } from '@repo/types';
 import {
   INDICATOR_BY_ID,
@@ -153,10 +154,13 @@ function ParamsForm({
 }) {
   const updateStudyParams = useWorkspace((s) => s.updateStudyParams);
   const [draft, setDraft] = useState(values);
+  const formRef = useRef<HTMLFormElement>(null);
+  useModal(formRef, onClose);
   const clamp = (p: ParamSpec, v: number) =>
     Math.min(p.max, Math.max(p.min, Number.isFinite(v) ? v : p.default));
   return (
     <form
+      ref={formRef}
       role="dialog"
       aria-label={`${title} settings`}
       className="absolute left-0 top-7 z-30 w-64 rounded-lg border border-border bg-surface p-3 text-sm text-fg shadow-2xl"

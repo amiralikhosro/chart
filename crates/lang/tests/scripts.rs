@@ -411,3 +411,45 @@ fn drawing_arguments_are_checked() {
     );
     bad("indicator \"x\"\nlet y = line(0, 1, 2, 3)", "statement");
 }
+
+#[test]
+fn deeply_nested_scripts_are_refused_not_crashed() {
+    // Each of these would overflow the stack in the checker/compiler/VM if accepted.
+    let deep = |open: &str, close: &str, n: usize| {
+        format!(
+            "indicator \"d\"\nplot({}close{})",
+            open.repeat(n),
+            close.repeat(n)
+        )
+    };
+    for src in [
+        deep("(", ")", 5_000),
+        deep("-", "", 20_000),
+        format!("indicator \"d\"\nplot(close{})", " + close".repeat(5_000)),
+        format!(
+            "indicator \"d\"\nplot(close)\nif close > 0 {{\n  plot(close)\n}}{}",
+            " else if close > 1 {\n  hline(1)\n}".repeat(1_000)
+        ),
+    ] {
+        let e = check(&src).expect_err("too deep");
+        assert!(e[0].message.contains("nested too deeply"), "{:?}", e[0]);
+    }
+    // Ordinary long expressions still compile.
+    let fine = format!("indicator \"d\"\nplot(close{})", " + close".repeat(150));
+    assert!(check(&fine).is_ok());
+}
+
+#[test]
+fn scripts_are_bounded_in_ta_calls() {
+    let many = format!(
+        "indicator \"t\"\nplot(0{})",
+        " + ta.sma(close, 3)".repeat(129)
+    );
+    let e = check(&many).expect_err("too many");
+    assert!(e.iter().any(|d| d.message.contains("ta.* calls")), "{e:?}");
+    let ok = format!(
+        "indicator \"t\"\nplot(0{})",
+        " + ta.sma(close, 3)".repeat(128)
+    );
+    assert!(check(&ok).is_ok());
+}
