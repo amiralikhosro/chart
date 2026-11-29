@@ -133,7 +133,12 @@ export interface WorkspaceState {
   layout: { id: string; name: string; version: number } | null;
   saveStatus: 'idle' | 'saving' | 'saved' | 'error' | 'conflict';
   /** Open "create alert" dialog (not persisted). */
-  alertDraft: { ticker: string; price?: number } | null;
+  alertDraft: {
+    ticker: string;
+    price?: number;
+    /** From the script editor: alert on one of the script's alert(…) conditions. */
+    script?: { name: string; source: string; inputs: number[] };
+  } | null;
   setAlertDraft: (draft: WorkspaceState['alertDraft']) => void;
   setLayout: (layout: WorkspaceState['layout']) => void;
   setSaveStatus: (status: WorkspaceState['saveStatus']) => void;

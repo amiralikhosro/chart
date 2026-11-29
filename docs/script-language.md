@@ -67,6 +67,22 @@ lowest change roc atr tr cum crossover crossunder cross`. Results match the plat
 - **Strategy:** `strategy.entry(id, strategy.long | strategy.short)`, `strategy.close(id)`,
   `strategy.close_all()`.
 
+## Alerts
+
+`alert(condition, "message")` declares an alert condition (up to 16 per script; the
+message is a text literal). It draws nothing. From the script editor, **Alert…** creates a
+server-side alert on one of these conditions for the chart's symbol and a chosen interval:
+the alerts service runs the script whenever a bar of that interval closes and fires when
+the condition is true on that bar (once, or at most once per bar).
+
+```
+indicator "RSI alerts"
+let r = ta.rsi(close, 14)
+plot(r)
+alert(ta.crossover(r, 70), "RSI entered overbought")
+alert(ta.crossunder(r, 30), "RSI entered oversold")
+```
+
 ## Strategy semantics
 
 Orders placed on a bar fill at the **next bar's open**. One net position: an entry in the

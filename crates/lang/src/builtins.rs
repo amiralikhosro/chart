@@ -317,6 +317,12 @@ pub const FUNCS: &[Func] = &[
         doc: "a crosses b (either way) on this bar.",
     },
     Func {
+        name: "alert",
+        params: &[p("condition", B), c("message", S)],
+        ret: V,
+        doc: "Alert condition: when it is true on a closed bar, an alert set on this script fires with `message`.",
+    },
+    Func {
         name: "strategy.entry",
         params: &[c("id", S), p("direction", N)],
         ret: V,

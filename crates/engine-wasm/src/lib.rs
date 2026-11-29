@@ -288,6 +288,10 @@ impl ScriptRun {
             serde_json::to_string(b).unwrap_or_default()
         })
     }
+    /// JSON: per `alert(…)` condition, the bar indices where it was true.
+    pub fn alerts(&self) -> String {
+        serde_json::to_string(&self.out.alerts).unwrap_or_default()
+    }
     pub fn equity(&self) -> Vec<f64> {
         self.out
             .backtest

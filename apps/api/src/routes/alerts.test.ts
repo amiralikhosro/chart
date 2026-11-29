@@ -16,10 +16,19 @@ function memoryRepo(): AlertRepo {
       if ([...rows.values()].filter((r) => r.userId === userId).length >= MAX_ALERTS_PER_USER)
         return null;
       const id = `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}`;
-      const row = {
+      const row: Alert & { userId: string } = {
         id,
         userId,
-        ...input,
+        kind: input.kind,
+        ticker: input.ticker,
+        condition: input.kind === 'price' ? input.condition : null,
+        price: input.kind === 'price' ? input.price : null,
+        interval: input.kind === 'script' ? input.interval : null,
+        scriptName: input.kind === 'script' ? input.name : null,
+        alertIndex: input.kind === 'script' ? input.alertIndex : null,
+        frequency: input.frequency,
+        message: input.message,
+        webhookUrl: input.webhookUrl,
         status: 'active' as const,
         lastTriggeredAt: null,
         createdAt: '',
@@ -64,6 +73,7 @@ async function setup(user: string | null = 'alice') {
       stream: s.stream,
       getUserId: async () => user,
       knownTicker: async (t) => t !== 'BINANCE:NODATA',
+      checkScript: (source: string) => (source.includes('alert(') ? null : 'no alert'),
     },
   });
   return { app, ...s };
@@ -101,6 +111,38 @@ describe('alert routes', () => {
     expect((await post({ price: -1 })).statusCode).toBe(400);
     expect((await post({ webhookUrl: 'ftp://example.com/x' })).statusCode).toBe(400);
     expect((await post({ webhookUrl: 'https://example.com/hook' })).statusCode).toBe(201);
+  });
+
+  it('creates script alerts after checking the script', async () => {
+    const { app } = await setup();
+    const script = {
+      kind: 'script',
+      ticker: 'BINANCE:BTCUSDT',
+      interval: '1h',
+      name: 'RSI',
+      source: 'indicator "x"\nalert(close > open, "up")',
+      alertIndex: 0,
+    };
+    const res = await app.inject({ method: 'POST', url: '/v1/alerts', payload: script });
+    expect(res.statusCode).toBe(201);
+    expect(res.json()).toMatchObject({
+      kind: 'script',
+      interval: '1h',
+      scriptName: 'RSI',
+      price: null,
+    });
+    const bad = await app.inject({
+      method: 'POST',
+      url: '/v1/alerts',
+      payload: { ...script, source: 'indicator "x"' },
+    });
+    expect(bad.json()).toMatchObject({ message: 'no alert' });
+    const noInterval = await app.inject({
+      method: 'POST',
+      url: '/v1/alerts',
+      payload: { ...script, interval: '7m' },
+    });
+    expect(noInterval.statusCode).toBe(400);
   });
 
   it('pauses, edits (re-arms) and deletes', async () => {

@@ -1,5 +1,7 @@
+import { sql } from 'drizzle-orm';
 import {
   boolean,
+  check,
   doublePrecision,
   index,
   integer,
@@ -115,6 +117,7 @@ export const alertCondition = pgEnum('alert_condition', [
 ]);
 export const alertFrequency = pgEnum('alert_frequency', ['once', 'every_time']);
 export const alertStatus = pgEnum('alert_status', ['active', 'triggered', 'paused']);
+export const alertKind = pgEnum('alert_kind', ['price', 'script']);
 
 /** Price alerts. Evaluated by services/alerts (runtime SQL); DDL is owned here. */
 export const alert = pgTable(
@@ -124,9 +127,17 @@ export const alert = pgTable(
     userId: text('user_id')
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
+    kind: alertKind('kind').notNull().default('price'),
     ticker: text('ticker').notNull(),
-    condition: alertCondition('condition').notNull(),
-    price: doublePrecision('price').notNull(),
+    // Price alerts.
+    condition: alertCondition('condition'),
+    price: doublePrecision('price'),
+    // Script alerts: one alert(...) condition of a ChartScript, on closed bars of `interval`.
+    interval: text('interval'),
+    scriptName: text('script_name'),
+    scriptSource: text('script_source'),
+    scriptInputs: jsonb('script_inputs').$type<number[]>(),
+    alertIndex: smallint('alert_index'),
     frequency: alertFrequency('frequency').notNull().default('once'),
     message: text('message').notNull().default(''),
     webhookUrl: text('webhook_url'),
@@ -139,6 +150,12 @@ export const alert = pgTable(
   (t) => [
     index('alert_user_idx').on(t.userId),
     index('alert_active_ticker_idx').on(t.status, t.ticker),
+    check(
+      'alert_kind_fields',
+      sql`(${t.kind} = 'price' AND ${t.condition} IS NOT NULL AND ${t.price} IS NOT NULL)
+        OR (${t.kind} = 'script' AND ${t.interval} IS NOT NULL AND ${t.scriptSource} IS NOT NULL
+            AND ${t.alertIndex} IS NOT NULL)`,
+    ),
   ],
 );
 
@@ -153,8 +170,8 @@ export const alertEvent = pgTable(
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
     ticker: text('ticker').notNull(),
-    condition: alertCondition('condition').notNull(),
-    level: doublePrecision('level').notNull(),
+    condition: alertCondition('condition'),
+    level: doublePrecision('level'),
     price: doublePrecision('price').notNull(),
     message: text('message').notNull().default(''),
     firedAt: timestamp('fired_at', { withTimezone: true }).notNull().defaultNow(),

@@ -190,6 +190,9 @@ importers:
       '@fastify/cors':
         specifier: ^11.4.3
         version: 11.4.3
+      '@repo/engine-wasm':
+        specifier: workspace:*
+        version: link:../../packages/engine-wasm
       '@repo/types':
         specifier: workspace:*
         version: link:../../packages/types

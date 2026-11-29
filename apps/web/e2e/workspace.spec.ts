@@ -773,3 +773,80 @@ test('brick chart types: renko and friends replace the time axis and back', asyn
   await expect(page.getByTestId('brick-info')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+test('indicator alerts: generated ChartScript, chosen interval, listed with the alerts', async ({
+  page,
+}) => {
+  const now = new Date().toISOString();
+  await mockBackend(page, {
+    session: {
+      user: {
+        id: 'u1',
+        name: 'T',
+        email: 't@example.test',
+        emailVerified: false,
+        createdAt: now,
+        updatedAt: now,
+      },
+      session: {
+        id: 's1',
+        userId: 'u1',
+        token: 't',
+        expiresAt: now,
+        createdAt: now,
+        updatedAt: now,
+      },
+    },
+  });
+  await page.route('**/v1/layouts/bootstrap', (r) => r.fulfill({ status: 500, json: {} }));
+  await page.route('**/v1/layouts', (r) => r.fulfill({ json: { layouts: [] } }));
+  const created: Record<string, unknown>[] = [];
+  const alerts: object[] = [];
+  await page.route('**/v1/alerts', async (r) => {
+    if (r.request().method() !== 'POST') return r.fulfill({ json: { alerts } });
+    const body = r.request().postDataJSON();
+    created.push(body);
+    const alert = {
+      id: '00000000-0000-4000-8000-0000000000a1',
+      kind: 'script',
+      ticker: body.ticker,
+      condition: null,
+      price: null,
+      interval: body.interval,
+      scriptName: body.name,
+      alertIndex: body.alertIndex,
+      frequency: body.frequency,
+      message: body.message,
+      webhookUrl: null,
+      status: 'active',
+      lastTriggeredAt: null,
+      createdAt: now,
+    };
+    alerts.push(alert);
+    return r.fulfill({ status: 201, json: { ...alert, webhookSecret: 's' } });
+  });
+
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Create alert' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Create alert' });
+  await dialog.getByRole('tab', { name: 'indicator' }).click();
+  await dialog.getByLabel('Indicator').selectOption('rsi-level');
+  await dialog.getByLabel('Direction').selectOption('down');
+  await dialog.getByLabel('Level').fill('30');
+  await dialog.getByLabel('Interval').selectOption('4h');
+  await expect(dialog.getByTestId('alert-summary')).toContainText('RSI(14) crosses below 30');
+  await dialog.getByRole('button', { name: 'Create' }).click();
+  await expect.poll(() => created.length).toBe(1);
+  expect(created[0]).toMatchObject({
+    kind: 'script',
+    ticker: 'BINANCE:BTCUSDT',
+    interval: '4h',
+    alertIndex: 0,
+  });
+  expect(String(created[0]!.source)).toContain('ta.crossunder(r, 30)');
+
+  await page.getByRole('tab', { name: /alerts/i }).click();
+  await expect(page.getByRole('list', { name: 'Alerts' }).getByRole('listitem')).toContainText(
+    'RSI(14) crosses below 30 4h',
+  );
+});

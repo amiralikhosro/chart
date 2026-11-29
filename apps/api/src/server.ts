@@ -12,6 +12,7 @@ import { createAlertStream } from './alerts/stream';
 import { createPaperRepo } from './paper/repo';
 import { createUserStream } from './lib/user-stream';
 import { toHeaders } from './lib/headers';
+import { checkScriptAlert } from './lib/script-check';
 
 const env = loadEnv();
 const { sql, db } = createDb(env.DATABASE_URL);
@@ -35,6 +36,7 @@ const app = await buildApp({
     getUserId,
     knownTicker: async (ticker) =>
       (await sql`SELECT 1 FROM market.symbols WHERE ticker = ${ticker}`).length > 0,
+    checkScript: checkScriptAlert,
   },
   paper: {
     repo: createPaperRepo(db),

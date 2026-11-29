@@ -1,3 +1,4 @@
+import { Interval } from './core';
 import { z } from 'zod';
 
 export const AlertCondition = z.enum([
@@ -17,14 +18,40 @@ const WebhookUrl = z
   .max(2048)
   .refine((u) => !/[\s]/.test(u), 'Invalid URL');
 
-export const CreateAlert = z.object({
+export const AlertKind = z.enum(['price', 'script']);
+export type AlertKind = z.infer<typeof AlertKind>;
+
+const common = {
   ticker: z.string().regex(/^[A-Z0-9_]+:[A-Z0-9._-]+$/),
-  condition: AlertCondition,
-  price: z.number().finite().positive(),
   frequency: AlertFrequency.default('once'),
   message: z.string().trim().max(280).default(''),
   webhookUrl: WebhookUrl.nullable().default(null),
+};
+
+/** Price level alert (evaluated on every live tick, wick-aware). */
+export const CreatePriceAlert = z.object({
+  kind: z.literal('price').default('price'),
+  ...common,
+  condition: AlertCondition,
+  price: z.number().finite().positive(),
 });
+
+/**
+ * Indicator/script alert: one `alert(...)` condition of a ChartScript, evaluated on each
+ * closed bar of `interval` by the alerts service (whether or not a browser is open).
+ * `every_time` fires at most once per bar.
+ */
+export const CreateScriptAlert = z.object({
+  kind: z.literal('script'),
+  ...common,
+  interval: Interval,
+  name: z.string().trim().min(1).max(80),
+  source: z.string().min(1).max(20_000),
+  inputs: z.array(z.number().finite()).max(32).default([]),
+  alertIndex: z.number().int().min(0).max(15),
+});
+
+export const CreateAlert = z.union([CreateScriptAlert, CreatePriceAlert]);
 export type CreateAlert = z.infer<typeof CreateAlert>;
 
 export const UpdateAlert = z
@@ -40,9 +67,15 @@ export const UpdateAlert = z
 
 export const Alert = z.object({
   id: z.string(),
+  kind: AlertKind,
   ticker: z.string(),
-  condition: AlertCondition,
-  price: z.number(),
+  /** Price alerts only. */
+  condition: AlertCondition.nullable(),
+  price: z.number().nullable(),
+  /** Script alerts only. */
+  interval: Interval.nullable(),
+  scriptName: z.string().nullable(),
+  alertIndex: z.number().int().nullable(),
   frequency: AlertFrequency,
   message: z.string(),
   webhookUrl: z.string().nullable(),
@@ -59,8 +92,9 @@ export const AlertEvent = z.object({
   id: z.string(),
   alertId: z.string(),
   ticker: z.string(),
-  condition: AlertCondition,
-  level: z.number(),
+  /** Null for script alerts. */
+  condition: AlertCondition.nullable(),
+  level: z.number().nullable(),
   price: z.number(),
   message: z.string(),
   firedAt: z.string(),

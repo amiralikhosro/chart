@@ -29,6 +29,8 @@ pub struct Output {
     pub plots: Vec<PlotOut>,
     pub hlines: Vec<HlineInfo>,
     pub backtest: Option<Backtest>,
+    /// Per alert condition: the bar indices where it was true.
+    pub alerts: Vec<Vec<usize>>,
 }
 
 /// Input values with defaults filled in, clamped to their ranges (ints rounded).
@@ -88,6 +90,7 @@ pub fn run(c: &Compiled, given_inputs: &[f64], bars: Bars<'_>) -> Output {
             })
             .collect(),
         broker: c.meta.strategy.clone().map(Broker::new),
+        alerts: vec![Vec::new(); c.meta.alerts.len()],
     };
     for i in 0..n {
         vm.i = i;
@@ -127,6 +130,7 @@ pub fn run(c: &Compiled, given_inputs: &[f64], bars: Bars<'_>) -> Output {
         plots: vm.plots,
         hlines,
         backtest,
+        alerts: vm.alerts,
     }
 }
 
@@ -158,6 +162,7 @@ struct Vm<'a> {
     ta: Vec<TaState>,
     plots: Vec<PlotOut>,
     broker: Option<Broker>,
+    alerts: Vec<Vec<usize>>,
 }
 
 fn truthy(v: f64) -> bool {
@@ -219,6 +224,11 @@ impl Vm<'_> {
                 Op::Close { id } => {
                     if let Some(b) = self.broker.as_mut() {
                         b.submit(Order::Close { id: id.clone() });
+                    }
+                }
+                Op::Alert { index, cond } => {
+                    if truthy(self.eval(cond)) {
+                        self.alerts[*index].push(self.i);
                     }
                 }
                 Op::CloseAll => {

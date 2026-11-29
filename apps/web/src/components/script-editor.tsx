@@ -162,6 +162,20 @@ export function ScriptEditor() {
         <button type="button" className={btn} onClick={() => setLibraryOpen(true)}>
           Open…
         </button>
+        {session && (
+          <button
+            type="button"
+            className={btn}
+            disabled={!engine || errors.length > 0}
+            title="Alert on one of this script's alert(condition, message) lines, checked on the server at every bar close"
+            onClick={() => {
+              const ws = useWorkspace.getState();
+              ws.setAlertDraft({ ticker: ws.ticker, script: { name, source, inputs: [] } });
+            }}
+          >
+            Alert…
+          </button>
+        )}
         <span className="mx-1 h-5 w-px bg-border" aria-hidden />
         <button
           type="button"

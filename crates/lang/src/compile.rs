@@ -103,6 +103,17 @@ pub enum Op {
         id: String,
     },
     CloseAll,
+    /// Records the bar for alert condition `index` when `cond` is true.
+    Alert {
+        index: usize,
+        cond: Node,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlertInfo {
+    pub message: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -160,6 +171,8 @@ pub struct Meta {
     pub plots: Vec<PlotInfo>,
     pub hlines: Vec<HlineInfo>,
     pub strategy: Option<StrategyConfig>,
+    /// `alert(…)` conditions, in source order.
+    pub alerts: Vec<AlertInfo>,
 }
 
 #[derive(Debug, Clone)]
@@ -184,6 +197,7 @@ struct Checker {
     inputs: Vec<InputInfo>,
     plots: Vec<PlotInfo>,
     hlines: Vec<HlineInfo>,
+    alerts: Vec<AlertInfo>,
     errors: Vec<Diagnostic>,
     warnings: Vec<Diagnostic>,
     /// >0 while inside an if-branch or ternary branch.
@@ -200,6 +214,7 @@ pub fn compile(program: &Program) -> Result<Compiled, Vec<Diagnostic>> {
         inputs: Vec::new(),
         plots: Vec::new(),
         hlines: Vec::new(),
+        alerts: Vec::new(),
         errors: Vec::new(),
         warnings: Vec::new(),
         conditional: 0,
@@ -234,6 +249,7 @@ pub fn compile(program: &Program) -> Result<Compiled, Vec<Diagnostic>> {
             plots: c.plots,
             hlines: c.hlines,
             strategy,
+            alerts: c.alerts,
         },
         ops,
         slots: c.slots,
@@ -680,6 +696,28 @@ impl Checker {
                     price_const: Some(price),
                 });
                 None
+            }
+            "alert" => {
+                let (cond, ty) = self.expr(a[0]?)?;
+                if !ty.fits(Ty::Bool) {
+                    self.err(
+                        a[0]?.span,
+                        format!("alert needs a condition (true/false), not a {}", ty.name()),
+                    );
+                }
+                let message = Self::const_str(a[1]?).or_else(|| {
+                    self.err(a[1]?.span, "the alert message is a text literal");
+                    None
+                })?;
+                if self.alerts.len() >= 16 {
+                    self.err(span, "at most 16 alert conditions per script");
+                    return None;
+                }
+                self.alerts.push(AlertInfo { message });
+                Some(Op::Alert {
+                    index: self.alerts.len() - 1,
+                    cond,
+                })
             }
             _ if !self.strategy => {
                 self.err(span, format!("{name} needs a `strategy \"…\"` header"));

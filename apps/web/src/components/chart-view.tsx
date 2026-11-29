@@ -178,10 +178,10 @@ export function ChartView({ id }: { id: string }) {
     if (!chart || !palette || dragging.current) return;
     chart.setPriceLines([
       ...(alerts.data ?? [])
-        .filter((a) => a.ticker === ticker && a.status === 'active')
+        .filter((a) => a.ticker === ticker && a.status === 'active' && a.price != null)
         .map((a) => ({
           id: a.id,
-          price: a.price,
+          price: a.price!,
           color: palette.study[1]!,
           title: 'Alert',
           dashed: true,

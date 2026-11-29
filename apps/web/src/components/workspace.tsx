@@ -191,6 +191,8 @@ export function Workspace() {
         <AlertDialog
           ticker={alertDraft.ticker}
           initialPrice={alertDraft.price}
+          interval={interval}
+          {...(alertDraft.script ? { script: alertDraft.script } : {})}
           onClose={() => setAlertDraft(null)}
         />
       )}

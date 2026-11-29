@@ -2,11 +2,21 @@
 
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
-import { describeCondition, type AlertCondition } from '@repo/types';
+import { describeCondition, Interval, type AlertCondition } from '@repo/types';
 import { alertsApi } from '@/lib/alerts-api';
 import { fetchQuotes } from '@/lib/api';
+import { loadEngine } from '@/lib/engine';
 import { symbolOf } from '@/lib/format';
+import { ALERT_TEMPLATES, TEMPLATE_BY_ID, defaults } from '@/lib/indicator-alerts';
 import { useToasts } from '@/lib/toasts';
+
+type Mode = 'price' | 'indicator' | 'script';
+
+export interface ScriptDraft {
+  name: string;
+  source: string;
+  inputs: number[];
+}
 
 const CONDITIONS: AlertCondition[] = [
   'crossing',
@@ -19,12 +29,26 @@ const CONDITIONS: AlertCondition[] = [
 export function AlertDialog({
   ticker,
   initialPrice,
+  interval: chartInterval,
+  script,
   onClose,
 }: {
   ticker: string;
   initialPrice?: number;
+  /** The chart's interval: the default for indicator/script alerts. */
+  interval: Interval;
+  /** Opened from the script editor: alert on one of its alert(…) conditions. */
+  script?: ScriptDraft;
   onClose: () => void;
 }) {
+  const [mode, setMode] = useState<Mode>(script ? 'script' : 'price');
+  const [interval, setInterval] = useState<Interval>(chartInterval);
+  const [templateId, setTemplateId] = useState(ALERT_TEMPLATES[0]!.id);
+  const template = TEMPLATE_BY_ID.get(templateId)!;
+  const [params, setParams] = useState<Record<string, number>>(() => defaults(template));
+  const [variant, setVariant] = useState(template.variants[0]!.id);
+  const [scriptAlerts, setScriptAlerts] = useState<string[] | null>(null);
+  const [alertIndex, setAlertIndex] = useState(0);
   const [price, setPrice] = useState<number | ''>(initialPrice ?? '');
   const [condition, setCondition] = useState<AlertCondition>('crossing');
   const [frequency, setFrequency] = useState<'once' | 'every_time'>('once');
@@ -40,25 +64,73 @@ export function AlertDialog({
     void fetchQuotes([ticker]).then(([q]) => q && setPrice((p) => (p === '' ? q.price : p)));
   }, [ticker, initialPrice]);
 
+  // The script's alert(…) conditions, from the same compiler the server runs.
+  useEffect(() => {
+    if (!script) return;
+    void loadEngine().then((e) => {
+      const r = JSON.parse(e.check_script(script.source)) as {
+        ok: boolean;
+        meta: { alerts: { message: string }[] } | null;
+      };
+      setScriptAlerts(r.ok && r.meta ? r.meta.alerts.map((a) => a.message) : []);
+    });
+  }, [script]);
+
+  const pickTemplate = (id: string) => {
+    const t = TEMPLATE_BY_ID.get(id)!;
+    setTemplateId(id);
+    setParams(defaults(t));
+    setVariant(t.variants[0]!.id);
+  };
+
   const submit = async () => {
     setError(null);
-    if (price === '' || !(price > 0)) return setError('Enter a price above 0');
+    if (mode === 'price' && (price === '' || !(price > 0)))
+      return setError('Enter a price above 0');
+    if (mode === 'script' && !scriptAlerts?.length)
+      return setError('Add alert(condition, "message") to the script first');
     try {
       if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
         void Notification.requestPermission(); // within the click: browsers require a gesture
       }
-      const created = await alertsApi.create({
-        ticker,
-        condition,
-        price,
-        frequency,
-        message,
-        webhookUrl: webhookUrl.trim() || null,
-      });
+      const common = { ticker, frequency, message, webhookUrl: webhookUrl.trim() || null };
+      let summary: string;
+      let created;
+      if (mode === 'price') {
+        created = await alertsApi.create({
+          ...common,
+          kind: 'price',
+          condition,
+          price: price as number,
+        });
+        summary = `${describeCondition(condition)} ${price}`;
+      } else if (mode === 'indicator') {
+        summary = template.describe(params, variant);
+        created = await alertsApi.create({
+          ...common,
+          kind: 'script',
+          interval,
+          name: summary,
+          source: template.source(params, variant),
+          inputs: [],
+          alertIndex: 0,
+        });
+      } else {
+        summary = scriptAlerts![alertIndex]!;
+        created = await alertsApi.create({
+          ...common,
+          kind: 'script',
+          interval,
+          name: script!.name,
+          source: script!.source,
+          inputs: script!.inputs,
+          alertIndex,
+        });
+      }
       void qc.invalidateQueries({ queryKey: ['alerts'] });
       useToasts.getState().push({
         title: 'Alert created',
-        body: `${symbolOf(ticker)} ${describeCondition(condition)} ${price}`,
+        body: `${symbolOf(ticker)} ${summary}${mode === 'price' ? '' : ` · ${interval}`}`,
         tone: 'info',
       });
       if (created.webhookUrl) setSecret(created.webhookSecret);
@@ -109,7 +181,116 @@ export function AlertDialog({
           </>
         ) : (
           <>
-            <div className="mb-3 grid grid-cols-2 gap-2">
+            <div role="tablist" aria-label="Alert type" className="mb-3 flex gap-1 text-sm">
+              {(['price', 'indicator', ...(script ? ['script' as const] : [])] as Mode[]).map(
+                (m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    role="tab"
+                    aria-selected={mode === m}
+                    onClick={() => setMode(m)}
+                    className={`flex-1 rounded-md px-2 py-1 capitalize ${mode === m ? 'bg-surface-raised text-fg' : 'text-fg-muted hover:text-fg'}`}
+                  >
+                    {m}
+                  </button>
+                ),
+              )}
+            </div>
+            {mode !== 'price' && (
+              <div className="mb-3 grid grid-cols-[1fr_6rem] gap-2">
+                {mode === 'indicator' ? (
+                  <label className="text-sm">
+                    <span className="mb-1 block text-fg-muted">Indicator</span>
+                    <select
+                      aria-label="Indicator"
+                      value={templateId}
+                      onChange={(e) => pickTemplate(e.target.value)}
+                      className={field}
+                    >
+                      {ALERT_TEMPLATES.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : (
+                  <label className="text-sm">
+                    <span className="mb-1 block text-fg-muted">Condition of {script?.name}</span>
+                    <select
+                      aria-label="Script condition"
+                      value={alertIndex}
+                      onChange={(e) => setAlertIndex(Number(e.target.value))}
+                      className={field}
+                      disabled={!scriptAlerts?.length}
+                    >
+                      {scriptAlerts?.length === 0 && <option>No alert(…) conditions</option>}
+                      {scriptAlerts?.map((m, i) => (
+                        <option key={i} value={i}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                <label className="text-sm">
+                  <span className="mb-1 block text-fg-muted">On close of</span>
+                  <select
+                    aria-label="Interval"
+                    value={interval}
+                    onChange={(e) => setInterval(e.target.value as Interval)}
+                    className={field}
+                  >
+                    {Interval.options.map((i) => (
+                      <option key={i} value={i}>
+                        {i}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            )}
+            {mode === 'indicator' && (
+              <div className="mb-3 grid grid-cols-3 gap-2">
+                <label className="col-span-3 text-sm">
+                  <span className="sr-only">Direction</span>
+                  <select
+                    aria-label="Direction"
+                    value={variant}
+                    onChange={(e) => setVariant(e.target.value)}
+                    className={field}
+                  >
+                    {template.variants.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {template.params.map((p) => (
+                  <label key={p.key} className="text-sm">
+                    <span className="mb-1 block text-fg-muted">{p.label}</span>
+                    <input
+                      type="number"
+                      step="any"
+                      min={p.min}
+                      aria-label={p.label}
+                      value={params[p.key]}
+                      onChange={(e) =>
+                        setParams((x) => ({ ...x, [p.key]: e.target.valueAsNumber || p.default }))
+                      }
+                      className={`${field} font-mono`}
+                    />
+                  </label>
+                ))}
+                <p className="col-span-3 text-xs text-fg-muted" data-testid="alert-summary">
+                  {template.describe(params, variant)} — checked when each {interval} bar closes,
+                  even when this tab is closed.
+                </p>
+              </div>
+            )}
+            <div className={`mb-3 grid grid-cols-2 gap-2 ${mode === 'price' ? '' : 'hidden'}`}>
               <label className="text-sm">
                 <span className="mb-1 block text-fg-muted">Condition</span>
                 <select
@@ -130,12 +311,12 @@ export function AlertDialog({
                   type="number"
                   step="any"
                   min="0"
-                  required
                   value={price}
                   onChange={(e) =>
                     setPrice(Number.isNaN(e.target.valueAsNumber) ? '' : e.target.valueAsNumber)
                   }
                   className={`${field} font-mono`}
+                  required={mode === 'price'}
                   autoFocus
                 />
               </label>
@@ -156,7 +337,9 @@ export function AlertDialog({
                   checked={frequency === 'every_time'}
                   onChange={() => setFrequency('every_time')}
                 />{' '}
-                Every time (at most once a minute)
+                {mode === 'price'
+                  ? 'Every time (at most once a minute)'
+                  : 'Every time (once per bar)'}
               </label>
             </fieldset>
             <label className="mb-3 block text-sm">

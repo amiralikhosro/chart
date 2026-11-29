@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@fastify/cors": "^11.4.3",
+    "@repo/engine-wasm": "workspace:*",
     "@repo/types": "workspace:*",
     "better-auth": "^1.7.29",
     "drizzle-orm": "^0.45.4",

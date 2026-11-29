@@ -234,3 +234,33 @@ fn backtest_commission_and_open_position() {
     assert!((bt.trades[0].pnl - 90.0).abs() < 1e-9);
     assert_eq!(bt.metrics.closed_trades, 0);
 }
+
+#[test]
+fn alert_conditions_record_the_bars_where_they_hold() {
+    let src = r#"
+indicator "Alerts"
+let r = ta.rsi(close, 14)
+plot(r)
+alert(ta.crossover(r, 50), "RSI crossed above 50")
+alert(close > open, "Up bar")
+"#;
+    let c = check(src).unwrap();
+    assert_eq!(c.meta.alerts.len(), 2);
+    assert_eq!(c.meta.alerts[0].message, "RSI crossed above 50");
+    let data = input();
+    let out = run(&c, &[], bars(&data));
+    let ups: Vec<usize> = (0..data[4].len())
+        .filter(|&i| data[4][i] > data[1][i])
+        .collect();
+    assert_eq!(out.alerts[1], ups);
+    assert_ne!(out.alerts[0].len(), 0);
+    assert!(out.alerts[0].iter().all(|&i| i >= 14));
+}
+
+#[test]
+fn alert_needs_a_condition_and_a_literal_message() {
+    let errs = check("indicator \"x\"\nlet m = \"hi\"\nalert(close, \"x\")").unwrap_err();
+    assert!(errs.iter().any(|e| e.severity == Severity::Error));
+    let errs = check("indicator \"x\"\nalert(close > 1, close)").unwrap_err();
+    assert!(errs.iter().any(|e| e.message.contains("text")));
+}

@@ -22,6 +22,8 @@ export function alertRoutes(
     getUserId: GetUserId;
     /** Alerts only fire for symbols that have live data. */
     knownTicker: (ticker: string) => Promise<boolean>;
+    /** Script alerts must compile and have the chosen alert condition (error or null). */
+    checkScript: (source: string, alertIndex: number) => string | null;
     webOrigin: string;
   },
 ) {
@@ -48,6 +50,10 @@ export function alertRoutes(
           return reply
             .code(400)
             .send({ error: 'bad_request', message: `No market data for ${body.data.ticker}` });
+        }
+        if (body.data.kind === 'script') {
+          const problem = deps.checkScript(body.data.source, body.data.alertIndex);
+          if (problem) return reply.code(400).send({ error: 'bad_request', message: problem });
         }
         const created = await repo.create(req.userId, body.data);
         if (!created)

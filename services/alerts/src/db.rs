@@ -3,10 +3,11 @@ use serde::Serialize;
 use sqlx::{PgPool, Row};
 
 use crate::engine::{AlertDef, Condition};
+use crate::script::{Bar, History, ScriptAlert};
 
 const SELECT: &str = "SELECT id::text, user_id, ticker, condition::text AS condition, price, \
      frequency::text AS frequency, message, webhook_url, webhook_secret \
-     FROM alert WHERE status = 'active'";
+     FROM alert WHERE status = 'active' AND kind = 'price'";
 
 fn to_def(r: &sqlx::postgres::PgRow) -> Option<AlertDef> {
     Some(AlertDef {
@@ -49,8 +50,9 @@ pub struct EventMsg {
     pub id: String,
     pub alert_id: String,
     pub ticker: String,
-    pub condition: &'static str,
-    pub level: f64,
+    /// Null for script alerts.
+    pub condition: Option<&'static str>,
+    pub level: Option<f64>,
     pub price: f64,
     pub message: String,
     pub fired_at: String,
@@ -95,8 +97,196 @@ pub async fn record_fire(pool: &PgPool, a: &AlertDef, price: f64) -> Result<Opti
         id: row.get("id"),
         alert_id: a.id.clone(),
         ticker: a.ticker.clone(),
-        condition: a.condition.as_str(),
-        level: a.level,
+        condition: Some(a.condition.as_str()),
+        level: Some(a.level),
+        price,
+        message: a.message.clone(),
+        fired_at: row.get("fired_at"),
+    }))
+}
+
+// ---------------------------------------------------------------- script alerts
+
+const SCRIPT_SELECT: &str = "SELECT id::text, user_id, ticker, interval, script_source, \
+     coalesce(script_inputs, '[]'::jsonb)::text AS inputs, alert_index, \
+     frequency::text AS frequency, message, webhook_url, webhook_secret \
+     FROM alert WHERE status = 'active' AND kind = 'script'";
+
+fn to_script(r: &sqlx::postgres::PgRow) -> Option<ScriptAlert> {
+    let id: String = r.get("id");
+    let source: String = r.get("script_source");
+    let compiled = match lang::check(&source) {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::warn!(alert = %id, errors = e.len(), "script alert does not compile; skipped");
+            return None;
+        }
+    };
+    let alert_index = usize::try_from(r.get::<i16, _>("alert_index")).ok()?;
+    let condition = compiled.meta.alerts.get(alert_index)?.message.clone();
+    let message: String = r.get("message");
+    Some(ScriptAlert {
+        id,
+        user_id: r.get("user_id"),
+        ticker: r.get("ticker"),
+        interval: r.get("interval"),
+        inputs: serde_json::from_str(r.get::<&str, _>("inputs")).unwrap_or_default(),
+        alert_index,
+        message: if message.is_empty() {
+            condition
+        } else {
+            message
+        },
+        once: r.get::<&str, _>("frequency") == "once",
+        webhook_url: r.get("webhook_url"),
+        webhook_secret: r.get("webhook_secret"),
+        compiled,
+    })
+}
+
+pub async fn load_scripts_all(pool: &PgPool) -> Result<Vec<ScriptAlert>> {
+    Ok(sqlx::query(SCRIPT_SELECT)
+        .fetch_all(pool)
+        .await?
+        .iter()
+        .filter_map(to_script)
+        .collect())
+}
+
+pub async fn load_scripts_user(pool: &PgPool, user_id: &str) -> Result<Vec<ScriptAlert>> {
+    let sql = format!("{SCRIPT_SELECT} AND user_id = $1");
+    Ok(sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(user_id)
+        .fetch_all(pool)
+        .await?
+        .iter()
+        .filter_map(to_script)
+        .collect())
+}
+
+/// (base table, bucket expression, approximate step seconds) per interval, matching the
+/// API's `time_bucket` queries (weeks Monday-aligned, months in UTC).
+fn bucket(interval: &str) -> Option<(&'static str, &'static str, i64)> {
+    Some(match interval {
+        "1m" => ("market.bars_1m", "", 60),
+        "3m" => ("market.bars_1m", "INTERVAL '3 minutes'", 180),
+        "5m" => ("market.bars_1m", "INTERVAL '5 minutes'", 300),
+        "15m" => ("market.bars_1m", "INTERVAL '15 minutes'", 900),
+        "30m" => ("market.bars_1m", "INTERVAL '30 minutes'", 1800),
+        "1h" => ("market.bars_1m", "INTERVAL '1 hour'", 3600),
+        "2h" => ("market.bars_1m", "INTERVAL '2 hours'", 7200),
+        "4h" => ("market.bars_1m", "INTERVAL '4 hours'", 14_400),
+        "1D" => ("market.bars_1d", "", 86_400),
+        "1W" => ("market.bars_1d", "INTERVAL '1 week'", 604_800),
+        "1M" => ("market.bars_1d", "INTERVAL '1 month'", 2_678_400),
+        _ => return None,
+    })
+}
+
+/// The last `limit` bars of `ticker` at `interval` up to (excluding) `before`, oldest first.
+pub async fn history(
+    pool: &PgPool,
+    ticker: &str,
+    interval: &str,
+    before: i64,
+    limit: i64,
+) -> Result<History> {
+    let Some((table, iv, step)) = bucket(interval) else {
+        anyhow::bail!("unknown interval {interval}");
+    };
+    let from = before - step * (limit + 1);
+    // Constants from `bucket` only; ticker/times/limit are parameters.
+    let sql = if iv.is_empty() {
+        format!(
+            "SELECT extract(epoch FROM ts)::bigint AS t, open, high, low, close, volume FROM {table} \
+             WHERE symbol_id = (SELECT id FROM market.symbols WHERE ticker = $1) \
+               AND ts >= to_timestamp($2::float8) AND ts < to_timestamp($3::float8) \
+             ORDER BY ts DESC LIMIT $4"
+        )
+    } else {
+        let b = |col: &str| {
+            if interval == "1M" {
+                format!("time_bucket({iv}, {col}, 'UTC')")
+            } else {
+                format!("time_bucket({iv}, {col})")
+            }
+        };
+        format!(
+            "SELECT extract(epoch FROM {bt})::bigint AS t, first(open, ts) AS open, max(high) AS high, \
+                    min(low) AS low, last(close, ts) AS close, sum(volume) AS volume FROM {table} \
+             WHERE symbol_id = (SELECT id FROM market.symbols WHERE ticker = $1) \
+               AND ts >= {lower} AND ts < to_timestamp($3::float8) \
+             GROUP BY 1 ORDER BY 1 DESC LIMIT $4",
+            bt = b("ts"),
+            lower = b("to_timestamp($2::float8)"),
+        )
+    };
+    #[allow(clippy::cast_precision_loss)]
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(ticker)
+        .bind(from as f64)
+        .bind(before as f64)
+        .bind(limit)
+        .fetch_all(pool)
+        .await?;
+    let mut h = History::default();
+    for r in rows.iter().rev() {
+        h.push(Bar {
+            time: r.get("t"),
+            open: r.get("open"),
+            high: r.get("high"),
+            low: r.get("low"),
+            close: r.get("close"),
+            volume: r.get("volume"),
+        });
+    }
+    Ok(h)
+}
+
+/// Records a script alert fire for the bar opening at `bar_time`. At most once per bar,
+/// across instances: a fire for this bar (at or after its close) blocks another.
+pub async fn record_script_fire(
+    pool: &PgPool,
+    a: &ScriptAlert,
+    price: f64,
+    bar_time: i64,
+) -> Result<Option<EventMsg>> {
+    let mut tx = pool.begin().await?;
+    #[allow(clippy::cast_precision_loss)]
+    let updated = sqlx::query(
+        "UPDATE alert SET last_triggered_at = now(), \
+           status = CASE WHEN frequency = 'once' THEN 'triggered'::alert_status ELSE status END \
+         WHERE id = $1::uuid AND status = 'active' \
+           AND (last_triggered_at IS NULL OR last_triggered_at < to_timestamp($2::float8))",
+    )
+    .bind(&a.id)
+    // Any fire for an earlier bar happened before this bar's earliest possible close.
+    .bind((bar_time + 60) as f64)
+    .execute(&mut *tx)
+    .await?;
+    if updated.rows_affected() == 0 {
+        tx.rollback().await?;
+        return Ok(None);
+    }
+    let row = sqlx::query(
+        "INSERT INTO alert_event (alert_id, user_id, ticker, price, message) \
+         VALUES ($1::uuid, $2, $3, $4, $5) \
+         RETURNING id::text, to_char(fired_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS fired_at",
+    )
+    .bind(&a.id)
+    .bind(&a.user_id)
+    .bind(&a.ticker)
+    .bind(price)
+    .bind(&a.message)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(Some(EventMsg {
+        id: row.get("id"),
+        alert_id: a.id.clone(),
+        ticker: a.ticker.clone(),
+        condition: None,
+        level: None,
         price,
         message: a.message.clone(),
         fired_at: row.get("fired_at"),

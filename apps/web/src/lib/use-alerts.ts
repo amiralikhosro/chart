@@ -31,7 +31,9 @@ export function useAlertStream() {
     let opened = false;
     const show = (ev: AlertEvent) => {
       if (ev.firedAt > lastSeen) lastSeen = ev.firedAt;
-      const title = `${symbolOf(ev.ticker)} ${describeCondition(ev.condition)} ${ev.level}`;
+      const title = ev.condition
+        ? `${symbolOf(ev.ticker)} ${describeCondition(ev.condition)} ${ev.level}`
+        : `${symbolOf(ev.ticker)} alert`;
       const body = ev.message || `Price ${ev.price}`;
       useToasts.getState().push({ title, body, tone: 'alert' });
       if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {

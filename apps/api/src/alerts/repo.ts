@@ -25,9 +25,13 @@ type Row = typeof alert.$inferSelect;
 
 const toAlert = (r: Row): Alert => ({
   id: r.id,
+  kind: r.kind,
   ticker: r.ticker,
   condition: r.condition,
   price: r.price,
+  interval: (r.interval as Alert['interval']) ?? null,
+  scriptName: r.scriptName,
+  alertIndex: r.alertIndex,
   frequency: r.frequency,
   message: r.message,
   webhookUrl: r.webhookUrl,
@@ -59,9 +63,29 @@ export function createAlertRepo(db: Db): AlertRepo {
           .from(alert)
           .where(eq(alert.userId, userId))) as [{ n: number }];
         if (n >= MAX_ALERTS_PER_USER) return null;
+        const common = {
+          userId,
+          kind: input.kind,
+          ticker: input.ticker,
+          frequency: input.frequency,
+          message: input.message,
+          webhookUrl: input.webhookUrl,
+          webhookSecret: randomBytes(24).toString('hex'),
+        };
         const [r] = await tx
           .insert(alert)
-          .values({ userId, ...input, webhookSecret: randomBytes(24).toString('hex') })
+          .values(
+            input.kind === 'script'
+              ? {
+                  ...common,
+                  interval: input.interval,
+                  scriptName: input.name,
+                  scriptSource: input.source,
+                  scriptInputs: input.inputs,
+                  alertIndex: input.alertIndex,
+                }
+              : { ...common, condition: input.condition, price: input.price },
+          )
           .returning();
         return r!;
       });

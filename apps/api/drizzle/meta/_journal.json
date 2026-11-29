@@ -43,6 +43,13 @@
       "when": 1795956352424,
       "tag": "0005_paper",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1795958208593,
+      "tag": "0006_script_alerts",
+      "breakpoints": true
     }
   ]
 }

@@ -2,6 +2,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use alerts::engine::{BarTick, Engine, Fire};
+use alerts::script::{self, ScriptAlert, Scripts};
 use alerts::webhook::Webhooks;
 use alerts::{db, engine};
 use anyhow::{Context, Result};
@@ -16,22 +17,31 @@ use tracing_subscriber::EnvFilter;
 #[derive(Deserialize)]
 struct BarMsg {
     ticker: String,
+    interval: String,
+    #[serde(default)]
+    closed: bool,
     bar: Ohlc,
 }
 
 #[derive(Deserialize)]
 struct Ohlc {
     time: i64,
+    open: f64,
     high: f64,
     low: f64,
     close: f64,
+    volume: f64,
 }
+
+/// Bars of history a script alert runs over (indicator warm-up).
+const SCRIPT_HISTORY: i64 = 500;
 
 struct Ctx {
     pool: PgPool,
     redis: redis::aio::ConnectionManager,
     webhooks: Webhooks,
     engine: Mutex<Engine>,
+    scripts: Mutex<Scripts>,
 }
 
 fn flag(key: &str) -> bool {
@@ -58,6 +68,7 @@ async fn main() -> Result<()> {
             flag("ALERTS_WEBHOOK_USE_PROXY"),
         ),
         engine: Mutex::new(Engine::default()),
+        scripts: Mutex::new(Scripts::default()),
         pool,
     });
 
@@ -89,6 +100,11 @@ async fn reload_all(ctx: &Ctx) -> Result<()> {
         Err(err) => tracing::warn!(error = %err, "could not seed last prices"),
     }
     tracing::info!(active = e.len(), "alerts loaded");
+    drop(e);
+    let scripts = db::load_scripts_all(&ctx.pool).await?;
+    let mut s = ctx.scripts.lock().await;
+    s.replace_all(scripts);
+    tracing::info!(active = s.len(), "script alerts loaded");
     Ok(())
 }
 
@@ -101,6 +117,10 @@ async fn watch_changes(ctx: Arc<Ctx>, mut listener: PgListener) {
                 match db::load_user(&ctx.pool, &user).await {
                     Ok(list) => ctx.engine.lock().await.replace_user(&user, list),
                     Err(e) => tracing::error!(error = %e, "reload user failed"),
+                }
+                match db::load_scripts_user(&ctx.pool, &user).await {
+                    Ok(list) => ctx.scripts.lock().await.replace_user(&user, list),
+                    Err(e) => tracing::error!(error = %e, "reload user scripts failed"),
                 }
             }
             // The connection dropped and sqlx reconnected: changes may have been missed.
@@ -132,15 +152,50 @@ async fn watch_prices(ctx: Arc<Ctx>, client: redis::Client) {
 
 async fn price_loop(ctx: &Arc<Ctx>, client: &redis::Client) -> redis::RedisResult<()> {
     let mut pubsub = client.get_async_pubsub().await?;
-    // 1m updates carry every price change for every symbol.
-    pubsub.psubscribe("bars:*:1m").await?;
+    // 1m updates carry every price change (price alerts); closed bars of every interval
+    // drive script alerts.
+    pubsub.psubscribe("bars:*").await?;
     tracing::info!("watching live prices");
     let mut messages = pubsub.on_message();
     while let Some(msg) = messages.next().await {
+        let channel = msg.get_channel_name().to_owned();
+        let minute = channel.ends_with(":1m");
         let payload: String = msg.get_payload()?;
+        // Most messages are in-progress bars of other intervals: skip them unparsed.
+        if !minute && !payload.contains("\"closed\":true") {
+            continue;
+        }
         let Ok(bar) = serde_json::from_str::<BarMsg>(&payload) else {
             continue;
         };
+        if bar.closed {
+            let watching = ctx
+                .scripts
+                .lock()
+                .await
+                .watching(&bar.ticker, &bar.interval);
+            if !watching.is_empty() {
+                let b = &bar.bar;
+                let closed = script::Bar {
+                    time: b.time,
+                    open: b.open,
+                    high: b.high,
+                    low: b.low,
+                    close: b.close,
+                    volume: b.volume,
+                };
+                tokio::spawn(evaluate_scripts(
+                    ctx.clone(),
+                    bar.ticker.clone(),
+                    bar.interval.clone(),
+                    closed,
+                    watching,
+                ));
+            }
+        }
+        if !minute {
+            continue;
+        }
         let b = bar.bar;
         let tick = BarTick {
             time: b.time,
@@ -171,19 +226,81 @@ async fn deliver(ctx: Arc<Ctx>, fire: Fire) {
         }
     };
     tracing::info!(alert = %a.id, ticker = %a.ticker, price = fire.price, "alert fired");
-    let body = serde_json::to_string(&event).unwrap_or_default();
-    let mut redis = ctx.redis.clone();
-    let published: redis::RedisResult<()> = redis
-        .publish(format!("alerts:user:{}", a.user_id), &body)
+    notify(
+        &ctx,
+        &a.user_id,
+        a.webhook_url.as_deref(),
+        &a.webhook_secret,
+        &event,
+    )
+    .await;
+}
+
+/// Runs every script alert watching a just-closed bar and fires those whose condition
+/// holds on it.
+async fn evaluate_scripts(
+    ctx: Arc<Ctx>,
+    ticker: String,
+    interval: String,
+    closed: script::Bar,
+    alerts: Vec<Arc<ScriptAlert>>,
+) {
+    let mut history =
+        match db::history(&ctx.pool, &ticker, &interval, closed.time, SCRIPT_HISTORY).await {
+            Ok(h) => h,
+            Err(e) => {
+                tracing::error!(error = %e, %ticker, %interval, "script history failed");
+                return;
+            }
+        };
+    history.merge_last(closed);
+    for a in alerts {
+        if !a.fires_on_last(&history) {
+            continue;
+        }
+        let event = match db::record_script_fire(&ctx.pool, &a, closed.close, closed.time).await {
+            Ok(Some(e)) => e,
+            Ok(None) => continue, // fired for this bar already / no longer active
+            Err(e) => {
+                tracing::error!(error = %e, alert = %a.id, "recording script fire failed");
+                continue;
+            }
+        };
+        if a.once {
+            ctx.scripts.lock().await.remove(&a.id);
+        }
+        tracing::info!(alert = %a.id, %ticker, %interval, price = closed.close, "script alert fired");
+        notify(
+            &ctx,
+            &a.user_id,
+            a.webhook_url.as_deref(),
+            &a.webhook_secret,
+            &event,
+        )
         .await;
+    }
+}
+
+/// In-app notification (Redis → API SSE) and the signed webhook, if any.
+async fn notify(
+    ctx: &Ctx,
+    user_id: &str,
+    webhook_url: Option<&str>,
+    secret: &str,
+    event: &db::EventMsg,
+) {
+    let body = serde_json::to_string(event).unwrap_or_default();
+    let mut redis = ctx.redis.clone();
+    let published: redis::RedisResult<()> =
+        redis.publish(format!("alerts:user:{user_id}"), &body).await;
     if let Err(e) = published {
         tracing::warn!(error = %e, "publish failed");
     }
-    if let Some(url) = &a.webhook_url {
-        let status = match ctx.webhooks.deliver(url, &a.webhook_secret, &body).await {
+    if let Some(url) = webhook_url {
+        let status = match ctx.webhooks.deliver(url, secret, &body).await {
             Ok(code) => i16::try_from(code).unwrap_or(0),
             Err(e) => {
-                tracing::warn!(error = %e, alert = %a.id, "webhook refused/failed");
+                tracing::warn!(error = %e, alert = %event.alert_id, "webhook refused/failed");
                 0
             }
         };

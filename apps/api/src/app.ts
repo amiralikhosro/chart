@@ -26,6 +26,7 @@ export interface AppDeps {
     stream: AlertStream;
     getUserId: GetUserId;
     knownTicker: (ticker: string) => Promise<boolean>;
+    checkScript: (source: string, alertIndex: number) => string | null;
   };
   paper?: Omit<PaperDeps, 'webOrigin'>;
   logger?: boolean;

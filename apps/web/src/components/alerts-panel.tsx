@@ -46,8 +46,19 @@ export function AlertsPanel({ onCreate }: { onCreate: () => void }) {
                 {symbolOf(a.ticker)}
               </button>
               <span className="text-fg-muted">
-                {describeCondition(a.condition)}{' '}
-                <span className="font-mono text-fg">{a.price}</span>
+                {a.kind === 'script' ? (
+                  <>
+                    {a.scriptName}{' '}
+                    <span className="rounded bg-surface-raised px-1 font-mono text-[11px]">
+                      {a.interval}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    {describeCondition(a.condition!)}{' '}
+                    <span className="font-mono text-fg">{a.price}</span>
+                  </>
+                )}
               </span>
               <span
                 className={`ml-auto rounded px-1.5 text-[11px] ${

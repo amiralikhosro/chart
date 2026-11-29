@@ -33,6 +33,7 @@ pnpm dev                      # web :3000, api :4000
 - Analysis: compare up to 3 symbols (percent scale), visible-range volume profile (Rust/WASM: value area + POC), bar replay (pick a bar, play/step/speed), Alt+key drawing shortcuts (T trend, H horizontal, J h-ray, V vertical, C cross, F fib, R rectangle, P channel, L/S positions)
 - ChartScript: our own loop-free indicator/strategy language (docs/script-language.md) with an in-app editor (live diagnostics, autocomplete), 46 classic indicators + 5 strategies in the built-in library, save to your account, publish to the community library
 - Strategy tester: entries/exits on the chart, metrics (net profit, win rate, profit factor, max drawdown, buy & hold), equity curve, trade list
+- Server-side indicator and script alerts: pick an indicator condition (RSI level, MACD cross, price vs MA, MA crossover, Bollinger breakout) or any `alert(condition, "message")` line of your own ChartScript; evaluated by the alerts service on every bar close of the chosen interval, with the browser closed
 - Server-side price alerts (cross / cross up / cross down / above / below; once or every time), live in-app toasts + desktop notifications, HMAC-signed webhooks with SSRF protection; alert levels drawn on the chart
 - Indicator settings (edit parameters, multiple instances of the same indicator)
 - Symbol search (type anywhere or ⌘K), live watchlist, OHLC legend, light/dark, persisted workspace
