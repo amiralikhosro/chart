@@ -162,3 +162,26 @@ export const alertEvent = pgTable(
   },
   (t) => [index('alert_event_user_fired_idx').on(t.userId, t.firedAt)],
 );
+
+export const scriptVisibility = pgEnum('script_visibility', ['private', 'public']);
+
+/** ChartScript sources saved by users; public ones form the community library. */
+export const script = pgTable(
+  'script',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    description: text('description').notNull().default(''),
+    source: text('source').notNull(),
+    visibility: scriptVisibility('visibility').notNull().default('private'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('script_user_idx').on(t.userId, t.updatedAt),
+    index('script_public_idx').on(t.visibility, t.updatedAt),
+  ],
+);

@@ -7,6 +7,7 @@ import { createAuth } from './lib/auth';
 import { createMarketRepo } from './market/repo';
 import { createLayoutRepo } from './layouts/repo';
 import { createAlertRepo } from './alerts/repo';
+import { createScriptRepo } from './scripts/repo';
 import { createAlertStream } from './alerts/stream';
 import { toHeaders } from './lib/headers';
 
@@ -25,6 +26,7 @@ const app = await buildApp({
   auth,
   market: createMarketRepo(sql),
   layouts: { repo: createLayoutRepo(db), getUserId },
+  scripts: { repo: createScriptRepo(db), getUserId },
   alerts: {
     repo: createAlertRepo(db),
     stream: createAlertStream(subscriber),

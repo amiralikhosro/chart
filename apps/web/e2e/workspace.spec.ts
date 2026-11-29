@@ -449,3 +449,47 @@ test('analysis: compare, volume profile, shortcuts, bar replay', async ({ page }
 
   expect(errors).toEqual([]);
 });
+
+test('scripts: write with live diagnostics, add to chart, open from the library', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  await mockBackend(page);
+  await page.route('**/v1/scripts/public**', (r) => r.fulfill({ json: { scripts: [] } }));
+  await page.goto('/');
+  await expect(page.getByTestId('legend')).toContainText('BTCUSDT · 1h');
+
+  await page.getByRole('button', { name: 'Script', exact: true }).click();
+  const editor = page.getByRole('textbox', { name: 'Script source' });
+  await editor.click();
+  await page.keyboard.press('ControlOrMeta+A');
+  await page.keyboard.type('indicator "Demo" (overlay: true)\nlet m = ta.sma(close, 10\nplot(m)\n');
+  await expect(page.getByTestId('script-status')).toHaveText('1 error');
+  await expect(page.getByRole('list', { name: 'Problems' })).toContainText('3:1');
+
+  await page.keyboard.press('ControlOrMeta+A');
+  await page.keyboard.type(
+    'indicator "Demo" (overlay: true)\nlet len = input.int("Length", 10)\nplot(ta.sma(close, len), "MA")\n',
+  );
+  await expect(page.getByTestId('script-status')).toHaveText('No errors');
+  await page.getByRole('button', { name: 'Add to chart' }).click();
+  const chips = page.getByRole('list', { name: 'Active indicators' });
+  await expect(chips).toContainText('Demo 10');
+  await expect(page.getByRole('button', { name: 'Update on chart' })).toBeVisible();
+
+  // Script inputs are editable like any indicator's.
+  await page.getByRole('button', { name: 'Settings for Demo (10)' }).click();
+  await page.getByRole('dialog', { name: 'Demo settings' }).getByRole('spinbutton').fill('25');
+  await page.getByRole('button', { name: 'Apply' }).click();
+  await expect(chips).toContainText('Demo 25');
+
+  // Library: add a built-in script straight onto the chart.
+  await page.getByRole('button', { name: 'Open…' }).click();
+  await page.getByRole('textbox', { name: 'Search scripts' }).fill('Donchian');
+  await page.getByRole('button', { name: 'Add Donchian Channels to chart' }).click();
+  await expect(chips).toContainText('Donchian 20');
+
+  expect(errors).toEqual([]);
+});

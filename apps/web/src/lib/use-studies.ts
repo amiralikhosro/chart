@@ -4,8 +4,17 @@ import { useEffect, useRef } from 'react';
 import type { ChartCore } from '@repo/chart-core';
 import type { Bar, Interval } from '@repo/types';
 import type { Engine } from './engine';
-import { INDICATOR_BY_ID, resolveParams, supports, toColumns, type Palette } from './indicators';
+import {
+  INDICATOR_BY_ID,
+  resolveParams,
+  supports,
+  toColumns,
+  type IndicatorDef,
+  type Palette,
+} from './indicators';
 import type { StudyInstance } from './store';
+import { runScript } from './scripts';
+import { useScriptResults } from './script-results';
 
 /**
  * Keeps chart studies in sync with the bars. Recomputes every active indicator in WASM
@@ -30,7 +39,8 @@ export function useStudies(opts: {
     frame.current = null;
     const { chart, engine, studies, interval, palette, precision } = latest.current;
     if (!chart || !engine || !palette) return;
-    const active = studies.flatMap((inst) => {
+    const active = studies.flatMap((inst): { inst: StudyInstance; def: IndicatorDef | null }[] => {
+      if (inst.type === 'script') return inst.source ? [{ inst, def: null }] : [];
       const def = INDICATOR_BY_ID.get(inst.type);
       return def && !def.profile && supports(def, interval) ? [{ inst, def }] : [];
     });
@@ -39,6 +49,7 @@ export function useStudies(opts: {
       if (!active.some((a) => a.inst.uid === uid)) {
         chart.removeStudy(uid);
         shown.current.delete(uid);
+        useScriptResults.getState().drop(uid);
       }
     }
     const bars = barsRef.current;
@@ -46,6 +57,38 @@ export function useStudies(opts: {
     const cols = toColumns(bars);
     const seen = new Map<string, number>();
     for (const { inst, def } of active) {
+      if (!def) {
+        // ChartScript instance: compile (cached) + run; errors surface on its chip.
+        const res = runScript(engine, inst.source!, inst.params, cols, palette, precision);
+        const results = useScriptResults.getState();
+        if (!res.ok) {
+          results.set(inst.uid, {
+            meta: null,
+            error: res.diagnostics.find((d) => d.severity === 'error') ?? null,
+            backtest: null,
+            times: null,
+          });
+          if (shown.current.delete(inst.uid)) chart.removeStudy(inst.uid);
+          continue;
+        }
+        results.set(inst.uid, {
+          meta: res.meta,
+          error: null,
+          backtest: res.backtest,
+          times: res.backtest ? cols.time : null,
+        });
+        if (res.spec.lines.length === 0) {
+          if (shown.current.delete(inst.uid)) chart.removeStudy(inst.uid);
+          continue;
+        }
+        chart.setStudy({
+          id: inst.uid,
+          revision: `${JSON.stringify(inst.params)}|${inst.source}`,
+          ...res.spec,
+        });
+        shown.current.add(inst.uid);
+        continue;
+      }
       const params = resolveParams(def, inst.params);
       // The n-th instance of a type rotates the palette, so two EMAs never share a color.
       const nth = seen.get(def.id) ?? 0;

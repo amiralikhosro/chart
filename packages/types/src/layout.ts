@@ -18,8 +18,15 @@ export const DrawingRecord = z.object({
 
 export const StudyRecord = z.object({
   uid: z.string().max(64),
+  /** A built-in indicator id, or 'script' for a ChartScript instance. */
   type: z.string().max(32),
+  /** Built-ins: named params. Scripts: input values by index ("0", "1", …). */
   params: z.record(z.string().max(32), z.number().finite()),
+  /** ChartScript source (type 'script'): the layout carries the code it runs. */
+  source: z
+    .string()
+    .max(64 * 1024)
+    .optional(),
 });
 
 const SeriesKind = z.enum(['candles', 'bars', 'line', 'area', 'heikin-ashi']);

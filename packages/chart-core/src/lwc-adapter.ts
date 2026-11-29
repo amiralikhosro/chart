@@ -447,6 +447,15 @@ export class LwcChart implements ChartCore {
         const time = this.bars[i]!.time as UTCTimestamp;
         const v = line.values[i]!;
         if (!Number.isFinite(v)) return { time };
+        // LWC line series join across whitespace, and a segment takes the color of its
+        // starting point: hide the bridge by making the last point before a gap transparent.
+        if (
+          line.kind === 'line' &&
+          i + 1 < line.values.length &&
+          !Number.isFinite(line.values[i + 1]!)
+        ) {
+          return { time, value: v, color: 'transparent' };
+        }
         const color = line.colors?.[i];
         return color ? { time, value: v, color } : { time, value: v };
       };

@@ -9,6 +9,8 @@ import type { Interval } from '@repo/types';
 import { symbolOf } from '@/lib/format';
 import { useWorkspace } from '@/lib/store';
 import { useLayoutSync } from '@/lib/use-layout-sync';
+import { useScriptEditor } from '@/lib/script-editor-state';
+import { ScriptEditor } from './script-editor';
 import { useAlertStream } from '@/lib/use-alerts';
 import { AlertDialog } from './alert-dialog';
 import { SidePanel } from './side-panel';
@@ -38,7 +40,9 @@ export function Workspace() {
 
   useEffect(() => {
     void useWorkspace.persist.rehydrate();
+    void useScriptEditor.persist.rehydrate();
   }, []);
+  const editorOpen = useScriptEditor((s) => s.open);
 
   // One keyboard handler for the workspace, acting on the active chart (not one per chart).
   useEffect(() => {
@@ -124,6 +128,13 @@ export function Workspace() {
         >
           Replay
         </Button>
+        <Button
+          variant="ghost"
+          aria-pressed={editorOpen}
+          onClick={() => useScriptEditor.getState().setOpen(!editorOpen)}
+        >
+          Script
+        </Button>
         <Button variant="ghost" onClick={() => setAlertDraft({ ticker })} aria-label="Create alert">
           Alert
         </Button>
@@ -142,8 +153,13 @@ export function Workspace() {
       </header>
       <div className="grid min-h-0 grid-cols-[auto_1fr_17rem]">
         <DrawingToolbar />
-        <main className="min-h-0 min-w-0">
-          <ChartGrid />
+        <main
+          className={`grid min-h-0 min-w-0 ${editorOpen ? 'grid-rows-[1fr_minmax(14rem,38%)]' : 'grid-rows-1'}`}
+        >
+          <div className="min-h-0">
+            <ChartGrid />
+          </div>
+          {editorOpen && <ScriptEditor />}
         </main>
         <SidePanel />
       </div>

@@ -35,6 +35,8 @@ export interface StudyInstance {
   uid: string;
   type: string;
   params: Record<string, number>;
+  /** ChartScript source for type 'script'. */
+  source?: string;
 }
 
 /** One chart of the grid. */
@@ -152,7 +154,9 @@ export interface WorkspaceState {
   setReplayPick: (chartId: string | null) => void;
   addCompare: (ticker: string) => void;
   removeCompare: (ticker: string) => void;
-  addStudy: (type: string, params?: Record<string, number>) => string;
+  addStudy: (type: string, params?: Record<string, number>, source?: string) => string;
+  /** Replace a script study's source (keeps its inputs where they still apply). */
+  updateStudySource: (uid: string, source: string) => void;
   removeStudy: (uid: string) => void;
   updateStudyParams: (uid: string, params: Record<string, number>) => void;
   setDrawings: (ticker: string, drawings: Drawing[]) => void;
@@ -309,13 +313,23 @@ export const useWorkspace = create<WorkspaceState>()(
         else cores.delete(id);
         set((s) => (s.activeChart === id ? { chart: core } : {}));
       },
-      addStudy: (type, params = {}) => {
+      addStudy: (type, params = {}, source) => {
         const uid = newUid();
-        set((s) =>
-          updateActive(s, (c) => ({ ...c, studies: [...c.studies, { uid, type, params }] })),
-        );
+        const inst: StudyInstance =
+          source === undefined ? { uid, type, params } : { uid, type, params, source };
+        set((s) => updateActive(s, (c) => ({ ...c, studies: [...c.studies, inst] })));
         return uid;
       },
+      updateStudySource: (uid, source) =>
+        set((s) =>
+          withCharts(
+            s.charts.map((c) => ({
+              ...c,
+              studies: c.studies.map((x) => (x.uid === uid ? { ...x, source } : x)),
+            })),
+            s.activeChart,
+          ),
+        ),
       removeStudy: (uid) =>
         set((s) =>
           updateActive(s, (c) => ({ ...c, studies: c.studies.filter((x) => x.uid !== uid) })),
