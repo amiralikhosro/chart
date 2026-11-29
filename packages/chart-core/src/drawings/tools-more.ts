@@ -191,7 +191,13 @@ export function fibExtensionPrices(
   b: number,
   c: number,
   levels: readonly number[] = FIB_EXTENSION_LEVELS,
+  log = false,
 ) {
+  // Log levels: the A→B move as a ratio, projected from C (positive prices only).
+  if (log && a > 0 && b > 0 && c > 0) {
+    const step = Math.log(b) - Math.log(a);
+    return levels.map((level) => ({ level, price: Math.exp(Math.log(c) + step * level) }));
+  }
   return levels.map((level) => ({ level, price: c + (b - a) * level }));
 }
 
@@ -217,8 +223,15 @@ const fibExtension: ToolDef = {
     const span = extensionSpan(c)!;
     const levels = levelsOf(c, FIB_EXTENSION_LEVELS);
     const roomFor = spacedLabels(12);
-    for (const { value: level, color } of levels) {
-      const price = dp.price + (db.price - da.price) * level;
+    const prices = fibExtensionPrices(
+      da.price,
+      db.price,
+      dp.price,
+      levels.map((l) => l.value),
+      !!c.drawing.options?.logLevels,
+    );
+    for (const [k, { value: level, color }] of levels.entries()) {
+      const price = prices[k]!.price;
       const y = c.priceToY(price);
       if (y === null) continue;
       stroke(c.ctx, { ...c.style, color: color ?? c.style.color, dash: 'solid', width: 1 });
@@ -236,7 +249,13 @@ const fibExtension: ToolDef = {
     if (!span || !da || !db || !dp || h.p.x < span.left - h.tol || h.p.x > span.right + h.tol)
       return false;
     const levels = levelsOf(h, FIB_EXTENSION_LEVELS).map((l) => l.value);
-    return fibExtensionPrices(da.price, db.price, dp.price, levels).some(({ price }) => {
+    return fibExtensionPrices(
+      da.price,
+      db.price,
+      dp.price,
+      levels,
+      !!h.drawing.options?.logLevels,
+    ).some(({ price }) => {
       const y = h.priceToY(price);
       return y !== null && Math.abs(h.p.y - y) <= h.tol;
     });

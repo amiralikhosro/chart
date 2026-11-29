@@ -90,7 +90,14 @@ export function fibPrices(
   p1: number,
   p2: number,
   levels: readonly number[] = FIB_LEVELS,
+  log = false,
 ): { level: number; price: number }[] {
+  // "Levels based on log scale": ratios of log prices (positive prices only).
+  if (log && p1 > 0 && p2 > 0) {
+    const l1 = Math.log(p1);
+    const l2 = Math.log(p2);
+    return levels.map((level) => ({ level, price: Math.exp(l2 + (l1 - l2) * level) }));
+  }
   return levels.map((level) => ({ level, price: p2 + (p1 - p2) * level }));
 }
 

@@ -1,4 +1,5 @@
 import type { Px, Rect } from './geometry';
+import type { BoxAxes } from './box-handles';
 import { clipLine } from './geometry';
 import type { Drawing, DrawingPoint, DrawingStyle, ToolId } from './model';
 
@@ -59,6 +60,11 @@ export interface ToolDef {
   defaultText?: string;
   /** Per-point drag handles (default true). */
   anchors?: boolean;
+  /**
+   * A two-point box: resize from corner and edge handles (`'xy'`) or from the left/right
+   * edges only (`'x'`) instead of the two point handles.
+   */
+  box?: BoxAxes;
 }
 
 // ---------------------------------------------------------------- drawing helpers
@@ -212,4 +218,91 @@ export function textStyle(
     font: `${px}px ui-sans-serif, system-ui, sans-serif`,
     color: c.drawing.options?.textColor ?? c.style.color,
   };
+}
+
+// ---------------------------------------------------------------- text placement
+
+export type HAlign = 'left' | 'center' | 'right';
+export type VAlign = 'top' | 'middle' | 'bottom';
+
+/**
+ * What text is placed against:
+ * - `box`: inside a two-point box (rectangles, ranges)
+ * - `outer`: around a many-point drawing's bounds (top/bottom outside it)
+ * - `segment`: along a line from its left to its right end, above/on/below it
+ * - `point`: around one point (text tool, single-point drawings)
+ */
+export type TextFrame = 'box' | 'outer' | 'segment' | 'point';
+
+export interface TextPlacement {
+  /** x for `fillText` with `align`; y is the middle of the first line. */
+  x: number;
+  y: number;
+  align: CanvasTextAlign;
+}
+
+/**
+ * Where a block of `lines` lines of `size` px text goes for an alignment. Pure, so the text
+ * follows the drawing through moves and resizes (it is placed from the points every draw).
+ */
+export function placeText(
+  frame: TextFrame,
+  pts: readonly Px[],
+  h: HAlign,
+  v: VAlign,
+  size: number,
+  lines: number,
+  gap = 6,
+): TextPlacement | null {
+  const [a0, b0] = pts;
+  if (!a0) return null;
+  const lh = size * 1.25;
+  const block = (lines - 1) * lh; // first line's middle → last line's middle
+  const align: CanvasTextAlign = h === 'left' ? 'left' : h === 'right' ? 'right' : 'center';
+
+  if (frame === 'point' || !b0) {
+    const x = h === 'left' ? a0.x - gap : h === 'right' ? a0.x + gap : a0.x;
+    const y =
+      v === 'top'
+        ? a0.y - size * 0.75 - block
+        : v === 'bottom'
+          ? a0.y + size * 0.75
+          : a0.y - block / 2;
+    // Left of the point means the text ends there.
+    return { x, y, align: h === 'left' ? 'right' : h === 'right' ? 'left' : 'center' };
+  }
+
+  if (frame === 'segment') {
+    const [a, b] = a0.x <= b0.x ? [a0, b0] : [b0, a0];
+    const t = h === 'left' ? 0 : h === 'right' ? 1 : 0.5;
+    const x = a.x + (b.x - a.x) * t;
+    const lineY = a.y + (b.y - a.y) * t;
+    const y =
+      v === 'top'
+        ? lineY - size * 0.75 - block
+        : v === 'bottom'
+          ? lineY + size * 0.75
+          : lineY - block / 2;
+    return { x, y, align };
+  }
+
+  const xs = pts.map((p) => p.x);
+  const ys = pts.map((p) => p.y);
+  const left = Math.min(...xs);
+  const right = Math.max(...xs);
+  const top = Math.min(...ys);
+  const bottom = Math.max(...ys);
+  const x = h === 'left' ? left + gap : h === 'right' ? right - gap : (left + right) / 2;
+  const inside = frame === 'box';
+  const y =
+    v === 'top'
+      ? inside
+        ? top + gap + size / 2
+        : top - gap - size / 2 - block
+      : v === 'bottom'
+        ? inside
+          ? bottom - gap - size / 2 - block
+          : bottom + gap + size / 2
+        : (top + bottom) / 2 - block / 2;
+  return { x, y, align };
 }

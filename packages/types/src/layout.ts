@@ -38,6 +38,9 @@ export const DrawingRecord = z.object({
         )
         .max(24)
         .optional(),
+      logLevels: z.boolean().optional(),
+      textAlign: z.enum(['left', 'center', 'right']).optional(),
+      textVAlign: z.enum(['top', 'middle', 'bottom']).optional(),
       visibleOn: z
         .array(z.enum(['minutes', 'hours', 'days', 'weeks', 'months']))
         .max(5)

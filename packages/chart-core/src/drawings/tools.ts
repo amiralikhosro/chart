@@ -19,11 +19,15 @@ import {
   segmentTo,
   signed,
   stroke,
+  placeText,
   textStyle,
   withAlpha,
+  type HAlign,
   type ToolDef,
   type ToolGroup,
+  type VAlign,
 } from './draw-utils';
+import type { Px } from './geometry';
 import type { ToolId } from './model';
 import {
   FIB_CHANNEL_LEVELS,
@@ -83,6 +87,7 @@ function rangeTool(id: ToolId, title: string, showPrice: boolean, showTime: bool
     label: title,
     group: 'measure',
     clicks: 2,
+    box: 'xy',
     draw(c) {
       const [a, b] = c.pts;
       const [da, db] = c.data;
@@ -263,6 +268,7 @@ export const TOOLS: ToolDef[] = [
     label: 'Rectangle',
     group: 'shapes',
     clicks: 2,
+    box: 'xy',
     draw(c) {
       const [a, b] = c.pts;
       if (!a || !b) return;
@@ -327,8 +333,14 @@ export const TOOLS: ToolDef[] = [
       stroke(c.ctx, { ...c.style, dash: 'dotted', width: 1 });
       line(c.ctx, a, b);
       const levels = levelsOf(c, FIB_LEVELS);
-      for (const { value, color } of levels) {
-        const price = db.price + (da.price - db.price) * value;
+      const prices = fibPrices(
+        da.price,
+        db.price,
+        levels.map((l) => l.value),
+        !!c.drawing.options?.logLevels,
+      );
+      for (const [k, { value, color }] of levels.entries()) {
+        const price = prices[k]!.price;
         const y = c.priceToY(price);
         if (y === null) continue;
         stroke(c.ctx, { ...c.style, color: color ?? c.style.color, dash: 'solid', width: 1 });
@@ -353,6 +365,7 @@ export const TOOLS: ToolDef[] = [
         da.price,
         db.price,
         levelsOf(h, FIB_LEVELS).map((l) => l.value),
+        !!h.drawing.options?.logLevels,
       ).some(({ price }) => {
         const y = priceToY(price);
         return y !== null && Math.abs(p.y - y) <= tol;
@@ -374,20 +387,25 @@ export const TOOLS: ToolDef[] = [
       const [a] = c.pts;
       if (!a) return;
       const t = textStyle(c, 13);
+      const at = textToolPlacement(a, c.drawing.options, t.size);
       c.ctx.save();
       c.ctx.font = t.font;
       c.ctx.textBaseline = 'middle';
+      c.ctx.textAlign = at.align;
       c.ctx.fillStyle = t.color;
-      c.ctx.fillText(c.drawing.text || 'Text', a.x, a.y);
+      c.ctx.fillText(c.drawing.text || 'Text', at.x, at.y);
       c.ctx.restore();
     },
     hit({ pts: [a], p, tol, drawing }) {
       if (!a) return false;
       const size = drawing.options?.fontSize ?? 13;
       const width = Math.max(4, (drawing.text || 'Text').length) * size * 0.56;
+      const at = textToolPlacement(a, drawing.options, size);
+      const left =
+        at.align === 'left' ? at.x : at.align === 'right' ? at.x - width : at.x - width / 2;
       return inRect(
         p,
-        { left: a.x, right: a.x + width, top: a.y - size * 0.7, bottom: a.y + size * 0.7 },
+        { left, right: left + width, top: at.y - size * 0.7, bottom: at.y + size * 0.7 },
         tol,
       );
     },
@@ -468,6 +486,23 @@ const LEVELS: Partial<Record<ToolId, readonly number[]>> = {
   'fib-circles': FIB_CIRCLE_LEVELS,
   'gann-box': GANN_LEVELS,
 };
+
+/** The text tool's text around its point: right of it and centred on it by default. */
+function textToolPlacement(
+  a: Px,
+  options: { textAlign?: HAlign; textVAlign?: VAlign } | undefined,
+  size: number,
+) {
+  return placeText(
+    'point',
+    [a],
+    options?.textAlign ?? 'right',
+    options?.textVAlign ?? 'middle',
+    size,
+    1,
+    0,
+  )!;
+}
 
 export function toolCapabilities(id: ToolId): ToolCapabilities {
   return {

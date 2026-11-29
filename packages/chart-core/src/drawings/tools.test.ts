@@ -180,3 +180,60 @@ describe('drawing tools', () => {
     expect(TOOL_BY_ID.get('trend-line')!.defaultText).toBeUndefined();
   });
 });
+
+describe('Fibonacci on linear and log scales', () => {
+  /** Records the y of every horizontal segment drawn. */
+  function levelYs(id: 'fib-retracement', logLevels: boolean, priceToY: (p: number) => number) {
+    const ys: number[] = [];
+    let from: { x: number; y: number } | null = null;
+    const rec = new Proxy(
+      {},
+      {
+        get: (_t, k) =>
+          k === 'measureText'
+            ? () => ({ width: 30 })
+            : k === 'moveTo'
+              ? (x: number, y: number) => (from = { x, y })
+              : k === 'lineTo'
+                ? (_x: number, y: number) => {
+                    if (from && Math.abs(from.y - y) < 1e-9) ys.push(y);
+                  }
+                : () => undefined,
+        set: () => true,
+      },
+    ) as CanvasRenderingContext2D;
+    const data = [
+      { time: 0, price: 200 },
+      { time: 10, price: 100 },
+    ];
+    TOOL_BY_ID.get(id)!.draw({
+      ctx: rec,
+      pts: data.map((d) => ({ x: d.time * 10, y: priceToY(d.price) })),
+      data,
+      rect,
+      style: { color: '#fff', width: 1, dash: 'solid' },
+      drawing: { options: { logLevels } },
+      formatPrice: String,
+      barsBetween: () => 0,
+      priceToY,
+      colors: { text: '#fff', labelBg: '#000' },
+    } as unknown as DrawContext);
+    return ys;
+  }
+  // A log price scale: y proportional to -ln(price).
+  const logY = (p: number) => 1000 - 100 * Math.log(p);
+
+  it('places linear levels at their price on a log scale (positioned through priceToY)', () => {
+    const ys = levelYs('fib-retracement', false, logY);
+    // Level 0.5 of 200 → 100 is the arithmetic midpoint 150, wherever the scale puts it.
+    expect(ys).toContainEqual(logY(150));
+  });
+
+  it('log levels split the move in log space (0.5 = geometric mean)', () => {
+    const ys = levelYs('fib-retracement', true, logY);
+    expect(ys.some((y) => Math.abs(y - logY(Math.sqrt(200 * 100))) < 1e-9)).toBe(true);
+    const ext = fibExtensionPrices(100, 200, 150, [1], true);
+    expect(ext[0]!.price).toBeCloseTo(300, 9); // ×2 from C
+    expect(fibExtensionPrices(100, 200, 150, [1], false)[0]!.price).toBe(250);
+  });
+});

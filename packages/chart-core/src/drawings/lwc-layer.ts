@@ -1,4 +1,6 @@
 import type { CanvasRenderingTarget2D } from 'fancy-canvas';
+import { placeText, type TextFrame } from './draw-utils';
+import { applyBoxHandle, boxCursor, boxHandlePx, boxHandles, type BoxHandle } from './box-handles';
 import { suspendInteraction } from '../interaction';
 import type {
   IPrimitivePaneRenderer,
@@ -53,6 +55,10 @@ interface Creating {
 
 interface Drag {
   id: string;
+  /** Box resize handle being dragged (rectangles, ranges), else null. */
+  box: BoxHandle | null;
+  /** Ctrl/⌘ + drag: the first move copies the drawing(s) and drags the copies. */
+  copyOnMove: boolean;
   /** Other selected drawings moved along with a body drag (their points at the start). */
   group: { id: string; original: DrawingPoint[] }[];
   /** Anchor index, or null when moving the whole drawing. */
@@ -438,7 +444,11 @@ export class DrawingLayer extends PluginBase {
     const hit = this.hitAt({ x, y });
     if (!hit) return null;
     const d = this.drawings.find((x) => x.id === hit.id);
-    const cursor = d?.locked ? 'pointer' : hit.anchor !== null ? 'grab' : 'move';
+    let cursor = d?.locked ? 'pointer' : hit.anchor !== null ? 'grab' : 'move';
+    if (hit.box && d) {
+      const [a, b] = d.points.map((q) => this.toPx(q));
+      if (a && b) cursor = boxCursor(hit.box, a, b);
+    }
     return { cursorStyle: cursor, externalId: `drawing:${hit.id}`, zOrder: 'top' };
   }
 
@@ -555,10 +565,21 @@ export class DrawingLayer extends PluginBase {
 
   // ------------------------------------------------------------ hit testing
 
-  private hitAt(p: Px): { id: string; anchor: number | null } | null {
+  private hitAt(p: Px): { id: string; anchor: number | null; box?: BoxHandle } | null {
     const rect = this.paneRect();
     const sel = this.drawings.find((d) => d.id === this.selected);
-    if (sel && !sel.locked && TOOL_BY_ID.get(sel.tool)?.anchors !== false) {
+    const selDef = sel && TOOL_BY_ID.get(sel.tool);
+    if (sel && !sel.locked && selDef?.box) {
+      // Box tools: corner and edge-midpoint handles resize (the opposite side stays).
+      const [a, b] = sel.points.map((q) => this.toPx(q));
+      if (a && b) {
+        const box = boxHandles(selDef.box).find((h) => {
+          const q = boxHandlePx(h, a, b);
+          return Math.hypot(q.x - p.x, q.y - p.y) <= ANCHOR_HIT;
+        });
+        if (box) return { id: sel.id, anchor: null, box };
+      }
+    } else if (sel && !sel.locked && selDef?.anchors !== false) {
       const pts = sel.points.map((q) => this.toPx(q));
       const anchor = pts.findIndex(
         (q) => q !== null && Math.hypot(q.x - p.x, q.y - p.y) <= ANCHOR_HIT,
@@ -653,7 +674,9 @@ export class DrawingLayer extends PluginBase {
       this.emitSelect();
     } else if (!inGroup) this.setSelection([hit.id]);
     const d = this.drawings.find((x) => x.id === hit.id)!;
-    if (d.locked) return;
+    // Ctrl/⌘ + drag on a drawing's body duplicates it (a locked one too: the copy is free).
+    const copy = (e.ctrlKey || e.metaKey) && hit.anchor === null && !hit.box;
+    if (d.locked && !copy) return;
     const logical = this.chart.timeScale().coordinateToLogical(p.x);
     const price = this.series.coordinateToPrice(p.y);
     if (logical === null || price === null) return;
@@ -666,10 +689,12 @@ export class DrawingLayer extends PluginBase {
       startLogical: logical,
       startPrice: price,
       original: d.points.map((q) => ({ ...q })),
+      box: hit.box ?? null,
+      copyOnMove: copy,
       group:
-        hit.anchor === null
+        hit.anchor === null && !hit.box
           ? this.drawings
-              .filter((x) => this.extra.has(x.id) && !x.locked)
+              .filter((x) => this.extra.has(x.id) && (copy || !x.locked))
               .map((x) => ({ id: x.id, original: x.points.map((q) => ({ ...q })) }))
           : [],
       moved: false,
@@ -723,12 +748,35 @@ export class DrawingLayer extends PluginBase {
     if (!el) return;
     const r = el.getBoundingClientRect();
     const p = { x: e.clientX - r.left, y: e.clientY - r.top };
-    const i = this.drawings.findIndex((x) => x.id === drag.id);
-    if (i < 0) return;
-    const d = this.drawings[i]!;
+    if (drag.copyOnMove && !drag.moved) {
+      // First move of a Ctrl/⌘ drag: copies take the drag, the originals stay put.
+      const ids = new Map<string, string>();
+      for (const id of [drag.id, ...drag.group.map((g) => g.id)]) {
+        const src = this.drawings.find((x) => x.id === id);
+        if (!src) continue;
+        const dup: Drawing = {
+          ...structuredClone(src),
+          id: newId(),
+          locked: false,
+          hidden: false,
+        };
+        this.drawings.push(dup);
+        ids.set(id, dup.id);
+      }
+      drag.id = ids.get(drag.id) ?? drag.id;
+      for (const g of drag.group) g.id = ids.get(g.id) ?? g.id;
+      this.setSelection([drag.id, ...drag.group.map((g) => g.id)]);
+    }
+    const di = this.drawings.findIndex((x) => x.id === drag.id);
+    if (di < 0) return;
+    const d = this.drawings[di]!;
     const def = TOOL_BY_ID.get(d.tool);
     let points: DrawingPoint[];
-    if (drag.anchor !== null) {
+    if (drag.box) {
+      const point = this.toData(p, true);
+      if (!point) return;
+      points = applyBoxHandle(drag.original, drag.box, point);
+    } else if (drag.anchor !== null) {
       const point = this.toData(p, true);
       if (!point) return;
       points = drag.original.map((q, k) => (k === drag.anchor ? point : q));
@@ -754,7 +802,7 @@ export class DrawingLayer extends PluginBase {
         if (k >= 0) this.drawings[k] = { ...this.drawings[k]!, points: shift(g.original) };
       }
     }
-    this.drawings[i] = { ...d, points };
+    this.drawings[di] = { ...d, points };
     drag.moved = true;
     this.refresh();
   };
@@ -951,9 +999,17 @@ export class DrawingLayer extends PluginBase {
         });
         ctx.restore();
         if (d.text && def.defaultText === undefined)
-          this.drawNote(ctx, pts as Px[], d.text, style, d.options, rect);
-        if (d.id && (d.id === this.selected || this.extra.has(d.id)) && def.anchors !== false)
-          this.drawAnchors(ctx, pts as Px[], style.color);
+          this.drawNote(ctx, d.tool, pts as Px[], d.text, style, d.options, rect);
+        if (d.id && (d.id === this.selected || this.extra.has(d.id))) {
+          const [pa, pb] = pts as Px[];
+          if (def.box && pa && pb)
+            this.drawAnchors(
+              ctx,
+              boxHandles(def.box).map((h) => boxHandlePx(h, pa, pb)),
+              style.color,
+            );
+          else if (def.anchors !== false) this.drawAnchors(ctx, pts as Px[], style.color);
+        }
       }
       // Shift-drag selection box.
       if (this.box) {
@@ -1015,30 +1071,53 @@ export class DrawingLayer extends PluginBase {
    */
   private drawNote(
     ctx: CanvasRenderingContext2D,
+    tool: ToolId,
     pts: Px[],
     text: string,
     style: DrawingStyle,
     options: Drawing['options'],
     rect: Rect,
   ): void {
-    const [a, b] = pts;
+    const [a] = pts;
     if (!a) return;
     const size = Math.min(48, Math.max(8, options?.fontSize ?? 12));
-    // Centered above the whole drawing, clear of the tool's own labels inside it.
-    const xs = pts.map((p) => p.x);
-    const x = b ? (Math.min(...xs) + Math.max(...xs)) / 2 : a.x + 8;
-    const y = Math.max(rect.top + size, Math.min(...pts.map((p) => p.y)) - size - 4);
+    const lines = text.split('\n').slice(0, 6);
+    // The frame the text aligns against: a box's inside, a line (horizontal lines span the
+    // pane), one point, or the bounds of a many-point drawing (outside its own labels).
+    const def = TOOL_BY_ID.get(tool);
+    let frame: TextFrame;
+    let framePts: Px[] = pts;
+    if (def?.box) frame = 'box';
+    else if (tool === 'horizontal-line' || tool === 'horizontal-ray') {
+      frame = 'segment';
+      framePts = [
+        { x: tool === 'horizontal-ray' ? a.x : rect.left, y: a.y },
+        { x: rect.right - 4, y: a.y },
+      ];
+    } else if (pts.length === 1 || tool === 'vertical-line') frame = 'point';
+    else if (pts.length === 2) frame = 'segment';
+    else frame = 'outer';
+    const at = placeText(
+      frame,
+      framePts,
+      options?.textAlign ?? 'center',
+      options?.textVAlign ?? 'top',
+      size,
+      lines.length,
+    );
+    if (!at) return;
     ctx.save();
     ctx.setLineDash([]);
     ctx.font = `${size}px ui-sans-serif, system-ui, sans-serif`;
     ctx.textBaseline = 'middle';
-    ctx.textAlign = b ? 'center' : 'left';
-    const lines = text.split('\n').slice(0, 6);
+    ctx.textAlign = at.align;
+    // Keep the block on screen.
     const w = Math.max(...lines.map((l) => ctx.measureText(l).width));
-    const left = b ? x - w / 2 : x;
-    const cx = Math.min(Math.max(left, rect.left + 4), rect.right - w - 4) + (b ? w / 2 : 0);
+    const startX = at.align === 'left' ? at.x : at.align === 'right' ? at.x - w : at.x - w / 2;
+    const dx = Math.min(Math.max(startX, rect.left + 4), rect.right - w - 4) - startX;
+    const y0 = Math.max(rect.top + size / 2, at.y);
     ctx.fillStyle = options?.textColor ?? style.color;
-    lines.forEach((line, i) => ctx.fillText(line, cx, y - (lines.length - 1 - i) * size * 1.25));
+    lines.forEach((line, i) => ctx.fillText(line, at.x + dx, y0 + i * size * 1.25));
     ctx.restore();
   }
 

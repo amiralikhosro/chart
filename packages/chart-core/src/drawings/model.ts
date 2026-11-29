@@ -92,6 +92,11 @@ export interface DrawingOptions {
   textColor?: string;
   /** Fibonacci/Gann tools: replaces the default levels. */
   levels?: DrawingLevel[];
+  /** Fib retracement/extension: levels as ratios of log prices (log-scale charts). */
+  logLevels?: boolean;
+  /** Note/text placement: along the drawing (or around a text point), and above/on/below. */
+  textAlign?: 'left' | 'center' | 'right';
+  textVAlign?: 'top' | 'middle' | 'bottom';
   /** Interval kinds the drawing shows on; all when absent. */
   visibleOn?: IntervalKind[];
 }

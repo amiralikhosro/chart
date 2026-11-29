@@ -245,11 +245,44 @@ export function DrawingSettings({ id, onClose }: { id: string; onClose: () => vo
                   onChange={(textColor) => setOpt({ textColor })}
                 />
               </Row>
+              <Row label="Align">
+                <Segmented
+                  label="Horizontal alignment"
+                  value={opts.textAlign ?? (d.tool === 'text' ? 'right' : 'center')}
+                  options={[
+                    ['left', 'Left'],
+                    ['center', 'Center'],
+                    ['right', 'Right'],
+                  ]}
+                  onChange={(textAlign) => setOpt({ textAlign })}
+                />
+              </Row>
+              <Row label="">
+                <Segmented
+                  label="Vertical alignment"
+                  value={opts.textVAlign ?? (d.tool === 'text' ? 'middle' : 'top')}
+                  options={[
+                    ['top', 'Top'],
+                    ['middle', 'Middle'],
+                    ['bottom', 'Bottom'],
+                  ]}
+                  onChange={(textVAlign) => setOpt({ textVAlign })}
+                />
+              </Row>
             </div>
           )}
 
           {tab === 'levels' && (
             <div className="grid gap-1.5">
+              {(d.tool === 'fib-retracement' || d.tool === 'fib-extension') && (
+                <div className="mb-2">
+                  <Check
+                    label="Levels based on log scale"
+                    checked={!!opts.logLevels}
+                    onChange={(logLevels) => setOpt({ logLevels })}
+                  />
+                </div>
+              )}
               {levels.map((l, i) => (
                 <div key={i} className="flex items-center gap-2">
                   <input
@@ -388,6 +421,37 @@ export function DrawingSettings({ id, onClose }: { id: string; onClose: () => vo
           </button>
         </div>
       </form>
+    </div>
+  );
+}
+
+/** A small row of mutually exclusive buttons (alignment pickers). */
+function Segmented<T extends string>(props: {
+  label: string;
+  value: T;
+  options: [T, string][];
+  onChange: (v: T) => void;
+}) {
+  return (
+    <div
+      role="radiogroup"
+      aria-label={props.label}
+      className="inline-flex rounded-md border border-border"
+    >
+      {props.options.map(([v, text]) => (
+        <button
+          key={v}
+          type="button"
+          role="radio"
+          aria-checked={props.value === v}
+          onClick={() => props.onChange(v)}
+          className={`h-7 px-2.5 text-xs first:rounded-l-md last:rounded-r-md ${
+            props.value === v ? 'bg-accent text-accent-fg' : 'hover:bg-surface-raised'
+          }`}
+        >
+          {text}
+        </button>
+      ))}
     </div>
   );
 }

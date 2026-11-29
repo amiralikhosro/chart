@@ -700,6 +700,110 @@ test('2h interval, grid lines setting, price axis drag zooms', async ({ page }) 
   expect(errors).toEqual([]);
 });
 
+test('rectangle edge/corner resize, Ctrl+drag duplicate, text alignment, log Fib levels', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await mockBackend(page);
+  await page.goto('/');
+  await expect(page.getByTestId('legend')).toContainText(/O\s*\d/);
+  type P = { time: number; price: number };
+  type Stored = { id: string; tool: string; points: P[]; options?: Record<string, unknown> };
+  const stored = () =>
+    page.evaluate(
+      () =>
+        (JSON.parse(localStorage.getItem('workspace:v1') ?? '{}').state?.drawings?.[
+          'BINANCE:BTCUSDT'
+        ] ?? []) as Stored[],
+    );
+  const box = (await page.getByTestId('chart').boundingBox())!;
+  const at = (fx: number, fy: number) => [box.x + box.width * fx, box.y + box.height * fy] as const;
+  const drag = async (
+    from: readonly [number, number],
+    to: readonly [number, number],
+    mods: 'Control'[] = [],
+  ) => {
+    for (const m of mods) await page.keyboard.down(m);
+    await page.mouse.move(...from);
+    await page.mouse.down();
+    await page.mouse.move(...to, { steps: 8 });
+    await page.mouse.up();
+    for (const m of mods) await page.keyboard.up(m);
+  };
+
+  await page.getByRole('button', { name: /^Rectangle/ }).click();
+  await page.mouse.click(...at(0.3, 0.3));
+  await page.mouse.click(...at(0.5, 0.5));
+  await expect.poll(async () => (await stored()).length).toBe(1);
+  const [r0] = await stored();
+
+  // Right edge handle: only the right time moves; prices and the left edge stay.
+  await drag(at(0.5, 0.4), at(0.65, 0.45));
+  await expect.poll(async () => (await stored())[0]!.points).not.toEqual(r0!.points);
+  const [r1] = await stored();
+  expect(r1!.points[0]).toEqual(r0!.points[0]);
+  expect(r1!.points[1]!.price).toBe(r0!.points[1]!.price);
+  expect(r1!.points[1]!.time).toBeGreaterThan(r0!.points[1]!.time);
+
+  // Bottom edge handle (middle of the bottom side): only that price moves.
+  await drag(at(0.475, 0.5), at(0.5, 0.6));
+  await expect
+    .poll(async () => (await stored())[0]!.points[1]!.price)
+    .not.toBe(r1!.points[1]!.price);
+  const [r2] = await stored();
+  expect(r2!.points[1]!.time).toBe(r1!.points[1]!.time);
+  expect(r2!.points[0]).toEqual(r1!.points[0]);
+
+  // Top-left corner: both coordinates of that corner, the opposite one fixed.
+  await drag(at(0.3, 0.3), at(0.25, 0.2));
+  await expect.poll(async () => (await stored())[0]!.points[0]).not.toEqual(r2!.points[0]);
+  const [r3] = await stored();
+  expect(r3!.points[1]).toEqual(r2!.points[1]);
+  expect(r3!.points[0]!.time).toBeLessThan(r2!.points[0]!.time);
+
+  // Ctrl+drag the body: a copy follows the pointer, the original stays put.
+  await drag(at(0.4, 0.4), at(0.6, 0.7), ['Control']);
+  await expect.poll(async () => (await stored()).length).toBe(2);
+  const [orig, dup] = await stored();
+  expect(orig!.points).toEqual(r3!.points);
+  expect(dup!.points).not.toEqual(r3!.points);
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => (await stored()).length).toBe(1);
+
+  // Text alignment of the note.
+  await page.mouse.dblclick(...at(0.4, 0.4));
+  const dlg = page.getByRole('dialog', { name: 'Rectangle settings' });
+  await dlg.getByRole('tab', { name: 'Note' }).click();
+  await dlg.getByRole('textbox', { name: 'Note' }).fill('Range');
+  await dlg
+    .getByRole('radiogroup', { name: 'Horizontal alignment' })
+    .getByRole('radio', { name: 'Right' })
+    .click();
+  await dlg
+    .getByRole('radiogroup', { name: 'Vertical alignment' })
+    .getByRole('radio', { name: 'Bottom' })
+    .click();
+  await dlg.getByRole('button', { name: 'OK' }).click();
+  await expect
+    .poll(async () => (await stored())[0]!.options)
+    .toMatchObject({ textAlign: 'right', textVAlign: 'bottom' });
+
+  // Fib retracement with log levels, on a log scale.
+  await page.getByRole('button', { name: /^Fib retracement/ }).click();
+  await page.mouse.click(...at(0.7, 0.2));
+  await page.mouse.click(...at(0.85, 0.6));
+  await expect.poll(async () => (await stored()).length).toBe(2);
+  await page.mouse.dblclick(...at(0.775, 0.6));
+  const fib = page.getByRole('dialog', { name: 'Fib retracement settings' });
+  await fib.getByRole('tab', { name: 'Levels' }).click();
+  await fib.getByLabel('Levels based on log scale').check();
+  await fib.getByRole('button', { name: 'OK' }).click();
+  await expect.poll(async () => (await stored())[1]!.options?.logLevels).toBe(true);
+
+  expect(errors).toEqual([]);
+});
+
 test('more drawing tools: pitchfork, brush, callout text, drawing list and hide-all', async ({
   page,
 }) => {
