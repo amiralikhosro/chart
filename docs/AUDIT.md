@@ -35,11 +35,11 @@ Updated with every gap-closing batch. Last audit: 2026-11-29.
 
 ## Screeners, watchlists, alerts
 
-| Area       | Status | Notes                                                                                                                                                                                                                       |
-| ---------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Screener   | ✅     | Crypto pairs across exchanges; 24h/1W/1M/3M/YTD/1Y change, range, volume, relative volume; filters, presets, URL state; column picker; saved screens (per browser). Missing: server-synced screens, technical-rating fields |
-| Watchlists | 🟡     | Up to 20 lists per layout (create, rename, delete, switch), import/export as text. Missing: sections, flags/colors, symbol details panel                                                                                    |
-| Alerts     | 🟡     | Price, indicator, script `alert()`; once/every time; in-app + desktop notification + signed webhook; log; 24/7 server-side. Missing: drawing alerts, strategy fill alerts, email, push, SMS                                 |
+| Area       | Status | Notes                                                                                                                                                                                                                                                                                          |
+| ---------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Screener   | ✅     | Crypto pairs across exchanges; 24h/1W/1M/3M/YTD/1Y change, range, volume, relative volume; filters, presets, URL state; column picker; saved screens (per browser). Missing: server-synced screens, technical-rating fields                                                                    |
+| Watchlists | 🟡     | Up to 20 lists per layout (create, rename, delete, switch), import/export as text. Missing: sections, flags/colors, symbol details panel                                                                                                                                                       |
+| Alerts     | 🟡     | Price, trend line/ray/extended line (level follows the line), indicator, script `alert()`; once/every time; in-app, desktop notification, Web Push (app closed), signed webhook; log; 24/7 server-side. Missing: alerts on other drawings (channels, shapes), strategy fill alerts, email, SMS |
 
 ## Trading
 

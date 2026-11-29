@@ -1,6 +1,7 @@
 'use client';
 
 import { TOOLS, type DrawingStyle } from '@repo/chart-core';
+import { lineFromDrawing } from '@/lib/drawing-alerts';
 import { useWorkspace } from '@/lib/store';
 import { ToolIcon } from './tool-icons';
 
@@ -83,6 +84,24 @@ export function DrawingProperties() {
           onChange={(e) => chart.updateDrawing(d.id, { text: e.target.value })}
           className="ml-1 h-7 w-40 rounded border border-border bg-bg px-2 text-sm outline-none focus:border-accent"
         />
+      )}
+      {lineFromDrawing(d) && (
+        <button
+          type="button"
+          onClick={() =>
+            setAlertDraft({
+              ticker,
+              line: {
+                line: lineFromDrawing(d)!,
+                drawingId: d.id,
+                label: TOOLS.find((t) => t.id === d.tool)?.label ?? 'Line',
+              },
+            })
+          }
+          className={seg}
+        >
+          Alert on this line
+        </button>
       )}
       {(d.tool === 'horizontal-line' || d.tool === 'horizontal-ray') && d.points[0] && (
         <button

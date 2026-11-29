@@ -13,6 +13,7 @@ import { createPaperRepo } from './paper/repo';
 import { createUserStream } from './lib/user-stream';
 import { toHeaders } from './lib/headers';
 import { checkScriptAlert } from './lib/script-check';
+import { createPushRepo } from './push/repo';
 
 const env = loadEnv();
 const { sql, db } = createDb(env.DATABASE_URL);
@@ -38,6 +39,7 @@ const app = await buildApp({
       (await sql`SELECT 1 FROM market.symbols WHERE ticker = ${ticker}`).length > 0,
     checkScript: checkScriptAlert,
   },
+  push: { repo: createPushRepo(db), getUserId, publicKey: env.VAPID_PUBLIC_KEY ?? null },
   paper: {
     repo: createPaperRepo(db),
     stream: createUserStream(subscriber, 'paper:user:'),

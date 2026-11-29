@@ -7,6 +7,7 @@ import { authClient } from '@/lib/auth-client';
 import { symbolOf } from '@/lib/format';
 import { useAlertList } from '@/lib/use-alerts';
 import { useWorkspace } from '@/lib/store';
+import { PushToggle } from './push-toggle';
 
 export function AlertsPanel({ onCreate }: { onCreate: () => void }) {
   const { data: session } = authClient.useSession();
@@ -26,6 +27,9 @@ export function AlertsPanel({ onCreate }: { onCreate: () => void }) {
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center justify-between px-3 py-2">
         <span className="text-xs text-fg-muted">{alerts.data?.length ?? 0} alerts</span>
+        <span className="ml-auto mr-1">
+          <PushToggle />
+        </span>
         <button
           type="button"
           onClick={onCreate}
@@ -46,7 +50,14 @@ export function AlertsPanel({ onCreate }: { onCreate: () => void }) {
                 {symbolOf(a.ticker)}
               </button>
               <span className="text-fg-muted">
-                {a.kind === 'script' ? (
+                {a.kind === 'drawing' ? (
+                  <>
+                    {describeCondition(a.condition!)}{' '}
+                    <span className="text-fg">
+                      {a.line?.extend === 'none' ? 'trend line' : 'line'}
+                    </span>
+                  </>
+                ) : a.kind === 'script' ? (
                   <>
                     {a.scriptName}{' '}
                     <span className="rounded bg-surface-raised px-1 font-mono text-[11px]">

@@ -117,7 +117,7 @@ export const alertCondition = pgEnum('alert_condition', [
 ]);
 export const alertFrequency = pgEnum('alert_frequency', ['once', 'every_time']);
 export const alertStatus = pgEnum('alert_status', ['active', 'triggered', 'paused']);
-export const alertKind = pgEnum('alert_kind', ['price', 'script']);
+export const alertKind = pgEnum('alert_kind', ['price', 'script', 'drawing']);
 
 /** Price alerts. Evaluated by services/alerts (runtime SQL); DDL is owned here. */
 export const alert = pgTable(
@@ -138,6 +138,15 @@ export const alert = pgTable(
     scriptSource: text('script_source'),
     scriptInputs: jsonb('script_inputs').$type<number[]>(),
     alertIndex: smallint('alert_index'),
+    // Drawing alerts: the line (two time/price points + extension) and its chart drawing.
+    line: jsonb('line').$type<{
+      t1: number;
+      p1: number;
+      t2: number;
+      p2: number;
+      extend: 'none' | 'left' | 'right' | 'both';
+    }>(),
+    drawingId: text('drawing_id'),
     frequency: alertFrequency('frequency').notNull().default('once'),
     message: text('message').notNull().default(''),
     webhookUrl: text('webhook_url'),
@@ -154,7 +163,8 @@ export const alert = pgTable(
       'alert_kind_fields',
       sql`(${t.kind} = 'price' AND ${t.condition} IS NOT NULL AND ${t.price} IS NOT NULL)
         OR (${t.kind} = 'script' AND ${t.interval} IS NOT NULL AND ${t.scriptSource} IS NOT NULL
-            AND ${t.alertIndex} IS NOT NULL)`,
+            AND ${t.alertIndex} IS NOT NULL)
+        OR (${t.kind}::text = 'drawing' AND ${t.condition} IS NOT NULL AND ${t.line} IS NOT NULL)`,
     ),
   ],
 );
@@ -179,6 +189,26 @@ export const alertEvent = pgTable(
     webhookStatus: smallint('webhook_status'),
   },
   (t) => [index('alert_event_user_fired_idx').on(t.userId, t.firedAt)],
+);
+
+/**
+ * Web Push subscriptions (one per browser/device). Endpoints are restricted to the known
+ * push services by the API and again by services/alerts, which sends the pushes.
+ */
+export const pushSubscription = pgTable(
+  'push_subscription',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    endpoint: text('endpoint').notNull().unique(),
+    p256dh: text('p256dh').notNull(),
+    auth: text('auth').notNull(),
+    userAgent: text('user_agent').notNull().default(''),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('push_subscription_user_idx').on(t.userId)],
 );
 
 export const scriptVisibility = pgEnum('script_visibility', ['private', 'public']);

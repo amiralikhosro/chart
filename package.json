@@ -16,6 +16,7 @@
     "infra:up": "docker compose -f infra/docker-compose.yml up -d --wait",
     "infra:down": "docker compose -f infra/docker-compose.yml down",
     "wasm": "pnpm --filter @repo/engine-wasm build",
+    "vapid": "node scripts/vapid-keys.mjs",
     "rust:check": "cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace",
     "infra:reset": "docker compose -f infra/docker-compose.yml down -v && pnpm infra:up",
     "ingest": "cargo run -p ingest",

@@ -21,11 +21,13 @@ function memoryRepo(): AlertRepo {
         userId,
         kind: input.kind,
         ticker: input.ticker,
-        condition: input.kind === 'price' ? input.condition : null,
+        condition: input.kind === 'script' ? null : input.condition,
         price: input.kind === 'price' ? input.price : null,
         interval: input.kind === 'script' ? input.interval : null,
         scriptName: input.kind === 'script' ? input.name : null,
         alertIndex: input.kind === 'script' ? input.alertIndex : null,
+        line: input.kind === 'drawing' ? input.line : null,
+        drawingId: input.kind === 'drawing' ? input.drawingId : null,
         frequency: input.frequency,
         message: input.message,
         webhookUrl: input.webhookUrl,
@@ -111,6 +113,23 @@ describe('alert routes', () => {
     expect((await post({ price: -1 })).statusCode).toBe(400);
     expect((await post({ webhookUrl: 'ftp://example.com/x' })).statusCode).toBe(400);
     expect((await post({ webhookUrl: 'https://example.com/hook' })).statusCode).toBe(201);
+  });
+
+  it('creates trend line alerts and validates the line', async () => {
+    const { app } = await setup();
+    const line = { t1: 1000, p1: 100, t2: 2000, p2: 110, extend: 'right' };
+    const post = (p: object) =>
+      app.inject({
+        method: 'POST',
+        url: '/v1/alerts',
+        payload: { kind: 'drawing', ticker: body.ticker, condition: 'crossing_down', line, ...p },
+      });
+    const res = await post({ drawingId: 'd1' });
+    expect(res.statusCode).toBe(201);
+    expect(res.json()).toMatchObject({ kind: 'drawing', line, drawingId: 'd1' });
+    expect((await post({ line: { ...line, t2: 500 } })).statusCode).toBe(400);
+    expect((await post({ line: { ...line, extend: 'up' } })).statusCode).toBe(400);
+    expect((await post({ condition: undefined })).statusCode).toBe(400);
   });
 
   it('creates script alerts after checking the script', async () => {

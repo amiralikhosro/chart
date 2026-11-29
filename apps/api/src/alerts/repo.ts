@@ -32,6 +32,8 @@ const toAlert = (r: Row): Alert => ({
   interval: (r.interval as Alert['interval']) ?? null,
   scriptName: r.scriptName,
   alertIndex: r.alertIndex,
+  line: r.line ?? null,
+  drawingId: r.drawingId,
   frequency: r.frequency,
   message: r.message,
   webhookUrl: r.webhookUrl,
@@ -84,7 +86,14 @@ export function createAlertRepo(db: Db): AlertRepo {
                   scriptInputs: input.inputs,
                   alertIndex: input.alertIndex,
                 }
-              : { ...common, condition: input.condition, price: input.price },
+              : input.kind === 'drawing'
+                ? {
+                    ...common,
+                    condition: input.condition,
+                    line: input.line,
+                    drawingId: input.drawingId,
+                  }
+                : { ...common, condition: input.condition, price: input.price },
           )
           .returning();
         return r!;

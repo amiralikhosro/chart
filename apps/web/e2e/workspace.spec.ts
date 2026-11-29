@@ -923,6 +923,98 @@ test('brick chart types: renko and friends replace the time axis and back', asyn
   expect(errors).toEqual([]);
 });
 
+test('trend line alerts: from the drawing toolbar, the line goes to the server; push toggle', async ({
+  page,
+}) => {
+  const now = new Date().toISOString();
+  await mockBackend(page, {
+    session: {
+      user: {
+        id: 'u1',
+        name: 'T',
+        email: 't@example.test',
+        emailVerified: false,
+        createdAt: now,
+        updatedAt: now,
+      },
+      session: {
+        id: 's1',
+        userId: 'u1',
+        token: 't',
+        expiresAt: now,
+        createdAt: now,
+        updatedAt: now,
+      },
+    },
+  });
+  await page.route('**/v1/layouts/bootstrap', (r) => r.fulfill({ status: 500, json: {} }));
+  await page.route('**/v1/layouts', (r) => r.fulfill({ json: { layouts: [] } }));
+  // Push is configured server-side; headless Chromium has no push service, so the toggle
+  // shows what this browser supports rather than subscribing.
+  await page.route('**/v1/push/key', (r) => r.fulfill({ json: { publicKey: 'B'.repeat(87) } }));
+  const created: Record<string, unknown>[] = [];
+  const alerts: object[] = [];
+  await page.route('**/v1/alerts', async (r) => {
+    if (r.request().method() !== 'POST') return r.fulfill({ json: { alerts } });
+    const body = r.request().postDataJSON();
+    created.push(body);
+    const alert = {
+      id: '00000000-0000-4000-8000-0000000000b1',
+      kind: 'drawing',
+      ticker: body.ticker,
+      condition: body.condition,
+      price: null,
+      interval: null,
+      scriptName: null,
+      alertIndex: null,
+      line: body.line,
+      drawingId: body.drawingId,
+      frequency: body.frequency ?? 'once',
+      message: body.message ?? '',
+      webhookUrl: null,
+      status: 'active',
+      lastTriggeredAt: null,
+      createdAt: now,
+    };
+    alerts.push(alert);
+    r.fulfill({ status: 201, json: { ...alert, webhookSecret: 's' } });
+  });
+  await page.goto('/');
+  await expect(page.getByTestId('legend')).toContainText(/O\s*\d/);
+
+  // Draw a ray left to right, then alert on it from the properties bar.
+  const box = (await page.getByTestId('chart').boundingBox())!;
+  await page.getByRole('button', { name: 'More lines tools' }).click();
+  await page.getByRole('menuitem', { name: 'Ray', exact: true }).click();
+  await page.mouse.click(box.x + box.width * 0.3, box.y + box.height * 0.6);
+  await page.mouse.click(box.x + box.width * 0.6, box.y + box.height * 0.4);
+  await page.getByRole('button', { name: 'Alert on this line' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Create alert' });
+  await expect(dialog.getByRole('tab', { name: 'line' })).toHaveAttribute('aria-selected', 'true');
+  await expect(dialog.getByTestId('line-summary')).toContainText('onward as drawn');
+  await dialog.getByRole('combobox', { name: 'Line condition' }).selectOption('crossing_down');
+  await dialog.getByRole('button', { name: 'Create' }).click();
+  await expect(dialog).toBeHidden();
+
+  expect(created).toHaveLength(1);
+  const sent = created[0] as {
+    kind: string;
+    condition: string;
+    line: Record<string, number | string>;
+    drawingId: string;
+  };
+  expect(sent.kind).toBe('drawing');
+  expect(sent.condition).toBe('crossing_down');
+  expect(sent.line.extend).toBe('right');
+  expect(Number(sent.line.t1)).toBeLessThan(Number(sent.line.t2));
+  expect(Number(sent.line.p2)).toBeGreaterThan(Number(sent.line.p1)); // drawn upward
+  expect(typeof sent.drawingId).toBe('string');
+
+  await page.getByRole('tab', { name: 'Alerts' }).click();
+  await expect(page.getByRole('list', { name: 'Alerts' })).toContainText('crosses down line');
+  await expect(page.getByRole('button', { name: /^Push notifications: / })).toBeVisible();
+});
+
 test('indicator alerts: generated ChartScript, chosen interval, listed with the alerts', async ({
   page,
 }) => {

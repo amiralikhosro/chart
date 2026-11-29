@@ -74,13 +74,51 @@ pub struct BarTick {
     pub close: f64,
 }
 
+/// A drawn line: two (time, price) points, t1 < t2, and where it continues past them.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize)]
+pub struct Line {
+    pub t1: f64,
+    pub p1: f64,
+    pub t2: f64,
+    pub p2: f64,
+    pub extend: Extend,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Extend {
+    None,
+    Left,
+    Right,
+    Both,
+}
+
+impl Line {
+    /// The line's price at UNIX time `t`, or None where it doesn't reach (a segment's
+    /// ends, a ray's start).
+    pub fn level_at(&self, t: f64) -> Option<f64> {
+        if self.t2 <= self.t1 {
+            return None;
+        }
+        let left = matches!(self.extend, Extend::Left | Extend::Both);
+        let right = matches!(self.extend, Extend::Right | Extend::Both);
+        if (t < self.t1 && !left) || (t > self.t2 && !right) {
+            return None;
+        }
+        Some(self.p1 + (self.p2 - self.p1) * (t - self.t1) / (self.t2 - self.t1))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct AlertDef {
     pub id: String,
     pub user_id: String,
     pub ticker: String,
     pub condition: Condition,
+    /// Fixed price level (price alerts).
     pub level: f64,
+    /// Drawing alerts: the level moves along this line.
+    pub line: Option<Line>,
     /// `once` alerts leave the engine when they fire; others re-fire after the cooldown.
     pub once: bool,
     pub message: String,
@@ -92,6 +130,18 @@ pub struct AlertDef {
 pub struct Fire {
     pub alert: AlertDef,
     pub price: f64,
+    /// The level crossed (a drawing alert's line price at that moment).
+    pub level: f64,
+}
+
+impl AlertDef {
+    /// Level to test at UNIX time `t` (None: a drawing alert whose line isn't live then).
+    pub fn level_at(&self, t: f64) -> Option<f64> {
+        match self.line {
+            Some(l) => l.level_at(t),
+            None => Some(self.level),
+        }
+    }
 }
 
 /// Every-time alerts fire at most once per this window.
@@ -141,7 +191,7 @@ impl Engine {
 
     /// Feed a live bar update. Only the part of the bar's range that is new since the
     /// previous update counts: a wick made before this service saw the bar does not.
-    pub fn on_bar(&mut self, ticker: &str, bar: BarTick, now: Instant) -> Vec<Fire> {
+    pub fn on_bar(&mut self, ticker: &str, bar: BarTick, now: Instant, unix: f64) -> Vec<Fire> {
         let prev = self.last_price.get(ticker).copied();
         let last = self.last_bar.insert(ticker.to_owned(), bar);
         let anchor = prev.unwrap_or(bar.close);
@@ -173,11 +223,12 @@ impl Engine {
                 close: bar.close,
             },
             now,
+            unix,
         )
     }
 
     /// Feed a plain price (no wick information); returns the alerts that fire now.
-    pub fn on_price(&mut self, ticker: &str, price: f64, now: Instant) -> Vec<Fire> {
+    pub fn on_price(&mut self, ticker: &str, price: f64, now: Instant, unix: f64) -> Vec<Fire> {
         let prev = self.last_price.get(ticker).copied();
         let (lo, hi) = prev.map_or((price, price), |p| (p.min(price), p.max(price)));
         self.evaluate(
@@ -189,10 +240,18 @@ impl Engine {
                 close: price,
             },
             now,
+            unix,
         )
     }
 
-    fn evaluate(&mut self, ticker: &str, prev: Option<f64>, m: Move, now: Instant) -> Vec<Fire> {
+    fn evaluate(
+        &mut self,
+        ticker: &str,
+        prev: Option<f64>,
+        m: Move,
+        now: Instant,
+        unix: f64,
+    ) -> Vec<Fire> {
         self.last_price.insert(ticker.to_owned(), m.close);
         let price = m.close;
         let Some(list) = self.by_ticker.get_mut(ticker) else {
@@ -201,7 +260,11 @@ impl Engine {
         let mut fired = Vec::new();
         let last_fired = &mut self.last_fired;
         list.retain(|a| {
-            if !a.condition.met_range(prev, m, a.level) {
+            // A drawn line is tested at its price now: over one update it barely moves.
+            let Some(level) = a.level_at(unix) else {
+                return true;
+            };
+            if !a.condition.met_range(prev, m, level) {
                 return true;
             }
             if !a.once
@@ -215,6 +278,7 @@ impl Engine {
             fired.push(Fire {
                 alert: a.clone(),
                 price,
+                level,
             });
             !a.once
         });
@@ -233,6 +297,7 @@ mod tests {
             ticker: "X:Y".into(),
             condition,
             level,
+            line: None,
             once,
             message: String::new(),
             webhook_url: None,
@@ -264,13 +329,13 @@ mod tests {
         let mut e = Engine::default();
         e.replace_all(vec![alert("a", Condition::CrossingUp, 100.0, true)]);
         let t = Instant::now();
-        assert_eq!(e.on_price("X:Y", 99.0, t).len(), 0); // seeds prev
-        let fired = e.on_price("X:Y", 100.5, t);
+        assert_eq!(e.on_price("X:Y", 99.0, t, 0.0).len(), 0); // seeds prev
+        let fired = e.on_price("X:Y", 100.5, t, 0.0);
         assert_eq!(fired.len(), 1);
         assert!((fired[0].price - 100.5).abs() < f64::EPSILON);
         assert_eq!(e.len(), 0);
-        assert_eq!(e.on_price("X:Y", 99.0, t).len(), 0);
-        assert_eq!(e.on_price("X:Y", 101.0, t).len(), 0);
+        assert_eq!(e.on_price("X:Y", 99.0, t, 0.0).len(), 0);
+        assert_eq!(e.on_price("X:Y", 101.0, t, 0.0).len(), 0);
     }
 
     #[test]
@@ -278,12 +343,13 @@ mod tests {
         let mut e = Engine::default();
         e.replace_all(vec![alert("a", Condition::GreaterThan, 100.0, false)]);
         let t0 = Instant::now();
-        assert_eq!(e.on_price("X:Y", 101.0, t0).len(), 1);
+        assert_eq!(e.on_price("X:Y", 101.0, t0, 0.0).len(), 1);
         assert_eq!(
-            e.on_price("X:Y", 102.0, t0 + Duration::from_secs(30)).len(),
+            e.on_price("X:Y", 102.0, t0 + Duration::from_secs(30), 0.0)
+                .len(),
             0
         );
-        assert_eq!(e.on_price("X:Y", 102.0, t0 + COOLDOWN).len(), 1);
+        assert_eq!(e.on_price("X:Y", 102.0, t0 + COOLDOWN, 0.0).len(), 1);
         assert_eq!(e.len(), 1);
     }
 
@@ -313,9 +379,12 @@ mod tests {
         let mut e = Engine::default();
         e.replace_all(vec![alert("a", Condition::CrossingUp, 100.0, true)]);
         let t = Instant::now();
-        assert_eq!(e.on_bar("X:Y", tick(60, 99.0, 98.0, 99.0), t).len(), 0);
+        assert_eq!(e.on_bar("X:Y", tick(60, 99.0, 98.0, 99.0), t, 0.0).len(), 0);
         // Spiked to 100.5 and came back to 99.2 before the next update arrived.
-        assert_eq!(e.on_bar("X:Y", tick(60, 100.5, 98.0, 99.2), t).len(), 1);
+        assert_eq!(
+            e.on_bar("X:Y", tick(60, 100.5, 98.0, 99.2), t, 0.0).len(),
+            1
+        );
     }
 
     #[test]
@@ -325,7 +394,7 @@ mod tests {
         e.seed("X:Y", 99.0);
         // First update after start: the bar's earlier high is history, not a new cross.
         assert_eq!(
-            e.on_bar("X:Y", tick(60, 101.0, 98.0, 99.5), Instant::now())
+            e.on_bar("X:Y", tick(60, 101.0, 98.0, 99.5), Instant::now(), 0.0)
                 .len(),
             0
         );
@@ -337,16 +406,81 @@ mod tests {
         e.replace_all(vec![alert("a", Condition::CrossingUp, 100.0, true)]);
         e.seed("X:Y", 99.0);
         assert_eq!(
-            e.on_bar("X:Y", tick(60, 100.2, 99.0, 100.2), Instant::now())
+            e.on_bar("X:Y", tick(60, 100.2, 99.0, 100.2), Instant::now(), 0.0)
                 .len(),
             1
         );
     }
 
     #[test]
+    fn lines_have_a_level_only_where_they_reach() {
+        let seg = Line {
+            t1: 100.0,
+            p1: 10.0,
+            t2: 200.0,
+            p2: 20.0,
+            extend: Extend::None,
+        };
+        assert_eq!(seg.level_at(150.0), Some(15.0));
+        assert_eq!(seg.level_at(250.0), None);
+        assert_eq!(seg.level_at(50.0), None);
+        let ray = Line {
+            extend: Extend::Right,
+            ..seg
+        };
+        assert_eq!(ray.level_at(300.0), Some(30.0));
+        assert_eq!(ray.level_at(50.0), None);
+        let both = Line {
+            extend: Extend::Both,
+            ..seg
+        };
+        assert_eq!(both.level_at(0.0), Some(0.0));
+    }
+
+    #[test]
+    fn a_rising_trend_line_is_crossed_where_it_is_now() {
+        let mut e = Engine::default();
+        let mut a = alert("t", Condition::CrossingDown, 0.0, true);
+        // Support from 100 at t=0 rising to 110 at t=1000, extended right.
+        a.line = Some(Line {
+            t1: 0.0,
+            p1: 100.0,
+            t2: 1000.0,
+            p2: 110.0,
+            extend: Extend::Right,
+        });
+        e.replace_all(vec![a]);
+        let t = Instant::now();
+        e.seed("X:Y", 125.0);
+        // At t=2000 the line is at 120: 121 is still above it…
+        assert_eq!(e.on_price("X:Y", 121.0, t, 2000.0).len(), 0);
+        // …and 119 crosses down through it; the fire reports the line's level then.
+        let fired = e.on_price("X:Y", 119.0, t, 2000.0);
+        assert_eq!(fired.len(), 1);
+        assert!((fired[0].level - 120.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_segment_does_not_fire_past_its_end() {
+        let mut e = Engine::default();
+        let mut a = alert("s", Condition::Crossing, 0.0, true);
+        a.line = Some(Line {
+            t1: 0.0,
+            p1: 100.0,
+            t2: 1000.0,
+            p2: 100.0,
+            extend: Extend::None,
+        });
+        e.replace_all(vec![a]);
+        e.seed("X:Y", 99.0);
+        assert_eq!(e.on_price("X:Y", 101.0, Instant::now(), 5000.0).len(), 0);
+        assert_eq!(e.len(), 1, "still waiting (the line may be edited)");
+    }
+
+    #[test]
     fn other_tickers_do_not_fire() {
         let mut e = Engine::default();
         e.replace_all(vec![alert("a", Condition::GreaterThan, 1.0, true)]);
-        assert_eq!(e.on_price("OTHER:Z", 5.0, Instant::now()).len(), 0);
+        assert_eq!(e.on_price("OTHER:Z", 5.0, Instant::now(), 0.0).len(), 0);
     }
 }

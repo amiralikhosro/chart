@@ -2,20 +2,31 @@ use anyhow::Result;
 use serde::Serialize;
 use sqlx::{PgPool, Row};
 
-use crate::engine::{AlertDef, Condition};
+use crate::engine::{AlertDef, Condition, Line};
 use crate::script::{Bar, History, ScriptAlert};
 
+/// Price and drawing alerts: both are evaluated live on every 1m update.
 const SELECT: &str = "SELECT id::text, user_id, ticker, condition::text AS condition, price, \
-     frequency::text AS frequency, message, webhook_url, webhook_secret \
-     FROM alert WHERE status = 'active' AND kind = 'price'";
+     line::text AS line, frequency::text AS frequency, message, webhook_url, webhook_secret \
+     FROM alert WHERE status = 'active' AND kind IN ('price', 'drawing')";
 
 fn to_def(r: &sqlx::postgres::PgRow) -> Option<AlertDef> {
+    let line: Option<String> = r.get("line");
+    let line = match line {
+        Some(json) => Some(serde_json::from_str::<Line>(&json).ok()?),
+        None => None,
+    };
+    let price: Option<f64> = r.get("price");
+    if line.is_none() && price.is_none() {
+        return None;
+    }
     Some(AlertDef {
         id: r.get("id"),
         user_id: r.get("user_id"),
         ticker: r.get("ticker"),
         condition: Condition::parse(r.get::<&str, _>("condition"))?,
-        level: r.get("price"),
+        level: price.unwrap_or(f64::NAN),
+        line,
         once: r.get::<&str, _>("frequency") == "once",
         message: r.get("message"),
         webhook_url: r.get("webhook_url"),
@@ -60,7 +71,13 @@ pub struct EventMsg {
 
 /// Records a fire. Idempotent across instances: the guarded UPDATE only succeeds while the
 /// alert is still active, so a duplicate evaluation (or a just-paused alert) records nothing.
-pub async fn record_fire(pool: &PgPool, a: &AlertDef, price: f64) -> Result<Option<EventMsg>> {
+/// `level`: the level crossed (a drawing alert's line price at that moment).
+pub async fn record_fire(
+    pool: &PgPool,
+    a: &AlertDef,
+    price: f64,
+    level: f64,
+) -> Result<Option<EventMsg>> {
     let mut tx = pool.begin().await?;
     // The cooldown lives in the predicate too, so two evaluator instances can't both
     // record an every-time alert within the same window.
@@ -87,7 +104,7 @@ pub async fn record_fire(pool: &PgPool, a: &AlertDef, price: f64) -> Result<Opti
     .bind(&a.user_id)
     .bind(&a.ticker)
     .bind(a.condition.as_str())
-    .bind(a.level)
+    .bind(level)
     .bind(price)
     .bind(&a.message)
     .fetch_one(&mut *tx)
@@ -98,7 +115,7 @@ pub async fn record_fire(pool: &PgPool, a: &AlertDef, price: f64) -> Result<Opti
         alert_id: a.id.clone(),
         ticker: a.ticker.clone(),
         condition: Some(a.condition.as_str()),
-        level: Some(a.level),
+        level: Some(level),
         price,
         message: a.message.clone(),
         fired_at: row.get("fired_at"),
@@ -326,4 +343,36 @@ pub async fn prune_events(pool: &PgPool, days: i32) -> Result<u64> {
             .execute(pool)
             .await?;
     Ok(res.rows_affected())
+}
+
+// ---------------------------------------------------------------- push subscriptions
+
+pub async fn push_subscriptions(
+    pool: &PgPool,
+    user_id: &str,
+) -> Result<Vec<crate::push::Subscription>> {
+    let rows = sqlx::query(
+        "SELECT id::text, endpoint, p256dh, auth FROM push_subscription WHERE user_id = $1",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .iter()
+        .map(|r| crate::push::Subscription {
+            id: r.get("id"),
+            endpoint: r.get("endpoint"),
+            p256dh: r.get("p256dh"),
+            auth: r.get("auth"),
+        })
+        .collect())
+}
+
+/// The push service says the subscription no longer exists.
+pub async fn delete_push_subscription(pool: &PgPool, id: &str) -> Result<()> {
+    sqlx::query("DELETE FROM push_subscription WHERE id = $1::uuid")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
 }

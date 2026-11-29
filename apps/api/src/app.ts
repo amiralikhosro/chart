@@ -13,6 +13,8 @@ import type { AlertRepo } from './alerts/repo';
 import type { AlertStream } from './alerts/stream';
 import type { MarketRepo } from './market/repo';
 import { paperRoutes, type PaperDeps } from './routes/paper';
+import { pushRoutes } from './routes/push';
+import type { PushRepo } from './push/repo';
 
 export interface AppDeps {
   webOrigin: string;
@@ -29,6 +31,7 @@ export interface AppDeps {
     checkScript: (source: string, alertIndex: number) => string | null;
   };
   paper?: Omit<PaperDeps, 'webOrigin'>;
+  push?: { repo: PushRepo; getUserId: GetUserId; publicKey: string | null };
   logger?: boolean;
 }
 
@@ -46,5 +49,6 @@ export async function buildApp(deps: AppDeps) {
   if (deps.scripts) scriptRoutes(app, deps.scripts.repo, deps.scripts.getUserId);
   if (deps.alerts) alertRoutes(app, { ...deps.alerts, webOrigin: deps.webOrigin });
   if (deps.paper) paperRoutes(app, { ...deps.paper, webOrigin: deps.webOrigin });
+  if (deps.push) pushRoutes(app, deps.push);
   return app;
 }

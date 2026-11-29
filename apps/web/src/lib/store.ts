@@ -12,6 +12,7 @@ import {
 import {
   DEFAULT_SYNC,
   GRID_SIZE,
+  type AlertLine,
   type ChartRecord,
   type Grid,
   type Interval,
@@ -161,6 +162,8 @@ export interface WorkspaceState {
     price?: number;
     /** From the script editor: alert on one of the script's alert(…) conditions. */
     script?: { name: string; source: string; inputs: number[] };
+    /** From a drawing: alert when price crosses this line. */
+    line?: { line: AlertLine; drawingId: string; label: string };
   } | null;
   setAlertDraft: (draft: WorkspaceState['alertDraft']) => void;
   setLayout: (layout: WorkspaceState['layout']) => void;

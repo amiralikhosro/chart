@@ -23,6 +23,7 @@ reqwest = { version = "0.13", features = ["json"] }
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "macros"] }
 url = "2"
 lang.workspace = true
+web-push = { version = "0.11", default-features = false }
 
 [lints]
 workspace = true

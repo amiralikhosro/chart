@@ -2,7 +2,13 @@
 
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
-import { describeCondition, Interval, type AlertCondition } from '@repo/types';
+import {
+  describeCondition,
+  Interval,
+  lineLevelAt,
+  type AlertCondition,
+  type AlertLine,
+} from '@repo/types';
 import { alertsApi } from '@/lib/alerts-api';
 import { fetchQuotes } from '@/lib/api';
 import { loadEngine } from '@/lib/engine';
@@ -10,13 +16,24 @@ import { symbolOf } from '@/lib/format';
 import { ALERT_TEMPLATES, TEMPLATE_BY_ID, defaults } from '@/lib/indicator-alerts';
 import { useToasts } from '@/lib/toasts';
 
-type Mode = 'price' | 'indicator' | 'script';
+type Mode = 'price' | 'indicator' | 'script' | 'line';
+
+export interface LineDraft {
+  line: AlertLine;
+  drawingId: string;
+  /** e.g. "Trend line". */
+  label: string;
+}
 
 export interface ScriptDraft {
   name: string;
   source: string;
   inputs: number[];
 }
+
+/** A line level for display (null: the line doesn't reach now). */
+const fmtLevel = (v: number | null) =>
+  v === null ? 'not active' : v.toPrecision(v >= 1 ? 8 : 6).replace(/\.?0+$/, '');
 
 const CONDITIONS: AlertCondition[] = [
   'crossing',
@@ -31,6 +48,7 @@ export function AlertDialog({
   initialPrice,
   interval: chartInterval,
   script,
+  line,
   onClose,
 }: {
   ticker: string;
@@ -39,9 +57,11 @@ export function AlertDialog({
   interval: Interval;
   /** Opened from the script editor: alert on one of its alert(…) conditions. */
   script?: ScriptDraft;
+  /** Opened from a drawing: alert when price crosses the drawn line. */
+  line?: LineDraft;
   onClose: () => void;
 }) {
-  const [mode, setMode] = useState<Mode>(script ? 'script' : 'price');
+  const [mode, setMode] = useState<Mode>(line ? 'line' : script ? 'script' : 'price');
   const [interval, setInterval] = useState<Interval>(chartInterval);
   const [templateId, setTemplateId] = useState(ALERT_TEMPLATES[0]!.id);
   const template = TEMPLATE_BY_ID.get(templateId)!;
@@ -96,7 +116,16 @@ export function AlertDialog({
       const common = { ticker, frequency, message, webhookUrl: webhookUrl.trim() || null };
       let summary: string;
       let created;
-      if (mode === 'price') {
+      if (mode === 'line') {
+        created = await alertsApi.create({
+          ...common,
+          kind: 'drawing',
+          condition,
+          line: line!.line,
+          drawingId: line!.drawingId,
+        });
+        summary = `${describeCondition(condition)} the ${line!.label.toLowerCase()}`;
+      } else if (mode === 'price') {
         created = await alertsApi.create({
           ...common,
           kind: 'price',
@@ -130,7 +159,7 @@ export function AlertDialog({
       void qc.invalidateQueries({ queryKey: ['alerts'] });
       useToasts.getState().push({
         title: 'Alert created',
-        body: `${symbolOf(ticker)} ${summary}${mode === 'price' ? '' : ` · ${interval}`}`,
+        body: `${symbolOf(ticker)} ${summary}${mode === 'price' || mode === 'line' ? '' : ` · ${interval}`}`,
         tone: 'info',
       });
       if (created.webhookUrl) setSecret(created.webhookSecret);
@@ -182,22 +211,54 @@ export function AlertDialog({
         ) : (
           <>
             <div role="tablist" aria-label="Alert type" className="mb-3 flex gap-1 text-sm">
-              {(['price', 'indicator', ...(script ? ['script' as const] : [])] as Mode[]).map(
-                (m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    role="tab"
-                    aria-selected={mode === m}
-                    onClick={() => setMode(m)}
-                    className={`flex-1 rounded-md px-2 py-1 capitalize ${mode === m ? 'bg-surface-raised text-fg' : 'text-fg-muted hover:text-fg'}`}
-                  >
-                    {m}
-                  </button>
-                ),
-              )}
+              {(
+                [
+                  ...(line ? ['line' as const] : []),
+                  'price',
+                  'indicator',
+                  ...(script ? ['script' as const] : []),
+                ] as Mode[]
+              ).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  role="tab"
+                  aria-selected={mode === m}
+                  onClick={() => setMode(m)}
+                  className={`flex-1 rounded-md px-2 py-1 capitalize ${mode === m ? 'bg-surface-raised text-fg' : 'text-fg-muted hover:text-fg'}`}
+                >
+                  {m}
+                </button>
+              ))}
             </div>
-            {mode !== 'price' && (
+            {mode === 'line' && line && (
+              <div className="mb-3 grid gap-2">
+                <label className="text-sm">
+                  <span className="mb-1 block text-fg-muted">When price</span>
+                  <select
+                    aria-label="Line condition"
+                    value={condition}
+                    onChange={(e) => setCondition(e.target.value as AlertCondition)}
+                    className={field}
+                  >
+                    {CONDITIONS.map((c) => (
+                      <option key={c} value={c}>
+                        {describeCondition(c)} the {line.label.toLowerCase()}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <p className="text-xs text-fg-muted" data-testid="line-summary">
+                  The level follows the line: {fmtLevel(lineLevelAt(line.line, Date.now() / 1000))}{' '}
+                  now
+                  {line.line.extend === 'none' || line.line.extend === 'left'
+                    ? `, until ${new Date(line.line.t2 * 1000).toLocaleString()} (the line's end)`
+                    : ', and onward as drawn'}
+                  . Checked live on the server, even when this tab is closed.
+                </p>
+              </div>
+            )}
+            {mode !== 'price' && mode !== 'line' && (
               <div className="mb-3 grid grid-cols-[1fr_6rem] gap-2">
                 {mode === 'indicator' ? (
                   <label className="text-sm">

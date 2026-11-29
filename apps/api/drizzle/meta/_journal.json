@@ -50,6 +50,13 @@
       "when": 1795958208593,
       "tag": "0006_script_alerts",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1795977662432,
+      "tag": "0007_drawing_alerts_push",
+      "breakpoints": true
     }
   ]
 }

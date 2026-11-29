@@ -18,7 +18,7 @@ const WebhookUrl = z
   .max(2048)
   .refine((u) => !/[\s]/.test(u), 'Invalid URL');
 
-export const AlertKind = z.enum(['price', 'script']);
+export const AlertKind = z.enum(['price', 'script', 'drawing']);
 export type AlertKind = z.infer<typeof AlertKind>;
 
 const common = {
@@ -51,7 +51,40 @@ export const CreateScriptAlert = z.object({
   alertIndex: z.number().int().min(0).max(15),
 });
 
-export const CreateAlert = z.union([CreateScriptAlert, CreatePriceAlert]);
+/**
+ * A straight line through two (time, price) points, as drawn on the chart. The alert level
+ * at time t is the line's price at t; `extend` says where it continues past its points
+ * (a trend segment is only live between t1 and t2). Points are ordered: t1 < t2.
+ */
+export const AlertLine = z
+  .object({
+    t1: z.number().int(),
+    p1: z.number().finite().positive(),
+    t2: z.number().int(),
+    p2: z.number().finite().positive(),
+    extend: z.enum(['none', 'left', 'right', 'both']),
+  })
+  .refine((l) => l.t1 < l.t2, 'The line needs two points in time order');
+export type AlertLine = z.infer<typeof AlertLine>;
+
+/** Price at time `t` on the line, or null where the line doesn't reach. */
+export function lineLevelAt(l: AlertLine, t: number): number | null {
+  if (t < l.t1 && l.extend !== 'left' && l.extend !== 'both') return null;
+  if (t > l.t2 && l.extend !== 'right' && l.extend !== 'both') return null;
+  return l.p1 + ((l.p2 - l.p1) * (t - l.t1)) / (l.t2 - l.t1);
+}
+
+/** Trend line, ray or extended line alert: price crossing a drawn line (live, wick-aware). */
+export const CreateDrawingAlert = z.object({
+  kind: z.literal('drawing'),
+  ...common,
+  condition: AlertCondition,
+  line: AlertLine,
+  /** The chart drawing it came from (to show the alert on it). */
+  drawingId: z.string().max(64).nullable().default(null),
+});
+
+export const CreateAlert = z.union([CreateScriptAlert, CreateDrawingAlert, CreatePriceAlert]);
 export type CreateAlert = z.infer<typeof CreateAlert>;
 
 export const UpdateAlert = z
@@ -76,6 +109,18 @@ export const Alert = z.object({
   interval: Interval.nullable(),
   scriptName: z.string().nullable(),
   alertIndex: z.number().int().nullable(),
+  /** Drawing alerts only. */
+  line: z
+    .object({
+      t1: z.number(),
+      p1: z.number(),
+      t2: z.number(),
+      p2: z.number(),
+      extend: z.enum(['none', 'left', 'right', 'both']),
+    })
+    .nullable()
+    .default(null),
+  drawingId: z.string().nullable().default(null),
   frequency: AlertFrequency,
   message: z.string(),
   webhookUrl: z.string().nullable(),

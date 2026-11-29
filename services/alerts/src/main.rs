@@ -2,6 +2,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use alerts::engine::{BarTick, Engine, Fire};
+use alerts::push::{self, Outcome, Pusher};
 use alerts::script::{self, ScriptAlert, Scripts};
 use alerts::webhook::Webhooks;
 use alerts::{db, engine};
@@ -33,6 +34,12 @@ struct Ohlc {
     volume: f64,
 }
 
+fn unix_now() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64())
+}
+
 /// Bars of history a script alert runs over (indicator warm-up).
 const SCRIPT_HISTORY: i64 = 500;
 
@@ -42,6 +49,8 @@ struct Ctx {
     webhooks: Webhooks,
     engine: Mutex<Engine>,
     scripts: Mutex<Scripts>,
+    /// None when no VAPID key is configured (push disabled).
+    pusher: Option<Pusher>,
 }
 
 fn flag(key: &str) -> bool {
@@ -69,8 +78,12 @@ async fn main() -> Result<()> {
         ),
         engine: Mutex::new(Engine::default()),
         scripts: Mutex::new(Scripts::default()),
+        pusher: Pusher::from_env(),
         pool,
     });
+    if ctx.pusher.is_none() {
+        tracing::info!("VAPID_PRIVATE_KEY not set: Web Push disabled");
+    }
 
     // Subscribe to changes before the initial load so nothing slips between them.
     let listener = listen(&database_url).await?;
@@ -207,7 +220,7 @@ async fn price_loop(ctx: &Arc<Ctx>, client: &redis::Client) -> redis::RedisResul
             .engine
             .lock()
             .await
-            .on_bar(&bar.ticker, tick, Instant::now());
+            .on_bar(&bar.ticker, tick, Instant::now(), unix_now());
         for fire in fires {
             tokio::spawn(deliver(ctx.clone(), fire));
         }
@@ -217,7 +230,7 @@ async fn price_loop(ctx: &Arc<Ctx>, client: &redis::Client) -> redis::RedisResul
 
 async fn deliver(ctx: Arc<Ctx>, fire: Fire) {
     let a = &fire.alert;
-    let event = match db::record_fire(&ctx.pool, a, fire.price).await {
+    let event = match db::record_fire(&ctx.pool, a, fire.price, fire.level).await {
         Ok(Some(e)) => e,
         Ok(None) => return, // no longer active (paused/edited/another instance won)
         Err(e) => {
@@ -296,6 +309,7 @@ async fn notify(
     if let Err(e) = published {
         tracing::warn!(error = %e, "publish failed");
     }
+    send_pushes(ctx, user_id, event).await;
     if let Some(url) = webhook_url {
         let status = match ctx.webhooks.deliver(url, secret, &body).await {
             Ok(code) => i16::try_from(code).unwrap_or(0),
@@ -306,6 +320,41 @@ async fn notify(
         };
         if let Err(e) = db::set_webhook_status(&ctx.pool, &event.id, status).await {
             tracing::warn!(error = %e, "webhook status not recorded");
+        }
+    }
+}
+
+/// Web Push to every browser the user enabled notifications in; dead subscriptions go.
+async fn send_pushes(ctx: &Ctx, user_id: &str, event: &db::EventMsg) {
+    let Some(pusher) = &ctx.pusher else { return };
+    let subs = match db::push_subscriptions(&ctx.pool, user_id).await {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::warn!(error = %e, "push subscriptions not loaded");
+            return;
+        }
+    };
+    let payload = push::payload(
+        &event.alert_id,
+        &event.ticker,
+        event.condition,
+        event.level,
+        event.price,
+        &event.message,
+    );
+    for sub in subs {
+        match pusher.send(&sub, &payload).await {
+            Ok(Outcome::Delivered) => tracing::debug!(alert = %event.alert_id, "push delivered"),
+            Ok(Outcome::Gone) => {
+                tracing::info!(subscription = %sub.id, "push subscription expired; removing");
+                if let Err(e) = db::delete_push_subscription(&ctx.pool, &sub.id).await {
+                    tracing::warn!(error = %e, "expired subscription not removed");
+                }
+            }
+            Ok(Outcome::Failed(status)) => {
+                tracing::warn!(status, subscription = %sub.id, "push refused");
+            }
+            Err(e) => tracing::warn!(error = %e, subscription = %sub.id, "push failed"),
         }
     }
 }

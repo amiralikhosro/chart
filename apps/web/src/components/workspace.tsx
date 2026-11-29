@@ -199,6 +199,7 @@ export function Workspace() {
           initialPrice={alertDraft.price}
           interval={interval}
           {...(alertDraft.script ? { script: alertDraft.script } : {})}
+          {...(alertDraft.line ? { line: alertDraft.line } : {})}
           onClose={() => setAlertDraft(null)}
         />
       )}
