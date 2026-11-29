@@ -17,7 +17,8 @@ import { PERIOD_SQL, screenerSql } from './screener';
 import { barsSql } from './sql';
 
 export interface MarketRepo {
-  searchSymbols(q: string, limit: number): Promise<SymbolInfo[]>;
+  /** Tracked symbols first, then by ticker; `exchange` narrows to one venue. */
+  searchSymbols(q: string, limit: number, exchange?: string): Promise<SymbolInfo[]>;
   bars(query: BarsQuery, nowSeconds: number): Promise<BarsResponse | null>;
   quotes(tickers: string[]): Promise<Quote[]>;
   screener(query: ScreenerQuery): Promise<ScreenerResponse>;
@@ -55,13 +56,15 @@ type BarRow = Record<keyof Bar, string | number>;
 
 export function createMarketRepo(sql: Sql, depthSource = createDepthSource()): MarketRepo {
   return {
-    async searchSymbols(q, limit) {
+    async searchSymbols(q, limit, exchange) {
       const pattern = `%${q.replace(/[%_\\]/g, '\\$&')}%`;
       const rows = await sql<SymbolRow[]>`
         SELECT id, ticker, name, exchange, asset_class, timezone, price_precision
         FROM market.symbols
-        WHERE ticker ILIKE ${pattern} OR name ILIKE ${pattern}
-        ORDER BY (split_part(ticker, ':', 2) ILIKE ${`${q}%`}) DESC, ticker
+        WHERE (ticker ILIKE ${pattern} OR name ILIKE ${pattern})
+          AND (${exchange ?? null}::text IS NULL OR exchange = ${exchange ?? null})
+        ORDER BY (split_part(ticker, ':', 2) ILIKE ${`${q}%`}) DESC,
+                 (tier IS NOT NULL) DESC, volume_rank NULLS LAST, ticker
         LIMIT ${limit}`;
       return rows.map(toInfo);
     },

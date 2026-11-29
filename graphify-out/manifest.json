@@ -324,9 +324,9 @@
     "semantic_hash": ""
   },
   "apps/web/e2e/workspace.spec.ts": {
-    "mtime": 1795974879.4645026,
-    "seen": 1795974990.629418,
-    "ast_hash": "d569f07747dfe02e3e1e78d6499962ed",
+    "mtime": 1795975631.9145362,
+    "seen": 1795975666.3346844,
+    "ast_hash": "994b13b0bae5139e1e6d7d0cfa940fc7",
     "semantic_hash": ""
   },
   "apps/web/next.config.ts": {
@@ -660,9 +660,9 @@
     "semantic_hash": ""
   },
   "apps/web/src/lib/editor/chartscript.ts": {
-    "mtime": 1795950612.9508936,
-    "seen": 1795974768.998026,
-    "ast_hash": "ca993263de2b6d1c19a3d131a0e3057f",
+    "mtime": 1795975470.2376533,
+    "seen": 1795975666.3347318,
+    "ast_hash": "787b8bcf2e4b23c3ebffed5ba7bf0482",
     "semantic_hash": ""
   },
   "apps/web/src/lib/engine.ts": {
@@ -774,15 +774,15 @@
     "semantic_hash": ""
   },
   "apps/web/src/lib/script-library.test.ts": {
-    "mtime": 1795950414.9149706,
-    "seen": 1795974768.99805,
-    "ast_hash": "50e17d83d0728135901ef4c9deef0466",
+    "mtime": 1795975484.7403624,
+    "seen": 1795975666.3347476,
+    "ast_hash": "d180cf3bfa5ab920eb16045b50b7b9c6",
     "semantic_hash": ""
   },
   "apps/web/src/lib/script-library.ts": {
-    "mtime": 1795958076.7155914,
-    "seen": 1795974768.9980514,
-    "ast_hash": "4a76331cdbd95ed8b3b14ae9e58ec92f",
+    "mtime": 1795975464.660121,
+    "seen": 1795975666.3347487,
+    "ast_hash": "16e55cb3256b67767df1f2b72ecf7be2",
     "semantic_hash": ""
   },
   "apps/web/src/lib/script-results.ts": {
@@ -798,9 +798,9 @@
     "semantic_hash": ""
   },
   "apps/web/src/lib/scripts.ts": {
-    "mtime": 1795950414.93597,
-    "seen": 1795974768.998055,
-    "ast_hash": "47d7758d89bdb4be694b795e6c96cd5b",
+    "mtime": 1795975402.5993354,
+    "seen": 1795975666.334751,
+    "ast_hash": "480b75cb9fc232ec2a16c5bb4f2f8392",
     "semantic_hash": ""
   },
   "apps/web/src/lib/store.test.ts": {
@@ -876,9 +876,9 @@
     "semantic_hash": ""
   },
   "apps/web/src/lib/use-studies.ts": {
-    "mtime": 1795950948.1448479,
-    "seen": 1795974768.9980712,
-    "ast_hash": "c962e680c5f6097d059b43f8b4173f75",
+    "mtime": 1795975544.4114692,
+    "seen": 1795975666.3347616,
+    "ast_hash": "f877a531738bcf3fed1e957cb92af29e",
     "semantic_hash": ""
   },
   "apps/web/src/lib/use-symbol.ts": {
@@ -1002,9 +1002,9 @@
     "semantic_hash": ""
   },
   "crates/engine-wasm/src/lib.rs": {
-    "mtime": 1795958147.6161568,
-    "seen": 1795974768.998098,
-    "ast_hash": "d9b1791cb519be5e34b4d3a986084cbc",
+    "mtime": 1795975300.3800206,
+    "seen": 1795975666.3347788,
+    "ast_hash": "b0345ebe7ef2d36777355e95ca0aeccb",
     "semantic_hash": ""
   },
   "crates/lang/Cargo.toml": {
@@ -1020,15 +1020,15 @@
     "semantic_hash": ""
   },
   "crates/lang/src/builtins.rs": {
-    "mtime": 1795958125.5425754,
-    "seen": 1795974768.9981015,
-    "ast_hash": "6daf92d3ba3e73f34217c62fd9078d28",
+    "mtime": 1795975188.4446852,
+    "seen": 1795975666.3347814,
+    "ast_hash": "68f80e94ab4363c01e914af9b624c9ee",
     "semantic_hash": ""
   },
   "crates/lang/src/compile.rs": {
-    "mtime": 1795958136.3753576,
-    "seen": 1795974768.9981048,
-    "ast_hash": "19f20aec37ff4f95091f473d42a70ed9",
+    "mtime": 1795975286.93233,
+    "seen": 1795975666.3347824,
+    "ast_hash": "9646692fb8515fffb1144ce5509b39ec",
     "semantic_hash": ""
   },
   "crates/lang/src/lexer.rs": {
@@ -1038,9 +1038,9 @@
     "semantic_hash": ""
   },
   "crates/lang/src/lib.rs": {
-    "mtime": 1795950188.0705538,
-    "seen": 1795974768.9981089,
-    "ast_hash": "e663d6b8cac2346734e88e4e3e97ab55",
+    "mtime": 1795975238.9440124,
+    "seen": 1795975666.334784,
+    "ast_hash": "b152c0a74e5d9065cb53cd5aec9379bf",
     "semantic_hash": ""
   },
   "crates/lang/src/parser.rs": {
@@ -1062,21 +1062,21 @@
     "semantic_hash": ""
   },
   "crates/lang/src/ta.rs": {
-    "mtime": 1795950201.1491816,
-    "seen": 1795974768.998114,
-    "ast_hash": "d1eebefea19cbc4af098f2be163f11ee",
+    "mtime": 1795975238.944067,
+    "seen": 1795975666.3347871,
+    "ast_hash": "9b0c2b51eeebab7727306aaf3bf83722",
     "semantic_hash": ""
   },
   "crates/lang/src/vm.rs": {
-    "mtime": 1795958125.5439115,
-    "seen": 1795974768.9981153,
-    "ast_hash": "cda070d3baaa455d36d95d74b69a0e04",
+    "mtime": 1795975286.9423296,
+    "seen": 1795975666.334788,
+    "ast_hash": "c447baeb7d5e11bb0a478301d605945c",
     "semantic_hash": ""
   },
   "crates/lang/tests/scripts.rs": {
-    "mtime": 1795958141.4237633,
-    "seen": 1795974768.9981165,
-    "ast_hash": "5e8cc016d7a9cd087dd132178bdaeeff",
+    "mtime": 1795975291.5235364,
+    "seen": 1795975666.3347888,
+    "ast_hash": "b815a86eb8835eef99be7ecfbf58b732",
     "semantic_hash": ""
   },
   "eslint.config.js": {
@@ -1122,9 +1122,9 @@
     "semantic_hash": ""
   },
   "packages/chart-core/src/drawings/lwc-layer.ts": {
-    "mtime": 1795974671.2094572,
-    "seen": 1795974768.9981265,
-    "ast_hash": "865b12bb831b266cc3c0d1daf43aac27",
+    "mtime": 1795975340.615165,
+    "seen": 1795975666.3347995,
+    "ast_hash": "909b154b5036dd642b4a6e3eacce1633",
     "semantic_hash": ""
   },
   "packages/chart-core/src/drawings/model.ts": {
@@ -1140,9 +1140,9 @@
     "semantic_hash": ""
   },
   "packages/chart-core/src/drawings/time-map.ts": {
-    "mtime": 1795946167.2654223,
-    "seen": 1795974768.99813,
-    "ast_hash": "8feeb01b1cb7f8e2c4329db6e3d98346",
+    "mtime": 1795975363.0864367,
+    "seen": 1795975666.334802,
+    "ast_hash": "5b7400b8b3904917a16487585f102a1e",
     "semantic_hash": ""
   },
   "packages/chart-core/src/drawings/tools-more.ts": {
@@ -1164,15 +1164,15 @@
     "semantic_hash": ""
   },
   "packages/chart-core/src/index.ts": {
-    "mtime": 1795959540.0486617,
-    "seen": 1795974768.998135,
-    "ast_hash": "4c7ebecb47c00a32d181574cefb6da77",
+    "mtime": 1795975381.3022096,
+    "seen": 1795975666.334805,
+    "ast_hash": "2ec876e7850192a108f97379827aba4d",
     "semantic_hash": ""
   },
   "packages/chart-core/src/lwc-adapter.ts": {
-    "mtime": 1795974680.0580678,
-    "seen": 1795974768.9981363,
-    "ast_hash": "fab67145878b4a3e5fe9899b1075aba9",
+    "mtime": 1795975583.666378,
+    "seen": 1795975666.3348057,
+    "ast_hash": "8a2fa164cc6af7858f03739ec16806ff",
     "semantic_hash": ""
   },
   "packages/chart-core/src/profile-layer.ts": {
@@ -1194,9 +1194,9 @@
     "semantic_hash": ""
   },
   "packages/chart-core/src/types.ts": {
-    "mtime": 1795974680.0578308,
-    "seen": 1795974768.9981413,
-    "ast_hash": "9943b803d6b6c732affe2596b734d045",
+    "mtime": 1795975340.6149926,
+    "seen": 1795975666.3348114,
+    "ast_hash": "e8f93c35e9c8c4233cc6a0d9ba93b776",
     "semantic_hash": ""
   },
   "packages/chart-core/tsconfig.json": {
@@ -3114,9 +3114,9 @@
     "semantic_hash": ""
   },
   "CLAUDE.md": {
-    "mtime": 1795974985.6663723,
-    "seen": 1795974990.6298554,
-    "ast_hash": "f03ecf4b2b8de3b09535cb191a591d98",
+    "mtime": 1795975484.1426313,
+    "seen": 1795975666.3350804,
+    "ast_hash": "a93b85200e85f83e62e4c5d01177f8cf",
     "semantic_hash": ""
   },
   "README.md": {
@@ -3132,9 +3132,9 @@
     "semantic_hash": ""
   },
   "docs/AUDIT.md": {
-    "mtime": 1795974985.638373,
-    "seen": 1795974990.6298583,
-    "ast_hash": "65f55b64c121c4ad5fcac99a836674f4",
+    "mtime": 1795975660.8708296,
+    "seen": 1795975666.3350835,
+    "ast_hash": "1f33f7cdd5f55c04cfc585f96cb7c19b",
     "semantic_hash": ""
   },
   "docs/PLAN.md": {
@@ -3156,9 +3156,9 @@
     "semantic_hash": ""
   },
   "docs/script-language.md": {
-    "mtime": 1795958654.9262156,
-    "seen": 1795974768.9985132,
-    "ast_hash": "66c850813f01f729e6104b53795e82ba",
+    "mtime": 1795975484.35837,
+    "seen": 1795975666.3350868,
+    "ast_hash": "192ceaa351480d4ff916f0cbf65c9005",
     "semantic_hash": ""
   },
   "apps/api/drizzle/0000_auth.sql": {
@@ -3231,6 +3231,12 @@
     "mtime": 1795974812.915247,
     "seen": 1795974990.6294434,
     "ast_hash": "97ca0f57b09b02bddb12f4ae9e7038a8",
+    "semantic_hash": ""
+  },
+  "packages/chart-core/src/script-drawings-layer.ts": {
+    "mtime": 1795975612.512381,
+    "seen": 1795975666.3348083,
+    "ast_hash": "98294d5330109fc24da770557f24874f",
     "semantic_hash": ""
   },
   "pnpm-lock.yaml": {

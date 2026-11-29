@@ -104,6 +104,16 @@ describe('market routes', () => {
     expect((await down.inject('/v1/depth?ticker=LBANK:BTCUSDT')).statusCode).toBe(502);
   });
 
+  it('passes the exchange filter to symbol search and validates it', async () => {
+    const r = repo();
+    const a = await app(r);
+    expect((await a.inject('/v1/symbols?q=btc&exchange=OKX')).statusCode).toBe(200);
+    expect(r.searchSymbols).toHaveBeenCalledWith('btc', 20, 'OKX');
+    expect((await a.inject('/v1/symbols?q=btc')).statusCode).toBe(200);
+    expect(r.searchSymbols).toHaveBeenLastCalledWith('btc', 20, undefined);
+    expect((await a.inject('/v1/symbols?exchange=okx;drop')).statusCode).toBe(400);
+  });
+
   it('validates overview tickers and 404s unknown ones', async () => {
     const a = await app(repo());
     expect((await a.inject('/v1/symbols/BINANCE%3ABTCUSDT/overview')).statusCode).toBe(404);

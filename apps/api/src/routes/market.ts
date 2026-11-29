@@ -11,6 +11,11 @@ const TickerParam = z
 const SymbolsQuery = z.object({
   q: z.string().trim().max(32).default(''),
   limit: z.coerce.number().int().min(1).max(50).default(20),
+  /** Only this exchange (e.g. `OKX`). */
+  exchange: z
+    .string()
+    .regex(/^[A-Z0-9_]{2,20}$/)
+    .optional(),
 });
 
 const QuotesQuery = z.object({
@@ -40,7 +45,8 @@ export function marketRoutes(
     const parsed = SymbolsQuery.safeParse(req.query);
     if (!parsed.success) return reply.code(400).send(badRequest(parsed.error));
     reply.header('cache-control', 'public, max-age=60');
-    return { symbols: await repo.searchSymbols(parsed.data.q, parsed.data.limit) };
+    const { q, limit, exchange } = parsed.data;
+    return { symbols: await repo.searchSymbols(q, limit, exchange) };
   });
 
   app.get('/v1/bars', async (req, reply) => {

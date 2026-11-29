@@ -22,12 +22,12 @@ export function fetchBars({ ticker, interval, to, limit = 1000, signal }: FetchB
   return get(`/v1/bars?${q}`, BarsResponse, signal);
 }
 
-export function searchSymbols(q: string, signal?: AbortSignal) {
-  return get(
-    `/v1/symbols?${new URLSearchParams({ q })}`,
-    z.object({ symbols: z.array(SymbolInfo) }),
-    signal,
-  ).then((r) => r.symbols);
+export function searchSymbols(q: string, signal?: AbortSignal, exchange?: string, limit = 20) {
+  const params = new URLSearchParams({ q, limit: String(limit) });
+  if (exchange) params.set('exchange', exchange);
+  return get(`/v1/symbols?${params}`, z.object({ symbols: z.array(SymbolInfo) }), signal).then(
+    (r) => r.symbols,
+  );
 }
 
 export function fetchQuotes(tickers: string[], signal?: AbortSignal) {

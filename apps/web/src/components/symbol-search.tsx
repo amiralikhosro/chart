@@ -3,6 +3,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useId, useRef, useState } from 'react';
 import { searchSymbols } from '@/lib/api';
+import { fetchExchanges } from '@/lib/markets-api';
 import { symbolOf } from '@/lib/format';
 import { useWorkspace } from '@/lib/store';
 
@@ -10,6 +11,14 @@ export function SymbolSearch() {
   const { searchOpen, searchMode, setSearchOpen, setTicker, addCompare, addToWatchlist } =
     useWorkspace();
   const [q, setQ] = useState('');
+  // Provider filter; '' = every exchange.
+  const [exchange, setExchange] = useState('');
+  const exchanges = useQuery({
+    queryKey: ['exchanges'],
+    queryFn: ({ signal }) => fetchExchanges(signal),
+    enabled: searchOpen,
+    staleTime: 300_000,
+  });
   const [active, setActive] = useState(0);
   // Enter pressed before results for the current query arrived: pick the top hit when they do.
   const [pendingEnter, setPendingEnter] = useState(false);
@@ -17,8 +26,8 @@ export function SymbolSearch() {
   const listId = useId();
 
   const results = useQuery({
-    queryKey: ['symbols', q],
-    queryFn: ({ signal }) => searchSymbols(q, signal),
+    queryKey: ['symbols', q, exchange],
+    queryFn: ({ signal }) => searchSymbols(q, signal, exchange || undefined, 30),
     enabled: searchOpen,
     placeholderData: (prev) => prev,
   });
@@ -101,6 +110,32 @@ export function SymbolSearch() {
           aria-activedescendant={items[active] ? `${listId}-${active}` : undefined}
           className="w-full border-b border-border bg-transparent px-4 py-3 text-base outline-none placeholder:text-fg-muted"
         />
+        <div
+          role="tablist"
+          aria-label="Provider"
+          className="flex gap-1 overflow-x-auto border-b border-border px-3 py-1.5"
+        >
+          {[{ id: '', symbols: 0 }, ...(exchanges.data ?? [])].map((x) => (
+            <button
+              key={x.id || 'all'}
+              type="button"
+              role="tab"
+              aria-selected={exchange === x.id}
+              onClick={() => {
+                setExchange(x.id);
+                setActive(0);
+                inputRef.current?.focus();
+              }}
+              className={`shrink-0 rounded-full border px-2.5 py-0.5 text-xs ${
+                exchange === x.id
+                  ? 'border-accent bg-accent/15 text-fg'
+                  : 'border-border text-fg-muted hover:text-fg'
+              }`}
+            >
+              {x.id ? `${x.id} · ${x.symbols}` : 'All providers'}
+            </button>
+          ))}
+        </div>
         <ul id={listId} role="listbox" className="max-h-[50vh] overflow-y-auto py-1">
           {items.map((s, i) => (
             <li
@@ -116,11 +151,13 @@ export function SymbolSearch() {
             >
               <span className="w-28 font-mono font-semibold">{symbolOf(s.ticker)}</span>
               <span className="flex-1 truncate text-fg-muted">{s.name}</span>
-              <span className="text-xs text-fg-muted">{s.exchange}</span>
+              <span className="rounded bg-surface-raised px-1.5 py-0.5 text-[10px] font-medium text-fg-muted">
+                {s.exchange}
+              </span>
               <button
                 type="button"
                 className="rounded px-1.5 text-fg-muted hover:bg-bg hover:text-fg"
-                aria-label={`Add ${symbolOf(s.ticker)} to watchlist`}
+                aria-label={`Add ${symbolOf(s.ticker)} on ${s.exchange} to watchlist`}
                 onClick={(e) => {
                   e.stopPropagation();
                   addToWatchlist(s.ticker);

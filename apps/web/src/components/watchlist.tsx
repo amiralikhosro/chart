@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import type { Quote } from '@repo/types';
 import { fetchQuotes } from '@/lib/api';
-import { formatPct, formatPrice, symbolOf } from '@/lib/format';
+import { exchangeOf, formatPct, formatPrice, symbolOf } from '@/lib/format';
 import { getRealtime } from '@/lib/realtime-client';
 import { useWorkspace } from '@/lib/store';
 import { useToasts } from '@/lib/toasts';
@@ -77,7 +77,12 @@ export function Watchlist() {
                   t === ticker ? 'bg-surface-raised' : ''
                 }`}
               >
-                <span className="truncate font-medium">{symbolOf(t)}</span>
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="shrink-0 font-medium">{symbolOf(t)}</span>
+                  <span className="min-w-0 truncate rounded bg-bg px-1 text-[9px] font-medium uppercase text-fg-muted">
+                    {exchangeOf(t)}
+                  </span>
+                </span>
                 <span className="w-24 text-right font-mono tabular-nums" data-testid={`last-${t}`}>
                   {q ? formatPrice(q.price, q.price < 1 ? 4 : 2) : '—'}
                 </span>
@@ -88,7 +93,7 @@ export function Watchlist() {
               <button
                 type="button"
                 onClick={() => removeFromWatchlist(t)}
-                aria-label={`Remove ${symbolOf(t)}`}
+                aria-label={`Remove ${symbolOf(t)} on ${exchangeOf(t)}`}
                 className="absolute right-1 top-1/2 hidden -translate-y-1/2 rounded bg-surface-raised px-1.5 text-fg-muted hover:text-down group-hover:block"
               >
                 ×

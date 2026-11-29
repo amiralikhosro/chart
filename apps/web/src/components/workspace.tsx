@@ -7,6 +7,7 @@ import { Button } from '@repo/ui';
 import type { ToolId } from '@repo/chart-core';
 import type { Interval } from '@repo/types';
 import { exchangeOf, symbolOf } from '@/lib/format';
+import { ProviderSwitcher } from './provider-switcher';
 import { useWorkspace } from '@/lib/store';
 import { useLayoutSync } from '@/lib/use-layout-sync';
 import { layoutSync } from '@/lib/layout-sync';
@@ -94,17 +95,15 @@ export function Workspace() {
         <button
           type="button"
           onClick={() => setSearchOpen(true)}
-          className="mr-2 flex items-center gap-2 rounded-md px-2 py-1 font-mono text-sm font-semibold hover:bg-surface-raised"
+          className="flex items-center gap-2 rounded-md px-2 py-1 font-mono text-sm font-semibold hover:bg-surface-raised"
           aria-label={`Symbol ${symbolOf(ticker)} on ${exchangeOf(ticker)}, change symbol`}
         >
           {symbolOf(ticker)}
-          <span className="font-sans text-[10px] font-normal text-fg-muted">
-            {exchangeOf(ticker)}
-          </span>
           <kbd className="rounded border border-border px-1 font-sans text-[10px] font-normal text-fg-muted">
             ⌘K
           </kbd>
         </button>
+        <ProviderSwitcher />
         <div role="group" aria-label="Interval" className="flex">
           {INTERVALS.map((i) => (
             <Button

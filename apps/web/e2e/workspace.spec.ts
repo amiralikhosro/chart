@@ -23,6 +23,15 @@ function makeBars(count: number, step: number, end = END) {
 
 const SYMBOLS = [
   {
+    id: 3,
+    ticker: 'OKX:BTCUSDT',
+    name: 'BTC / USDT',
+    exchange: 'OKX',
+    assetClass: 'crypto',
+    timezone: 'UTC',
+    pricePrecision: 2,
+  },
+  {
     id: 1,
     ticker: 'BINANCE:BTCUSDT',
     name: 'BTC / USDT',
@@ -90,14 +99,33 @@ async function mockBackend(page: Page, opts: { session?: object | null } = {}) {
     r.fulfill({ json: { status: 'ok', checks: { db: 'ok', redis: 'ok' } } }),
   );
   await page.route('**/v1/symbols**', (r) => {
-    const q = new URL(r.request().url()).searchParams.get('q') ?? '';
-    r.fulfill({ json: { symbols: SYMBOLS.filter((s) => s.ticker.includes(q.toUpperCase())) } });
+    const params = new URL(r.request().url()).searchParams;
+    const q = params.get('q') ?? '';
+    const ex = params.get('exchange');
+    r.fulfill({
+      json: {
+        symbols: SYMBOLS.filter(
+          (s) => s.ticker.includes(q.toUpperCase()) && (!ex || s.exchange === ex),
+        ),
+      },
+    });
   });
+  await page.route('**/v1/exchanges', (r) =>
+    r.fulfill({
+      json: {
+        exchanges: [
+          { id: 'BINANCE', symbols: 2 },
+          { id: 'OKX', symbols: 1 },
+        ],
+      },
+    }),
+  );
   await page.route('**/v1/quotes**', (r) =>
     r.fulfill({
       json: {
         quotes: [
           { ticker: 'BINANCE:BTCUSDT', price: 100, dayOpen: 99, changePct: 1.01, time: END },
+          { ticker: 'OKX:BTCUSDT', price: 100.5, dayOpen: 101, changePct: -0.5, time: END },
         ],
       },
     }),
@@ -220,6 +248,45 @@ test('deep link: /?symbol= opens that symbol, then leaves a clean URL; nav reach
   await nav.getByRole('link', { name: 'Screener' }).click();
   await expect(page.getByRole('heading', { name: 'Crypto screener' })).toBeVisible();
   await expect(page.getByText('No pairs match these filters.')).toBeVisible();
+});
+
+test('providers: search by exchange, switch the chart to the same pair elsewhere', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  await mockBackend(page);
+  await page.goto('/');
+  await expect(page.getByTestId('legend')).toContainText('BTCUSDT · 1h');
+
+  // Header switcher: BTCUSDT is listed on two providers, with live prices.
+  await page.getByRole('button', { name: 'Provider BINANCE, 1 more' }).click();
+  const menu = page.getByRole('menu', { name: 'BTCUSDT providers' });
+  await expect(menu.getByRole('menuitemradio', { name: /BINANCE/ })).toHaveAttribute(
+    'aria-checked',
+    'true',
+  );
+  await expect(menu.getByRole('menuitemradio', { name: /OKX/ })).toContainText('100.50');
+  await menu.getByRole('menuitemradio', { name: /OKX/ }).click();
+  await expect(page.getByTestId('legend')).toContainText('OKX');
+  await expect(page.getByRole('button', { name: 'Provider OKX, 1 more' })).toBeVisible();
+
+  // Search: provider tabs narrow the results; every row shows its exchange.
+  await page.getByRole('button', { name: /change symbol/ }).click();
+  await page.getByRole('combobox', { name: 'Search symbol' }).fill('BTC');
+  const options = page.getByRole('dialog', { name: 'Symbol search' }).getByRole('option');
+  await expect(options).toHaveCount(2);
+  await page.getByRole('tab', { name: 'OKX · 1' }).click();
+  await expect(options).toHaveCount(1);
+  await expect(options.first()).toContainText('OKX');
+  await page.getByRole('tab', { name: 'All providers' }).click();
+  await expect(options).toHaveCount(2);
+  await page.getByRole('button', { name: 'Add BTCUSDT on OKX to watchlist' }).click();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: /^BTCUSDT OKX 100\.50/ })).toBeVisible();
+
+  expect(errors).toEqual([]);
 });
 
 test('drawing tools: create, style, drag, delete; drawings follow the symbol across intervals', async ({
