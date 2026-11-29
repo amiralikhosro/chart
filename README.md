@@ -31,7 +31,7 @@ pnpm dev                      # web :3000, api :4000
 - Accounts (email + password) with saved layouts: autosave, multiple layouts, conflict-safe across tabs/devices; the local workspace is imported on first sign-in
 - Multi-chart layouts (1, 2 side-by-side/stacked, 4) with per-chart symbol/interval/type/indicators and optional sync of symbol, interval, crosshair and time
 - Analysis: compare up to 3 symbols (percent scale), visible-range volume profile (Rust/WASM: value area + POC), bar replay (pick a bar, play/step/speed), Alt+key drawing shortcuts (T trend, H horizontal, J h-ray, V vertical, C cross, F fib, R rectangle, P channel, L/S positions)
-- ChartScript: our own loop-free indicator/strategy language (docs/script-language.md) with an in-app editor (live diagnostics, autocomplete), 28 classic indicators + 3 strategies in the built-in library, save to your account, publish to the community library
+- ChartScript: our own loop-free indicator/strategy language (docs/script-language.md) with an in-app editor (live diagnostics, autocomplete), 46 classic indicators + 5 strategies in the built-in library, save to your account, publish to the community library
 - Strategy tester: entries/exits on the chart, metrics (net profit, win rate, profit factor, max drawdown, buy & hold), equity curve, trade list
 - Server-side price alerts (cross / cross up / cross down / above / below; once or every time), live in-app toasts + desktop notifications, HMAC-signed webhooks with SSRF protection; alert levels drawn on the chart
 - Indicator settings (edit parameters, multiple instances of the same indicator)

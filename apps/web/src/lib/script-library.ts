@@ -511,6 +511,286 @@ if flipUp {
 plot(trend == 1 ? lower : upper, "Trail", color: trend == 1 ? #30a46c : #e5484d)
 `,
   ),
+
+  // ------------------------------------------------------------------ more classics
+  s(
+    'wma',
+    'Moving Average (weighted)',
+    'Trend',
+    `
+indicator "WMA" (overlay: true)
+let len = input.int("Length", 20, min: 1)
+plot(ta.wma(close, len), "WMA", color: #f0b429)
+`,
+  ),
+  s(
+    'smma',
+    'Smoothed Moving Average',
+    'Trend',
+    `
+indicator "SMMA" (overlay: true)
+let len = input.int("Length", 20, min: 1)
+plot(ta.rma(close, len), "SMMA", color: #14b8a6)
+`,
+  ),
+  s(
+    'zlema',
+    'Zero-Lag EMA',
+    'Trend',
+    `
+indicator "ZLEMA" (overlay: true)
+let len = input.int("Length", 20, min: 2)
+// De-lag the input by its own momentum over half the period.
+let lag = math.floor((len - 1) / 2)
+plot(ta.ema(close + (close - close[lag]), len), "ZLEMA", color: #a855f7)
+`,
+  ),
+  s(
+    'linreg',
+    'Linear Regression',
+    'Trend',
+    `
+indicator "Linear Regression" (overlay: true)
+let len = input.int("Length", 50, min: 2)
+// Least squares over a rolling window, from moving averages of x, y, xy and x².
+let x = bar_index
+let mx = ta.sma(x, len)
+let my = ta.sma(close, len)
+let slope = (ta.sma(x * close, len) - mx * my) / (ta.sma(x * x, len) - mx * mx)
+plot(my + slope * (x - mx), "LinReg", color: #2f8cf0, width: 2)
+`,
+  ),
+  s(
+    'adx',
+    'Directional Movement (ADX, DI+/DI−)',
+    'Trend',
+    `
+indicator "ADX"
+let len = input.int("Length", 14, min: 1)
+let up = high - high[1]
+let down = low[1] - low
+let plusDM = up > down and up > 0 ? up : 0
+let minusDM = down > up and down > 0 ? down : 0
+let tr = ta.rma(ta.tr(), len)
+let plus = 100 * ta.rma(plusDM, len) / tr
+let minus = 100 * ta.rma(minusDM, len) / tr
+let dx = 100 * math.abs(plus - minus) / math.max(plus + minus, 0.000001)
+plot(ta.rma(dx, len), "ADX", color: #f0b429, width: 2)
+plot(plus, "DI+", color: #30a46c)
+plot(minus, "DI−", color: #e5484d)
+hline(25)
+`,
+  ),
+  s(
+    'trix',
+    'TRIX',
+    'Momentum',
+    `
+indicator "TRIX"
+let len = input.int("Length", 15, min: 1)
+let e3 = ta.ema(ta.ema(ta.ema(math.log(close), len), len), len)
+plot(10000 * ta.change(e3), "TRIX", color: #e5484d)
+hline(0)
+`,
+  ),
+  s(
+    'ppo',
+    'Percentage Price Oscillator',
+    'Momentum',
+    `
+indicator "PPO"
+let fast = input.int("Fast", 12, min: 1)
+let slow = input.int("Slow", 26, min: 1)
+let sig = input.int("Signal", 9, min: 1)
+let ppo = (ta.ema(close, fast) - ta.ema(close, slow)) / ta.ema(close, slow) * 100
+let signal = ta.ema(ppo, sig)
+plot(ppo - signal, "Histogram", color: ppo >= signal ? #30a46c : #e5484d, style: "histogram")
+plot(ppo, "PPO", color: #2f8cf0)
+plot(signal, "Signal", color: #f0b429)
+`,
+  ),
+  s(
+    'tsi',
+    'True Strength Index',
+    'Momentum',
+    `
+indicator "TSI"
+let long = input.int("Long", 25, min: 1)
+let short = input.int("Short", 13, min: 1)
+let m = ta.change(close)
+let tsi = 100 * ta.ema(ta.ema(m, long), short) / ta.ema(ta.ema(math.abs(m), long), short)
+plot(tsi, "TSI", color: #2f8cf0)
+plot(ta.ema(tsi, 13), "Signal", color: #e5484d)
+hline(0)
+`,
+  ),
+  s(
+    'uo',
+    'Ultimate Oscillator',
+    'Momentum',
+    `
+indicator "Ultimate Oscillator"
+let bp = close - math.min(low, close[1])
+let tr = math.max(high, close[1]) - math.min(low, close[1])
+let a7 = ta.sma(bp, 7) / ta.sma(tr, 7)
+let a14 = ta.sma(bp, 14) / ta.sma(tr, 14)
+let a28 = ta.sma(bp, 28) / ta.sma(tr, 28)
+plot(100 * (4 * a7 + 2 * a14 + a28) / 7, "UO", color: #a855f7)
+hline(70)
+hline(30)
+`,
+  ),
+  s(
+    'cmo',
+    'Chande Momentum Oscillator',
+    'Momentum',
+    `
+indicator "CMO"
+let len = input.int("Length", 9, min: 1)
+let m = ta.change(close)
+let up = ta.sma(m > 0 ? m : 0, len)
+let down = ta.sma(m < 0 ? -m : 0, len)
+plot(100 * (up - down) / math.max(up + down, 0.000001), "CMO", color: #14b8a6)
+hline(50)
+hline(-50)
+`,
+  ),
+  s(
+    'dpo',
+    'Detrended Price Oscillator',
+    'Momentum',
+    `
+indicator "DPO"
+let len = input.int("Length", 21, min: 2)
+// Price vs the moving average shifted back half a period: cycles without the trend.
+plot(close[math.floor(len / 2) + 1] - ta.sma(close, len), "DPO", color: #f0b429)
+hline(0)
+`,
+  ),
+  s(
+    'coppock',
+    'Coppock Curve',
+    'Momentum',
+    `
+indicator "Coppock Curve"
+plot(ta.wma(ta.roc(close, 14) + ta.roc(close, 11), 10), "Coppock", color: #2f8cf0, style: "area")
+hline(0)
+`,
+  ),
+  s(
+    'hv',
+    'Historical Volatility',
+    'Volatility',
+    `
+indicator "Historical Volatility"
+let len = input.int("Length", 20, min: 2)
+let periods = input.int("Bars per year", 365, min: 1)
+plot(100 * ta.stdev(math.log(close / close[1]), len) * math.sqrt(periods), "HV %", color: #e5484d)
+`,
+  ),
+  s(
+    'envelope',
+    'Moving Average Envelope',
+    'Volatility',
+    `
+indicator "Envelope" (overlay: true)
+let len = input.int("Length", 20, min: 1)
+let pct = input.float("Percent", 2.5, min: 0)
+let basis = ta.sma(close, len)
+plot(basis, "Basis", color: #94a3b8)
+plot(basis * (1 + pct / 100), "Upper", color: #2f8cf0)
+plot(basis * (1 - pct / 100), "Lower", color: #2f8cf0)
+`,
+  ),
+  s(
+    'ad-line',
+    'Accumulation/Distribution',
+    'Volume',
+    `
+indicator "Accumulation/Distribution"
+let range = high - low
+let mfm = range == 0 ? 0 : ((close - low) - (high - close)) / range
+plot(ta.cum(mfm * volume), "A/D", color: #14b8a6)
+`,
+  ),
+  s(
+    'force-index',
+    'Force Index',
+    'Volume',
+    `
+indicator "Force Index"
+let len = input.int("Length", 13, min: 1)
+let f = ta.ema(ta.change(close) * volume, len)
+plot(f, "Force", color: f >= 0 ? #30a46c : #e5484d, style: "histogram")
+hline(0)
+`,
+  ),
+  s(
+    'pvt',
+    'Price Volume Trend',
+    'Volume',
+    `
+indicator "PVT"
+plot(ta.cum(nz(ta.change(close) / close[1]) * volume), "PVT", color: #a855f7)
+`,
+  ),
+  s(
+    'macd-strategy',
+    'MACD crossover strategy',
+    'Strategy',
+    `
+strategy "MACD Cross" (initial_capital: 10000, commission_percent: 0.1)
+let fast = input.int("Fast", 12, min: 1)
+let slow = input.int("Slow", 26, min: 1)
+let sig = input.int("Signal", 9, min: 1)
+let macd = ta.ema(close, fast) - ta.ema(close, slow)
+let signal = ta.ema(macd, sig)
+plot(macd, "MACD", color: #2f8cf0)
+plot(signal, "Signal", color: #f0b429)
+if ta.crossover(macd, signal) {
+  strategy.entry("Long", strategy.long)
+}
+if ta.crossunder(macd, signal) {
+  strategy.entry("Short", strategy.short)
+}
+`,
+  ),
+  s(
+    'donchian-breakout-strategy',
+    'Donchian breakout strategy',
+    'Strategy',
+    `
+strategy "Donchian Breakout" (initial_capital: 10000, commission_percent: 0.1)
+let entryLen = input.int("Entry channel", 20, min: 2)
+let exitLen = input.int("Exit channel", 10, min: 2)
+// Classic breakout: enter on a new N-bar high/low, exit on the shorter opposite channel.
+let hiNow = ta.highest(high, entryLen)
+let loNow = ta.lowest(low, entryLen)
+let exitHiNow = ta.highest(high, exitLen)
+let exitLoNow = ta.lowest(low, exitLen)
+// Channels of the previous bar: today's bar must break them.
+let hi = hiNow[1]
+let lo = loNow[1]
+let exitHi = exitHiNow[1]
+let exitLo = exitLoNow[1]
+var pos = 0
+plot(hi, "Upper", color: #30a46c)
+plot(lo, "Lower", color: #e5484d)
+if close > hi {
+  pos := 1
+  strategy.entry("Long", strategy.long)
+} else if close < lo {
+  pos := -1
+  strategy.entry("Short", strategy.short)
+} else if pos == 1 and close < exitLo {
+  pos := 0
+  strategy.close("Long")
+} else if pos == -1 and close > exitHi {
+  pos := 0
+  strategy.close("Short")
+}
+`,
+  ),
 ];
 
 export const NEW_SCRIPT = `indicator "My script" (overlay: false)
