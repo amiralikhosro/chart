@@ -30,6 +30,9 @@ pub struct Instrument {
     pub ticker: String,
     /// Days of 1m history to backfill on first sight (per tier).
     pub minute_days: i64,
+    /// Also follow its trade stream: live bars move with every trade instead of the
+    /// venue's kline cadence (Binance spot pushes klines only every ~2 s).
+    pub trades: bool,
 }
 
 pub type Instruments = HashMap<String, Instrument>;

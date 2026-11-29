@@ -50,9 +50,22 @@ pub enum WsMsg {
         /// The venue says the bar is final (venues without the flag never set it).
         closed: bool,
     },
+    /// Trades of one symbol, oldest first (trade streams of the most liquid symbols).
+    Trades {
+        native: String,
+        trades: Vec<Trade>,
+    },
     /// Send this text back (protocol ping).
     Reply(String),
     Other,
+}
+
+/// One trade from a venue's trade stream.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Trade {
+    pub price: f64,
+    pub qty: f64,
+    pub time_ms: i64,
 }
 
 pub const ALL: [Venue; 8] = [
@@ -595,18 +608,39 @@ impl Venue {
 
     // ------------------------------------------------------------------ WebSocket
 
-    /// URL to connect to (Binance subscribes through the URL itself).
-    pub fn ws_url(self, natives: &[String]) -> String {
+    /// Venues whose trade streams we follow for the most liquid symbols. Binance futures
+    /// klines already push every 250 ms; OKX trades live on another endpoint than its
+    /// candles (a second connection) and its candles push about every second.
+    pub fn trade_streams(self) -> bool {
+        matches!(self, Self::Binance | Self::Bybit | Self::BybitPerp)
+    }
+
+    /// URL to connect to (Binance subscribes through the URL itself). `trades`: symbols
+    /// whose trade stream is followed too.
+    pub fn ws_url(self, natives: &[String], trades: &[String]) -> String {
         match self {
             Self::Binance | Self::BinancePerp => {
-                binance::stream_url(&self.ws_base(), &binance::kline_streams(natives))
+                let mut streams = binance::kline_streams(natives);
+                streams.extend(binance::agg_trade_streams(trades));
+                binance::stream_url(&self.ws_base(), &streams)
             }
             _ => self.ws_base(),
         }
     }
 
-    /// Subscription messages to send after connecting.
-    pub fn subscribe_messages(self, natives: &[String]) -> Vec<String> {
+    /// Subscription messages to send after connecting (klines, then trade streams).
+    pub fn subscribe_messages(self, natives: &[String], trades: &[String]) -> Vec<String> {
+        let mut out = self.kline_subscriptions(natives);
+        if self.spot() == Self::Bybit {
+            out.extend(trades.chunks(10).map(|c| {
+                let args: Vec<String> = c.iter().map(|s| format!("\"publicTrade.{s}\"")).collect();
+                format!(r#"{{"op":"subscribe","args":[{}]}}"#, args.join(","))
+            }));
+        }
+        out
+    }
+
+    fn kline_subscriptions(self, natives: &[String]) -> Vec<String> {
         match self.spot() {
             Self::Lbank => natives
                 .iter()
@@ -674,12 +708,25 @@ impl Venue {
 
     pub fn parse_ws(self, text: &str) -> WsMsg {
         if self.spot() == Self::Binance {
-            return binance::parse_ws(text).map_or(WsMsg::Other, |k| WsMsg::Kline {
-                native: k.symbol,
-                interval: k.interval,
-                bar: k.bar,
-                closed: k.closed,
-            });
+            if let Ok(k) = binance::parse_ws(text) {
+                return WsMsg::Kline {
+                    native: k.symbol,
+                    interval: k.interval,
+                    bar: k.bar,
+                    closed: k.closed,
+                };
+            }
+            return binance::parse_agg_trade(text).map_or(
+                WsMsg::Other,
+                |(native, price, qty, time_ms)| WsMsg::Trades {
+                    native,
+                    trades: vec![Trade {
+                        price,
+                        qty,
+                        time_ms,
+                    }],
+                },
+            );
         }
         let Ok(v) = serde_json::from_str::<Value>(text) else {
             return WsMsg::Other;
@@ -721,6 +768,23 @@ impl Venue {
             }
             Self::Bybit => {
                 let topic = v["topic"].as_str()?;
+                if let Some(native) = topic.strip_prefix("publicTrade.") {
+                    let trades = v["data"]
+                        .as_array()?
+                        .iter()
+                        .filter_map(|t| {
+                            Some(Trade {
+                                price: num(&t["p"])?,
+                                qty: num(&t["v"])?,
+                                time_ms: int(&t["T"])?,
+                            })
+                        })
+                        .collect();
+                    return Some(WsMsg::Trades {
+                        native: native.to_owned(),
+                        trades,
+                    });
+                }
                 let mut parts = topic.split('.');
                 if parts.next()? != "kline" {
                     return None;
@@ -1012,11 +1076,11 @@ mod tests {
     #[test]
     fn subscriptions_respect_venue_limits() {
         let natives: Vec<String> = (0..12).map(|i| format!("S{i}USDT")).collect();
-        let by = Venue::Bybit.subscribe_messages(&natives);
+        let by = Venue::Bybit.subscribe_messages(&natives, &[]);
         assert_eq!(by.len(), 3);
         assert_eq!(by[0].matches("kline.").count(), 10);
-        assert_eq!(Venue::Lbank.subscribe_messages(&natives[..1]).len(), 2);
-        assert_eq!(Venue::Okx.subscribe_messages(&natives).len(), 1);
+        assert_eq!(Venue::Lbank.subscribe_messages(&natives[..1], &[]).len(), 2);
+        assert_eq!(Venue::Okx.subscribe_messages(&natives, &[]).len(), 1);
     }
 
     #[test]
@@ -1105,13 +1169,13 @@ mod tests {
         assert!((okx_bar(&row, false).unwrap().volume - 7712.0).abs() < 1e-9);
         assert_eq!(
             Venue::BybitPerp
-                .subscribe_messages(&["BTCUSDT".into()])
+                .subscribe_messages(&["BTCUSDT".into()], &[])
                 .len(),
             1
         );
         assert!(
             Venue::BinancePerp
-                .ws_url(&["BTCUSDT".into()])
+                .ws_url(&["BTCUSDT".into()], &[])
                 .contains("btcusdt@kline_1m")
         );
     }
@@ -1178,7 +1242,7 @@ mod tests {
         );
 
         let natives: Vec<String> = (0..30).map(|i| format!("S{i}USDT")).collect();
-        let subs = Venue::LbankPerp.subscribe_messages(&natives);
+        let subs = Venue::LbankPerp.subscribe_messages(&natives, &[]);
         assert_eq!(subs.len(), 6, "10 pair-topics per message at most");
         let v: Value = serde_json::from_str(&subs[0]).unwrap();
         assert_eq!(v["tps"][0]["p"]["pairs"].as_array().unwrap().len(), 5);
@@ -1221,5 +1285,51 @@ mod tests {
         let okx = serde_json::json!({"instId":"SOL-USDT","last":"70","open24h":"60","high24h":"71","low24h":"59","vol24h":"10","volCcy24h":"700"});
         assert_eq!(Venue::Okx.ticker_row(&okx).unwrap().0, "SOLUSDT");
         assert_eq!(Venue::parse(" LBank "), Some(Venue::Lbank));
+    }
+
+    #[test]
+    fn trade_streams_are_subscribed_and_parsed() {
+        let binance = Venue::Binance.ws_url(&["BTCUSDT".into()], &["BTCUSDT".into()]);
+        assert!(
+            binance.ends_with("btcusdt@kline_1m/btcusdt@kline_1d/btcusdt@aggTrade"),
+            "{binance}"
+        );
+        let msg = r#"{"stream":"btcusdt@aggTrade","data":{"e":"aggTrade","E":1,"s":"BTCUSDT","a":5,"p":"60000.50","q":"0.25","f":1,"l":2,"T":1700000000123,"m":true,"M":true}}"#;
+        assert_eq!(
+            Venue::Binance.parse_ws(msg),
+            WsMsg::Trades {
+                native: "BTCUSDT".into(),
+                trades: vec![Trade {
+                    price: 60000.5,
+                    qty: 0.25,
+                    time_ms: 1_700_000_000_123
+                }],
+            }
+        );
+        let subs = Venue::Bybit.subscribe_messages(&["BTCUSDT".into()], &["BTCUSDT".into()]);
+        assert_eq!(
+            subs.last().unwrap(),
+            r#"{"op":"subscribe","args":["publicTrade.BTCUSDT"]}"#
+        );
+        let bybit = r#"{"topic":"publicTrade.BTCUSDT","type":"snapshot","ts":1,"data":[{"T":1700000000001,"s":"BTCUSDT","S":"Buy","v":"0.5","p":"60001","L":"PlusTick","i":"x","BT":false},{"T":1700000000002,"s":"BTCUSDT","S":"Sell","v":"1","p":"60000","L":"MinusTick","i":"y","BT":false}]}"#;
+        assert_eq!(
+            Venue::BybitPerp.parse_ws(bybit),
+            WsMsg::Trades {
+                native: "BTCUSDT".into(),
+                trades: vec![
+                    Trade {
+                        price: 60001.0,
+                        qty: 0.5,
+                        time_ms: 1_700_000_000_001
+                    },
+                    Trade {
+                        price: 60000.0,
+                        qty: 1.0,
+                        time_ms: 1_700_000_000_002
+                    },
+                ],
+            }
+        );
+        assert!(!Venue::Okx.trade_streams() && Venue::Binance.trade_streams());
     }
 }

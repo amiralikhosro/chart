@@ -158,8 +158,17 @@ async fn start_venue(
 
     let mut instruments = Vec::with_capacity(selected.len());
     let mut ids = HashMap::new();
-    for (rank, (meta, tier)) in selected.iter().enumerate() {
-        let rank = i32::try_from(rank + 1).unwrap_or(i32::MAX);
+    // Trade streams for the most liquid symbols (`INGEST_TRADE_STREAMS_<VENUE>`, default 150).
+    let trade_limit = if venue.trade_streams() {
+        std::env::var(format!("INGEST_TRADE_STREAMS_{}", venue.key()))
+            .ok()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .unwrap_or(150)
+    } else {
+        0
+    };
+    for (index, (meta, tier)) in selected.iter().enumerate() {
+        let rank = i32::try_from(index + 1).unwrap_or(i32::MAX);
         let id = store::upsert_symbol(
             pool,
             exchange,
@@ -172,6 +181,7 @@ async fn start_venue(
         .await?;
         ids.insert(meta.symbol.clone(), id);
         instruments.push(Instrument {
+            trades: index < trade_limit,
             id,
             ticker: format!("{exchange}:{}", meta.symbol),
             symbol: meta.symbol.clone(),
@@ -259,6 +269,7 @@ mod tests {
     fn groups_mix_liquid_and_quiet_symbols() {
         let insts: Vec<Instrument> = (0..7)
             .map(|i| Instrument {
+                trades: false,
                 id: i,
                 ticker: format!("X:S{i}"),
                 symbol: format!("S{i}"),

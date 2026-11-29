@@ -3,6 +3,12 @@
 //! derives every other interval (`aggregate.rs`) and publishes all of them to Redis.
 //! Every (re)connect triggers a gap backfill; derived intervals publish again once the
 //! group's history is contiguous (backfill done) and their buckets are seeded from it.
+//!
+//! For the most liquid symbols the group also follows the venue's trade stream: trades move
+//! the open 1m/1D bar between kline pushes (Binance spot klines come every ~2 s), and the
+//! changed bars are published every [`PUBLISH_EVERY`]. Klines stay authoritative: a closed
+//! kline replaces the bar; an open one is merged (extremes, volume, the trades' newer close).
+//! A trade starts the next bar only once the venue has closed the previous one.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -20,7 +26,7 @@ use crate::aggregate::{Aggregator, Derived, FROM_DAY};
 use crate::backfill::Backfiller;
 use crate::binance::Bar;
 use crate::store::{self, Table};
-use crate::venue::{Venue, WsMsg};
+use crate::venue::{Trade, Venue, WsMsg};
 use crate::{Instrument, channel, proxy};
 
 /// Message published to Redis and forwarded verbatim to browsers by the gateway.
@@ -35,6 +41,9 @@ pub struct BarMsg<'a> {
 
 /// Base-table writes are batched across symbols at this cadence.
 const FLUSH_EVERY: Duration = Duration::from_secs(1);
+/// Trade-driven bar updates are coalesced and published at this cadence (per symbol, the
+/// latest state: highs and lows in between are kept in the bar).
+const PUBLISH_EVERY: Duration = Duration::from_millis(100);
 /// Client keepalive cadence for venues that need one (Bybit, OKX drop idle sockets).
 const HEARTBEAT_EVERY: Duration = Duration::from_secs(20);
 
@@ -59,6 +68,14 @@ pub struct Group {
     /// Backfill trigger of the current connection, and whether a pass has covered it.
     generation: u64,
     contiguous: bool,
+    /// Symbols whose trade stream is followed.
+    trade_natives: Vec<String>,
+    /// Tickers by instrument id (publishing trade-driven updates).
+    tickers: HashMap<i32, String>,
+    /// Open bars (by start time) that trades have moved since the last kline.
+    traded: HashMap<(i32, bool), i64>,
+    /// Bars changed by trades and not yet published.
+    touched: HashSet<(i32, bool)>,
 }
 
 impl Group {
@@ -70,10 +87,19 @@ impl Group {
         backfiller: Arc<Backfiller>,
         backfill_done: mpsc::UnboundedReceiver<u64>,
     ) -> Self {
-        let by_symbol = backfiller
+        let by_symbol: HashMap<String, Instrument> = backfiller
             .insts
             .iter()
             .map(|i| (i.native.clone(), i.clone()))
+            .collect();
+        let trade_natives = by_symbol
+            .values()
+            .filter(|i| i.trades)
+            .map(|i| i.native.clone())
+            .collect();
+        let tickers = by_symbol
+            .values()
+            .map(|i| (i.id, i.ticker.clone()))
             .collect();
         Self {
             name,
@@ -89,13 +115,17 @@ impl Group {
             latest: HashMap::new(),
             generation: 0,
             contiguous: false,
+            trade_natives,
+            tickers,
+            traded: HashMap::new(),
+            touched: HashSet::new(),
         }
     }
 
     pub async fn run(mut self) {
         let symbols: Vec<String> = self.by_symbol.keys().cloned().collect();
-        let url = self.venue.ws_url(&symbols);
-        let subscribe = self.venue.subscribe_messages(&symbols);
+        let url = self.venue.ws_url(&symbols, &self.trade_natives);
+        let subscribe = self.venue.subscribe_messages(&symbols, &self.trade_natives);
         let mut backoff = Duration::from_secs(1);
         loop {
             match proxy::connect(&url).await {
@@ -120,6 +150,8 @@ impl Group {
                     self.agg.reset();
                     // Bars from before the disconnect are stale: never publish them as closes.
                     self.open_bars.clear();
+                    self.traded.clear();
+                    self.touched.clear();
                     self.contiguous = false;
                     self.generation = self.backfiller.trigger();
                     if let Err(e) = self.consume(ws).await {
@@ -135,6 +167,8 @@ impl Group {
 
     async fn consume(&mut self, mut ws: proxy::Ws) -> Result<()> {
         let mut tick = tokio::time::interval(FLUSH_EVERY);
+        let mut publish_tick = tokio::time::interval(PUBLISH_EVERY);
+        publish_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut last_msg = tokio::time::Instant::now();
         let mut last_beat = tokio::time::Instant::now();
         let mut unparsed = 0;
@@ -147,6 +181,7 @@ impl Group {
                             WsMsg::Kline { native, interval, bar, closed } => {
                                 self.handle(&native, interval, bar, closed).await;
                             }
+                            WsMsg::Trades { native, trades } => self.on_trades(&native, &trades),
                             WsMsg::Reply(reply) => ws.send(Message::Text(reply.into())).await?,
                             WsMsg::Other => {
                                 if unparsed < 3 {
@@ -160,6 +195,9 @@ impl Group {
                         Some(Err(e)) => return Err(e.into()),
                         None => anyhow::bail!("stream ended"),
                     }
+                }
+                _ = publish_tick.tick(), if !self.touched.is_empty() => {
+                    self.publish_touched().await;
                 }
                 Some(covers) = self.backfill_done.recv() => {
                     if covers >= self.generation && !self.contiguous {
@@ -271,12 +309,69 @@ impl Group {
         {
             self.process(id, &ticker, interval, prev, true).await;
         }
-        let prev_time = self.open_bars.get(&(id, is_minute)).map(|(b, _)| b.time);
-        if prev_time.is_some_and(|t| bar.time < t) {
+        let prev = self.open_bars.get(&(id, is_minute)).map(|(b, _)| *b);
+        if prev.is_some_and(|p| bar.time < p.time) {
             return; // stale
         }
+        // Trades may be ahead of this kline (pushed every ~2 s): keep what they added.
+        let bar = match prev {
+            Some(ours)
+                if !closed
+                    && ours.time == bar.time
+                    && self.traded.get(&(id, is_minute)) == Some(&bar.time) =>
+            {
+                merge_kline(ours, bar)
+            }
+            _ => bar,
+        };
+        if closed
+            || self
+                .traded
+                .get(&(id, is_minute))
+                .is_some_and(|&t| t != bar.time)
+        {
+            self.traded.remove(&(id, is_minute));
+        }
+        self.touched.remove(&(id, is_minute));
         self.open_bars.insert((id, is_minute), (bar, closed));
         self.process(id, &ticker, interval, bar, closed).await;
+    }
+
+    /// Trades move the open 1m and 1D bars; publishing waits for the next publish tick.
+    fn on_trades(&mut self, native: &str, trades: &[Trade]) {
+        let Some(id) = self.by_symbol.get(native).map(|i| i.id) else {
+            return;
+        };
+        for t in trades {
+            for (is_minute, period) in [(true, 60), (false, 86_400)] {
+                let key = (id, is_minute);
+                let Some(&(bar, closed)) = self.open_bars.get(&key) else {
+                    continue; // no kline yet: nothing to extend
+                };
+                if let Some(next) = apply_trade(bar, closed, period, t) {
+                    // A new bar (the venue closed the previous one) starts open.
+                    let still_closed = next.time == bar.time && closed;
+                    self.open_bars.insert(key, (next, still_closed));
+                    self.traded.insert(key, next.time);
+                    self.touched.insert(key);
+                }
+            }
+        }
+    }
+
+    /// Publish (and store, aggregate) every bar trades changed since the last tick.
+    async fn publish_touched(&mut self) {
+        let keys: Vec<(i32, bool)> = self.touched.drain().collect();
+        for (id, is_minute) in keys {
+            let (Some(&(bar, _)), Some(ticker)) = (
+                self.open_bars.get(&(id, is_minute)),
+                self.tickers.get(&id).cloned(),
+            ) else {
+                continue;
+            };
+            let interval = if is_minute { "1m" } else { "1D" };
+            self.process(id, &ticker, interval, bar, false).await;
+        }
     }
 
     async fn process(
@@ -327,4 +422,113 @@ struct Kline {
     interval: &'static str,
     bar: Bar,
     closed: bool,
+}
+
+/// The open bar after a trade, or `None` when the trade doesn't belong to it: it is late
+/// (bar closed), or in a later bar the venue hasn't closed the current one for yet.
+/// `period` is the bar length in seconds (60, or 86 400 for UTC days).
+fn apply_trade(bar: Bar, closed: bool, period: i64, t: &Trade) -> Option<Bar> {
+    let secs = t.time_ms.div_euclid(1000);
+    let bucket = secs - secs.rem_euclid(period);
+    if bucket == bar.time && !closed {
+        return Some(Bar {
+            high: bar.high.max(t.price),
+            low: bar.low.min(t.price),
+            close: t.price,
+            volume: bar.volume + t.qty,
+            ..bar
+        });
+    }
+    if closed && bucket == bar.time + period {
+        return Some(Bar {
+            time: bucket,
+            open: t.price,
+            high: t.price,
+            low: t.price,
+            close: t.price,
+            volume: t.qty,
+        });
+    }
+    None
+}
+
+/// An open kline merged with what trades added since: the venue's open, the wider range,
+/// the larger volume and the trades' (newer) close.
+fn merge_kline(ours: Bar, kline: Bar) -> Bar {
+    Bar {
+        time: kline.time,
+        open: kline.open,
+        high: kline.high.max(ours.high),
+        low: kline.low.min(ours.low),
+        close: ours.close,
+        volume: kline.volume.max(ours.volume),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const fn bar(time: i64, open: f64, high: f64, low: f64, close: f64, volume: f64) -> Bar {
+        Bar {
+            time,
+            open,
+            high,
+            low,
+            close,
+            volume,
+        }
+    }
+    const fn trade(price: f64, qty: f64, time_ms: i64) -> Trade {
+        Trade {
+            price,
+            qty,
+            time_ms,
+        }
+    }
+
+    #[test]
+    fn trades_move_the_open_bar() {
+        let b = bar(600, 10.0, 11.0, 9.0, 10.5, 5.0);
+        let up = apply_trade(b, false, 60, &trade(12.0, 1.0, 630_000)).unwrap();
+        assert_eq!(up, bar(600, 10.0, 12.0, 9.0, 12.0, 6.0));
+        let down = apply_trade(up, false, 60, &trade(8.0, 0.5, 659_999)).unwrap();
+        assert_eq!(down, bar(600, 10.0, 12.0, 8.0, 8.0, 6.5));
+    }
+
+    #[test]
+    fn a_trade_starts_the_next_bar_only_after_the_venue_closed_the_last() {
+        let b = bar(600, 10.0, 11.0, 9.0, 10.5, 5.0);
+        // Next minute while the venue hasn't confirmed the close: wait for its kline.
+        assert!(apply_trade(b, false, 60, &trade(10.6, 1.0, 660_000)).is_none());
+        // Closed: the trade opens 660.
+        assert_eq!(
+            apply_trade(b, true, 60, &trade(10.6, 1.0, 660_500)),
+            Some(bar(660, 10.6, 10.6, 10.6, 10.6, 1.0))
+        );
+        // Late trade for a closed bar, or two bars ahead: ignored.
+        assert!(apply_trade(b, true, 60, &trade(10.6, 1.0, 610_000)).is_none());
+        assert!(apply_trade(b, true, 60, &trade(10.6, 1.0, 720_000)).is_none());
+        // Daily bars use UTC days.
+        let day = bar(86_400, 1.0, 1.0, 1.0, 1.0, 1.0);
+        assert!(
+            apply_trade(day, false, 86_400, &trade(2.0, 1.0, 86_400_000 + 3_600_000)).is_some()
+        );
+    }
+
+    #[test]
+    fn an_open_kline_keeps_what_trades_added() {
+        let ours = bar(600, 10.0, 12.0, 8.0, 11.5, 7.0);
+        let kline = bar(600, 10.1, 11.0, 9.0, 10.5, 6.0); // ~2 s old
+        assert_eq!(
+            merge_kline(ours, kline),
+            bar(600, 10.1, 12.0, 8.0, 11.5, 7.0)
+        );
+        // A kline with more volume or wider range (trades we missed) wins those.
+        let wide = bar(600, 10.1, 13.0, 7.0, 10.5, 9.0);
+        assert_eq!(
+            merge_kline(ours, wide),
+            bar(600, 10.1, 13.0, 7.0, 11.5, 9.0)
+        );
+    }
 }

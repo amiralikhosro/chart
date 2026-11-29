@@ -90,3 +90,33 @@ describe('Realtime', () => {
     rt.dispose();
   });
 });
+
+describe('isBarUpdate (hot-path check)', () => {
+  it('accepts well-formed bar messages and rejects the rest', async () => {
+    const { isBarUpdate } = await import('./realtime');
+    const bar = { time: 60, open: 1, high: 2, low: 0.5, close: 1.5, volume: 3 };
+    expect(isBarUpdate({ op: 'bar', ticker: 'X:Y', interval: '1m', closed: false, bar })).toBe(
+      true,
+    );
+    expect(isBarUpdate({ op: 'subscribed', ticker: 'X:Y', interval: '1m' })).toBe(false);
+    expect(
+      isBarUpdate({
+        op: 'bar',
+        ticker: 'X:Y',
+        interval: '1m',
+        closed: false,
+        bar: { ...bar, close: 'x' },
+      }),
+    ).toBe(false);
+    expect(
+      isBarUpdate({
+        op: 'bar',
+        ticker: 'X:Y',
+        interval: '1m',
+        closed: false,
+        bar: { ...bar, time: 1.5 },
+      }),
+    ).toBe(false);
+    expect(isBarUpdate(null)).toBe(false);
+  });
+});

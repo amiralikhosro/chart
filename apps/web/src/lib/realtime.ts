@@ -16,6 +16,29 @@ export type SocketFactory = (url: string) => SocketLike;
 
 const OPEN = 1;
 
+const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+/** A well-formed `bar` message (same contract as the `BarUpdate` schema). */
+export function isBarUpdate(m: unknown): m is BarUpdate {
+  if (typeof m !== 'object' || m === null) return false;
+  const u = m as Record<string, unknown>;
+  const b = u.bar as Record<string, unknown> | undefined;
+  return (
+    u.op === 'bar' &&
+    typeof u.ticker === 'string' &&
+    typeof u.interval === 'string' &&
+    typeof u.closed === 'boolean' &&
+    typeof b === 'object' &&
+    b !== null &&
+    Number.isInteger(b.time) &&
+    finite(b.open) &&
+    finite(b.high) &&
+    finite(b.low) &&
+    finite(b.close) &&
+    finite(b.volume)
+  );
+}
+
 /**
  * Gateway client: ref-counted topic subscriptions, automatic reconnect with backoff,
  * resubscribe on reconnect, and a `reconnect` signal so feeds can resync bars missed
@@ -116,10 +139,12 @@ export class Realtime {
       } catch {
         return;
       }
-      const update = BarUpdate.safeParse(parsed);
-      if (!update.success) return; // control messages (hello/subscribed/pong)
-      const listeners = this.topics.get(`${update.data.ticker}|${update.data.interval}`);
-      if (listeners) for (const l of listeners) l(update.data);
+      // Hot path (several updates a second per topic): a cheap shape check for bar
+      // messages; zod only for the rest (control messages: hello/subscribed/pong).
+      const update = isBarUpdate(parsed) ? parsed : BarUpdate.safeParse(parsed).data;
+      if (!update) return;
+      const listeners = this.topics.get(`${update.ticker}|${update.interval}`);
+      if (listeners) for (const l of listeners) l(update);
     };
     ws.onclose = () => {
       if (this.pinger) clearInterval(this.pinger);

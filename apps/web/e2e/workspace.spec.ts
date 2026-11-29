@@ -942,6 +942,42 @@ test('market sessions indicator on an intraday chart', async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test('live updates at 50/s: the chart keeps up without long main-thread stalls', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const backend = await mockBackend(page);
+  await page.goto('/');
+  await expect(page.getByTestId('legend')).toContainText(/O\s*\d/);
+  // Indicators recompute on live ticks too: add one so the throttle is exercised.
+  await page.getByRole('button', { name: 'Indicators' }).click();
+  await page
+    .getByRole('dialog', { name: 'Indicators' })
+    .getByRole('button', { name: /^Relative Strength Index/ })
+    .click();
+  await page.keyboard.press('Escape');
+  await page.mouse.move(5, 5); // legend shows the last bar, not a hovered one
+  await page.evaluate(() => {
+    const w = window as unknown as { __longest: number };
+    w.__longest = 0;
+    new PerformanceObserver((list) => {
+      for (const e of list.getEntries()) w.__longest = Math.max(w.__longest, e.duration);
+    }).observe({ type: 'longtask', buffered: false });
+  });
+  let close = 100;
+  for (let i = 0; i < 150; i++) {
+    close = Math.round((100 + i * 0.35) * 100) / 100;
+    backend.push(close, '1h');
+    await page.waitForTimeout(20);
+  }
+  // The last update is on the chart (legend reads the chart's last bar) promptly.
+  await expect(page.getByTestId('legend')).toContainText(close.toFixed(2), { timeout: 1000 });
+  const longest = await page.evaluate(() => (window as unknown as { __longest: number }).__longest);
+  expect(longest).toBeLessThan(200);
+  expect(errors).toEqual([]);
+});
+
 test('more drawing tools: pitchfork, brush, callout text, drawing list and hide-all', async ({
   page,
 }) => {

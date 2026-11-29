@@ -118,6 +118,36 @@ pub fn parse_ws(text: &str) -> Result<LiveKline> {
     })
 }
 
+#[derive(Deserialize)]
+struct CombinedTrade {
+    data: AggTrade,
+}
+
+#[derive(Deserialize)]
+struct AggTrade {
+    #[serde(rename = "s")]
+    symbol: String,
+    p: String,
+    q: String,
+    /// Trade time (ms).
+    #[serde(rename = "T")]
+    time: i64,
+}
+
+/// An `@aggTrade` event: (symbol, price, quantity, trade time in ms).
+pub fn parse_agg_trade(text: &str) -> Result<(String, f64, f64, i64)> {
+    let CombinedTrade { data } = serde_json::from_str(text).context("aggTrade event")?;
+    Ok((data.symbol, num(&data.p)?, num(&data.q)?, data.time))
+}
+
+/// Aggregate-trade stream names.
+pub fn agg_trade_streams(symbols: &[String]) -> Vec<String> {
+    symbols
+        .iter()
+        .map(|s| format!("{}@aggTrade", s.to_lowercase()))
+        .collect()
+}
+
 /// Kline stream names for every symbol × [`INTERVALS`].
 pub fn kline_streams(symbols: &[String]) -> Vec<String> {
     symbols

@@ -25,6 +25,9 @@ import { Legend } from './legend';
 import { ReplayControls } from './replay-controls';
 import { INDICATOR_BY_ID, resolveParams, toColumns } from '@/lib/indicators';
 
+/** Live ticks recompute studies at most this often (ms); history changes do at once. */
+const STUDY_EVERY = 250;
+
 /** Index of the first bar at or after `time` (bars are sorted by time). */
 function lowerBound(bars: readonly Bar[], time: number): number {
   let lo = 0;
@@ -274,11 +277,35 @@ export function ChartView({ id }: { id: string }) {
     if (!chart || replay) return;
     const rt = getRealtime();
     let all: Bar[] = [];
+    // History changes publish at once; live ticks (up to ~10/s per symbol) only move the
+    // chart's last bar immediately, and the React/legend/study work is coalesced: once per
+    // frame for the legend and profile, at most STUDY_EVERY for studies (their tail).
+    let frame: number | null = null;
+    let studyTimer: ReturnType<typeof setTimeout> | null = null;
+    let studiedAt = 0;
+    const studies = (now: boolean) => {
+      const wait = STUDY_EVERY - (performance.now() - studiedAt);
+      if (now || wait <= 0) {
+        if (studyTimer !== null) clearTimeout(studyTimer);
+        studyTimer = null;
+        studiedAt = performance.now();
+        studyRef.current.onBars(all);
+      } else studyTimer ??= setTimeout(() => studies(true), wait);
+    };
     const publish = () => {
       barsRef.current = all;
       setLast(all.length ? { bar: all.at(-1)!, prev: all.at(-2) } : null);
-      studyRef.current.onBars(all);
+      studies(true);
       profileRef.current();
+    };
+    const publishTick = () => {
+      barsRef.current = all;
+      frame ??= requestAnimationFrame(() => {
+        frame = null;
+        setLast(all.length ? { bar: all.at(-1)!, prev: all.at(-2) } : null);
+        profileRef.current();
+        studies(false);
+      });
     };
     const sink = {
       setBars: (bars: readonly Bar[]) => {
@@ -298,7 +325,7 @@ export function ChartView({ id }: { id: string }) {
         if (tail && bar.time === tail.time) all[all.length - 1] = bar;
         else all.push(bar);
         chart.updateBar(bar);
-        publish();
+        publishTick();
       },
       fitContent: () => chart.fitContent(),
       onNearStart: (cb: () => void) => chart.onNearStart(cb),
@@ -336,7 +363,11 @@ export function ChartView({ id }: { id: string }) {
       setFeedState,
     );
     void feed.start();
-    return () => feed.dispose();
+    return () => {
+      feed.dispose();
+      if (frame !== null) cancelAnimationFrame(frame);
+      if (studyTimer !== null) clearTimeout(studyTimer);
+    };
     // Only replay on/off matters here, not each step; the series kind only when it changes
     // between time bars and bricks or between brick types (deliberate dependencies).
   }, [
