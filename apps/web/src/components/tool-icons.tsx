@@ -97,6 +97,13 @@ export function ToolIcon({
         return <path {...S} d="M10 3v14M6 6l4-3 4 3M6 14l4 3 4-3" />;
       case 'date-range':
         return <path {...S} d="M3 10h14M6 6l-3 4 3 4M14 6l3 4-3 4" />;
+      case 'fixed-range-volume-profile':
+        return (
+          <g {...S}>
+            <path d="M4 3v14M16 3v14" strokeDasharray="2 2" />
+            <path d="M4 6h5M4 9h9M4 12h6M4 15h3" />
+          </g>
+        );
       case 'date-price-range':
         return (
           <g {...S}>

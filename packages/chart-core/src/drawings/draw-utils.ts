@@ -1,4 +1,5 @@
 import type { Px, Rect } from './geometry';
+import type { ProfileData } from '../profile-layer';
 import type { BoxAxes } from './box-handles';
 import { clipLine } from './geometry';
 import type { Drawing, DrawingPoint, DrawingStyle, ToolId } from './model';
@@ -30,6 +31,8 @@ export interface DrawContext {
   priceToY(price: number): number | null;
   /** Shared semi-transparent fill colors. */
   colors: { up: string; down: string; text: string; labelBg: string };
+  /** Volume profile of the bars between two times (fixed range tools), when available. */
+  profile?(from: number, to: number): ProfileData | null;
 }
 
 export interface HitContext {
@@ -40,6 +43,7 @@ export interface HitContext {
   drawing: Pick<Drawing, 'text' | 'options'>;
   data: DrawingPoint[];
   priceToY(price: number): number | null;
+  profile?(from: number, to: number): ProfileData | null;
 }
 
 export interface ToolDef {

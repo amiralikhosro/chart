@@ -366,8 +366,10 @@ export class LwcChart implements ChartCore {
   updateBar(bar: Bar): void {
     const last = this.bars.at(-1);
     if (last && bar.time < last.time) return; // stale; LWC would throw
-    if (last && bar.time === last.time) this.bars[this.bars.length - 1] = bar;
-    else {
+    if (last && bar.time === last.time) {
+      this.bars[this.bars.length - 1] = bar;
+      this.drawings.barsChanged();
+    } else {
       this.bars.push(bar);
       this.drawings.setBars(this.bars); // a new slot: the time map changed
     }
@@ -901,6 +903,13 @@ export class LwcChart implements ChartCore {
         horzLines: { color: t.grid, visible: this.grid.horz },
       },
     });
+  }
+
+  setProfileProvider(
+    provider:
+      ((from: number, to: number, rows: number, valueArea: number) => ProfileData | null) | null,
+  ): void {
+    this.drawings.setProfileProvider(provider);
   }
 
   setGrid(grid: { vert: boolean; horz: boolean }): void {

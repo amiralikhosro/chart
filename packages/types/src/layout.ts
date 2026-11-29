@@ -39,6 +39,9 @@ export const DrawingRecord = z.object({
         .max(24)
         .optional(),
       logLevels: z.boolean().optional(),
+      profileRows: z.number().int().min(4).max(200).optional(),
+      valueArea: z.number().min(10).max(100).optional(),
+      profileWidth: z.number().min(5).max(100).optional(),
       textAlign: z.enum(['left', 'center', 'right']).optional(),
       textVAlign: z.enum(['top', 'middle', 'bottom']).optional(),
       visibleOn: z

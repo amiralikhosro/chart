@@ -59,6 +59,7 @@ export const TOOL_IDS = [
   'arrow-up',
   'arrow-down',
   'flag',
+  'fixed-range-volume-profile',
 ] as const;
 
 export type ToolId = (typeof TOOL_IDS)[number];
@@ -92,6 +93,10 @@ export interface DrawingOptions {
   textColor?: string;
   /** Fibonacci/Gann tools: replaces the default levels. */
   levels?: DrawingLevel[];
+  /** Fixed range volume profile: price rows, value area %, profile width (% of range). */
+  profileRows?: number;
+  valueArea?: number;
+  profileWidth?: number;
   /** Fib retracement/extension: levels as ratios of log prices (log-scale charts). */
   logLevels?: boolean;
   /** Note/text placement: along the drawing (or around a text point), and above/on/below. */

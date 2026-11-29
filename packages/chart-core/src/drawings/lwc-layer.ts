@@ -1,4 +1,5 @@
 import type { CanvasRenderingTarget2D } from 'fancy-canvas';
+import type { ProfileData } from '../profile-layer';
 import { placeText, type TextFrame } from './draw-utils';
 import { applyBoxHandle, boxCursor, boxHandlePx, boxHandles, type BoxHandle } from './box-handles';
 import { suspendInteraction } from '../interaction';
@@ -53,6 +54,14 @@ interface Creating {
   stroke?: { pointerId: number; last: Px };
 }
 
+/** Volume profile of the bars between two times: (from, to, rows, valueArea 0..1). */
+export type ProfileProvider = (
+  from: number,
+  to: number,
+  rows: number,
+  valueArea: number,
+) => ProfileData | null;
+
 interface Drag {
   id: string;
   /** Box resize handle being dragged (rectangles, ranges), else null. */
@@ -99,6 +108,11 @@ export class DrawingLayer extends PluginBase {
   private invertMagnet = false;
   /** Where the next point would land (snap target), shown while a tool is active. */
   private hint: Px | null = null;
+  /** Volume profile of a time range, computed by the app (fixed range profiles). */
+  private profileProvider: ProfileProvider | null = null;
+  private profileCache = new Map<string, { key: string; data: ProfileData | null }>();
+  /** Bumped by every bar change, so profiles over the live bar recompute. */
+  private barsRev = 0;
   /** Interval kind of the chart: drawings limited to other kinds are skipped. */
   private intervalKind: IntervalKind | null = null;
   /** Where the press that placed a drawing's first point started (drag-to-create). */
@@ -320,7 +334,38 @@ export class DrawingLayer extends PluginBase {
 
   setBars(bars: readonly Bar[]): void {
     this.bars = bars;
+    this.barsRev++;
     this.refresh();
+  }
+
+  /** The last bar changed in place (live update). */
+  barsChanged(): void {
+    this.barsRev++;
+  }
+
+  setProfileProvider(provider: ProfileProvider | null): void {
+    this.profileProvider = provider;
+    this.profileCache.clear();
+    this.refresh();
+  }
+
+  /** A drawing's profile lookup, cached on its range, settings and the bars it covers. */
+  private profileFor(d: Drawing): (from: number, to: number) => ProfileData | null {
+    return (from, to) => {
+      const provider = this.profileProvider;
+      if (!provider) return null;
+      const rows = Math.round(Math.min(200, Math.max(4, d.options?.profileRows ?? 24)));
+      const va = Math.min(100, Math.max(10, d.options?.valueArea ?? 70)) / 100;
+      const lastTime = this.bars.at(-1)?.time ?? Infinity;
+      // Ranges over the live bar change with every tick; older ones only when history does.
+      const rev = to >= lastTime ? `live${this.barsRev}` : `n${this.bars.length}`;
+      const key = `${from}|${to}|${rows}|${va}|${rev}`;
+      const hit = this.profileCache.get(d.id);
+      if (hit?.key === key) return hit.data;
+      const data = provider(from, to, rows, va);
+      this.profileCache.set(d.id, { key, data });
+      return data;
+    };
   }
 
   /** Source of displayed bars for magnet snapping (computed lazily on snap only). */
@@ -607,6 +652,7 @@ export class DrawingLayer extends PluginBase {
           drawing: d,
           data: d.points,
           priceToY: this.priceToY,
+          profile: this.profileFor(d),
         })
       )
         return { id: d.id, anchor: null };
@@ -1001,6 +1047,7 @@ export class DrawingLayer extends PluginBase {
           barsBetween,
           priceToY: this.priceToY,
           colors: this.colors,
+          profile: d.id ? this.profileFor(d as Drawing) : undefined,
         });
         ctx.restore();
         if (d.text && def.defaultText === undefined)

@@ -1,4 +1,5 @@
 import { clipLine, distToSegment, inRect, rectFrom, type Px } from './geometry';
+import { fixedRangeVolumeProfile } from './frvp';
 import {
   fillOf,
   fillPolygon,
@@ -789,6 +790,7 @@ function marker(id: ToolId, title: string, kind: 'up' | 'down' | 'flag'): ToolDe
 // ---------------------------------------------------------------- registry
 
 export const MORE_TOOLS: ToolDef[] = [
+  fixedRangeVolumeProfile,
   trendAngle,
   infoLine,
   pitchfork('pitchfork', 'Pitchfork', 'andrews'),

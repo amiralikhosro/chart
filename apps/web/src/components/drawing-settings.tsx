@@ -191,6 +191,62 @@ export function DrawingSettings({ id, onClose }: { id: string; onClose: () => vo
                   />
                 </Row>
               )}
+              {caps.profile && (
+                <>
+                  <Row label="Rows">
+                    <input
+                      type="number"
+                      aria-label="Rows"
+                      min={4}
+                      max={200}
+                      value={opts.profileRows ?? 24}
+                      onChange={(e) => {
+                        const v = e.target.valueAsNumber;
+                        if (Number.isFinite(v))
+                          setOpt({ profileRows: Math.round(Math.min(200, Math.max(4, v))) });
+                      }}
+                      className={`${field} w-20`}
+                    />
+                  </Row>
+                  <Row label="Value area">
+                    <input
+                      type="number"
+                      aria-label="Value area %"
+                      min={10}
+                      max={100}
+                      value={opts.valueArea ?? 70}
+                      onChange={(e) => {
+                        const v = e.target.valueAsNumber;
+                        if (Number.isFinite(v))
+                          setOpt({ valueArea: Math.min(100, Math.max(10, v)) });
+                      }}
+                      className={`${field} w-20`}
+                    />
+                    <span className="text-xs text-fg-muted">%</span>
+                  </Row>
+                  <Row label="Width">
+                    <input
+                      type="range"
+                      aria-label="Profile width"
+                      min={5}
+                      max={100}
+                      value={opts.profileWidth ?? 30}
+                      onChange={(e) => setOpt({ profileWidth: Number(e.target.value) })}
+                      className="w-28"
+                    />
+                    <span className="w-10 text-right text-xs text-fg-muted tabular-nums">
+                      {opts.profileWidth ?? 30}%
+                    </span>
+                  </Row>
+                  <Row label="POC">
+                    <Check
+                      label="Extend right"
+                      checked={!!opts.extendRight}
+                      onChange={(extendRight) => setOpt({ extendRight })}
+                    />
+                  </Row>
+                </>
+              )}
               {caps.labels && (
                 <Row label="Labels">
                   <Check

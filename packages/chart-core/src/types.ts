@@ -175,6 +175,14 @@ export interface ChartCore {
   setSeriesKind(kind: SeriesKind): void;
   /** Interval kind of this chart, for drawings shown on some timeframes only. */
   setDrawingIntervalKind(kind: IntervalKind | null): void;
+  /**
+   * Volume profile of a time range for fixed range volume profile drawings (the app computes
+   * it in the engine). `valueArea` is 0..1.
+   */
+  setProfileProvider(
+    provider:
+      ((from: number, to: number, rows: number, valueArea: number) => ProfileData | null) | null,
+  ): void;
   /** Grid lines (both shown by default). */
   setGrid(grid: { vert: boolean; horz: boolean }): void;
   /** Price range the main price scale shows now (null before data). */

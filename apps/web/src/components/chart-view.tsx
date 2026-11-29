@@ -25,6 +25,18 @@ import { Legend } from './legend';
 import { ReplayControls } from './replay-controls';
 import { INDICATOR_BY_ID, resolveParams, toColumns } from '@/lib/indicators';
 
+/** Index of the first bar at or after `time` (bars are sorted by time). */
+function lowerBound(bars: readonly Bar[], time: number): number {
+  let lo = 0;
+  let hi = bars.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (bars[mid]!.time < time) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
 /** Reads resolved token values so the canvas matches the CSS theme. */
 function themeFromCss(el: HTMLElement): { theme: ChartTheme; palette: Palette } {
   const css = getComputedStyle(el);
@@ -369,6 +381,29 @@ export function ChartView({ id }: { id: string }) {
     };
     // Only replay on/off matters here, not each step (deliberate dependency).
   }, [chart, palette, compare, interval, replay === null, isBrickKind(seriesKind)]);
+
+  // Fixed range volume profile drawings: the profile of the bars between two times, binned by
+  // the engine (the same golden-tested function as the visible-range profile).
+  useEffect(() => {
+    if (!chart || !engine) return;
+    chart.setProfileProvider((from, to, rows, valueArea) => {
+      const bars = barsRef.current;
+      const lo = lowerBound(bars, from);
+      const hi = lowerBound(bars, to + 1);
+      if (hi - lo < 1) return null;
+      const c = toColumns(bars.slice(lo, hi));
+      const flat = engine.volume_profile(c.high, c.low, c.volume, rows, valueArea);
+      return {
+        low: flat[0]!,
+        high: flat[1]!,
+        poc: flat[2]!,
+        valueAreaLow: flat[3]!,
+        valueAreaHigh: flat[4]!,
+        rows: flat.subarray(5),
+      };
+    });
+    return () => chart.setProfileProvider(null);
+  }, [chart, engine]);
 
   // Volume profile of the visible bars (computed in WASM), once per frame at most.
   const profileInst = studies.find((x) => INDICATOR_BY_ID.get(x.type)?.profile);

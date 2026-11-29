@@ -11,7 +11,9 @@ export interface ProfileData {
   high: number;
   /** Volume per row, lowest price first. */
   rows: ArrayLike<number>;
+  /** Row index (not a price) of the point of control. */
   poc: number;
+  /** Inclusive row index range of the value area (not prices). */
   valueAreaLow: number;
   valueAreaHigh: number;
 }

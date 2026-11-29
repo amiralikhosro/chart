@@ -440,6 +440,8 @@ export interface ToolCapabilities {
   text: boolean;
   /** Default levels when the tool has editable levels. */
   levels: readonly number[] | null;
+  /** Volume profile settings (rows, value area, width). */
+  profile: boolean;
 }
 
 const EXTEND = new Set<ToolId>(['trend-line', 'ray', 'extended-line', 'arrow']);
@@ -462,6 +464,7 @@ const FILL = new Set<ToolId>([
   'price-label',
 ]);
 const LABELS = new Set<ToolId>([
+  'fixed-range-volume-profile',
   'horizontal-line',
   'horizontal-ray',
   'fib-retracement',
@@ -511,5 +514,6 @@ export function toolCapabilities(id: ToolId): ToolCapabilities {
     labels: LABELS.has(id),
     text: TOOL_BY_ID.get(id)?.defaultText !== undefined,
     levels: LEVELS[id] ?? null,
+    profile: id === 'fixed-range-volume-profile',
   };
 }

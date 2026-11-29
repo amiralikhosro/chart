@@ -868,6 +868,53 @@ test('Objects panel: Shift-click range, Ctrl-click toggle, bulk hide/group/delet
   expect(errors).toEqual([]);
 });
 
+test('fixed range volume profile: draw, resize from an edge, settings', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await mockBackend(page);
+  await page.goto('/');
+  await expect(page.getByTestId('legend')).toContainText(/O\s*\d/);
+  type P = { time: number; price: number };
+  type Stored = { tool: string; points: P[]; options?: Record<string, unknown> };
+  const stored = () =>
+    page.evaluate(
+      () =>
+        (JSON.parse(localStorage.getItem('workspace:v1') ?? '{}').state?.drawings?.[
+          'BINANCE:BTCUSDT'
+        ] ?? []) as Stored[],
+    );
+  const box = (await page.getByTestId('chart').boundingBox())!;
+  const at = (fx: number, fy: number) => [box.x + box.width * fx, box.y + box.height * fy] as const;
+  await page.getByRole('button', { name: 'More measure tools' }).click();
+  await page.getByRole('menuitem', { name: 'Fixed range volume profile' }).click();
+  await page.mouse.click(...at(0.2, 0.5));
+  await page.mouse.click(...at(0.5, 0.5));
+  await expect.poll(async () => (await stored())[0]?.tool).toBe('fixed-range-volume-profile');
+  const [f0] = await stored();
+
+  // Right edge handle (selected after creation): only the right time moves.
+  await page.mouse.move(...at(0.5, 0.5));
+  await page.mouse.down();
+  await page.mouse.move(...at(0.7, 0.5), { steps: 8 });
+  await page.mouse.up();
+  await expect
+    .poll(async () => (await stored())[0]!.points[1]!.time)
+    .toBeGreaterThan(f0!.points[1]!.time);
+  expect((await stored())[0]!.points[0]).toEqual(f0!.points[0]);
+
+  // Settings: rows and value area.
+  await page.mouse.dblclick(...at(0.3, 0.5));
+  const dlg = page.getByRole('dialog', { name: 'Fixed range volume profile settings' });
+  await dlg.getByLabel('Rows').fill('40');
+  await dlg.getByLabel('Value area %').fill('68');
+  await dlg.getByRole('button', { name: 'OK' }).click();
+  await expect
+    .poll(async () => (await stored())[0]!.options)
+    .toMatchObject({ profileRows: 40, valueArea: 68 });
+
+  expect(errors).toEqual([]);
+});
+
 test('more drawing tools: pitchfork, brush, callout text, drawing list and hide-all', async ({
   page,
 }) => {
