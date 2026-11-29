@@ -152,6 +152,8 @@ export interface ChartCore {
   /** Abandon a drawing in progress, else clear the selection. */
   cancelDrawing(): void;
   selectedDrawing(): string | null;
+  /** Select a drawing (emits a 'select' event); null clears the selection. */
+  selectDrawing(id: string | null): void;
   setDrawingStyle(style: DrawingStyle): void;
   setMagnet(on: boolean): void;
   onDrawingEvent(callback: (e: DrawingEvent) => void): Unsubscribe;

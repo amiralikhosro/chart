@@ -113,6 +113,29 @@ export function DrawingToolbar() {
       >
         <ToolIcon tool="magnet" />
       </button>
+      <HideAllButton />
     </nav>
+  );
+}
+
+/** Hides (or shows again) every drawing on the active chart's symbol. */
+function HideAllButton() {
+  const chart = useWorkspace((s) => s.chart);
+  const list = useWorkspace((s) => s.drawings[s.ticker]);
+  const hidden = !!list?.length && list.every((d) => d.hidden);
+  return (
+    <button
+      type="button"
+      className={`${btn} ${hidden ? 'bg-surface-raised text-accent' : ''}`}
+      aria-pressed={hidden}
+      aria-label={hidden ? 'Show all drawings' : 'Hide all drawings'}
+      title={hidden ? 'Show all drawings' : 'Hide all drawings'}
+      disabled={!list?.length}
+      onClick={() => {
+        for (const d of list ?? []) chart?.updateDrawing(d.id, { hidden: !hidden });
+      }}
+    >
+      <ToolIcon tool={hidden ? 'eye-off' : 'eye'} />
+    </button>
   );
 }

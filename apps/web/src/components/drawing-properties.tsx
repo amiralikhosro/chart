@@ -1,6 +1,6 @@
 'use client';
 
-import type { DrawingStyle } from '@repo/chart-core';
+import { TOOLS, type DrawingStyle } from '@repo/chart-core';
 import { useWorkspace } from '@/lib/store';
 import { ToolIcon } from './tool-icons';
 
@@ -75,9 +75,10 @@ export function DrawingProperties() {
           </svg>
         </button>
       ))}
-      {d.tool === 'text' && (
+      {TOOLS.find((t) => t.id === d.tool)?.defaultText !== undefined && (
         <input
           aria-label="Text"
+          placeholder="Text"
           value={d.text ?? ''}
           onChange={(e) => chart.updateDrawing(d.id, { text: e.target.value })}
           className="ml-1 h-7 w-40 rounded border border-border bg-bg px-2 text-sm outline-none focus:border-accent"

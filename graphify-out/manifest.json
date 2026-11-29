@@ -3161,6 +3161,72 @@
     "ast_hash": "66c850813f01f729e6104b53795e82ba",
     "semantic_hash": ""
   },
+  "apps/api/drizzle/0000_auth.sql": {
+    "mtime": 1795940161.941329,
+    "seen": 1795974786.1707191,
+    "ast_hash": "cdf70e2a4daba8319fb1feb983151c50",
+    "semantic_hash": ""
+  },
+  "apps/api/drizzle/0001_auth_indexes.sql": {
+    "mtime": 1795940183.182005,
+    "seen": 1795974786.170721,
+    "ast_hash": "92d90b9d8224758bf57f0be6c1867fa9",
+    "semantic_hash": ""
+  },
+  "apps/api/drizzle/0002_layouts.sql": {
+    "mtime": 1795946776.6695278,
+    "seen": 1795974786.1707218,
+    "ast_hash": "5ea3781c7f3dde34fb44e76a57b5fe16",
+    "semantic_hash": ""
+  },
+  "apps/api/drizzle/0003_alerts.sql": {
+    "mtime": 1795947911.3368816,
+    "seen": 1795974786.170723,
+    "ast_hash": "2001b5b264a395be1547b936023f8f70",
+    "semantic_hash": ""
+  },
+  "apps/api/drizzle/0004_scripts.sql": {
+    "mtime": 1795950491.0534031,
+    "seen": 1795974786.1707242,
+    "ast_hash": "25fa73415607a7548578f90268d2e751",
+    "semantic_hash": ""
+  },
+  "apps/api/drizzle/0005_paper.sql": {
+    "mtime": 1795956352.4240434,
+    "seen": 1795974786.170725,
+    "ast_hash": "74accb404e695031f1a2ca7f936d0128",
+    "semantic_hash": ""
+  },
+  "apps/api/drizzle/0006_script_alerts.sql": {
+    "mtime": 1795958208.5929053,
+    "seen": 1795974786.170726,
+    "ast_hash": "fa47b4a3e3481e1b6d87e8696bf79e3a",
+    "semantic_hash": ""
+  },
+  "infra/postgres/init.sql": {
+    "mtime": 1795943801.90393,
+    "seen": 1795974786.1708753,
+    "ast_hash": "38057b45eeb72bdfbc1e25e083fc7d12",
+    "semantic_hash": ""
+  },
+  "infra/postgres/migrations/0001_market.sql": {
+    "mtime": 1795943801.9069304,
+    "seen": 1795974786.1708765,
+    "ast_hash": "b6c1eb042f5d996fb25beb3988d0fd21",
+    "semantic_hash": ""
+  },
+  "infra/postgres/migrations/0002_backfill_state.sql": {
+    "mtime": 1795944174.0158632,
+    "seen": 1795974786.1708772,
+    "ast_hash": "a987fa7d7f773a48b37f03eb00270ade",
+    "semantic_hash": ""
+  },
+  "infra/postgres/migrations/0003_universe.sql": {
+    "mtime": 1795952164.41856,
+    "seen": 1795974786.170878,
+    "ast_hash": "f5d0bcba7ec2fc20110214a8f4a4f7be",
+    "semantic_hash": ""
+  },
   "pnpm-lock.yaml": {
     "mtime": 1795958247.4571238,
     "seen": 1795974768.998514,

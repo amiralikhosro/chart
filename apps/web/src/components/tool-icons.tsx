@@ -12,7 +12,11 @@ const dot = (cx: number, cy: number) => (
 );
 
 /** 20×20 line icons for drawing tools (original artwork). */
-export function ToolIcon({ tool }: { tool: ToolId | 'cursor' | 'magnet' | 'trash' }) {
+export function ToolIcon({
+  tool,
+}: {
+  tool: ToolId | 'cursor' | 'magnet' | 'trash' | 'eye' | 'eye-off' | 'lock' | 'list';
+}) {
   const body = (() => {
     switch (tool) {
       case 'cursor':
@@ -101,6 +105,120 @@ export function ToolIcon({ tool }: { tool: ToolId | 'cursor' | 'magnet' | 'trash
         );
       case 'text':
         return <path {...S} d="M5 5h10M10 5v11M8 16h4" />;
+      case 'trend-angle':
+        return (
+          <g {...S}>
+            <path d="M3 16L16 5M3 16h13" />
+            <path d="M9 16a6 6 0 00-1.4-3.9" />
+          </g>
+        );
+      case 'info-line':
+        return (
+          <g {...S}>
+            <path d="M3 17L15 7" />
+            <rect x="11" y="2" width="7" height="4" rx="1" />
+          </g>
+        );
+      case 'pitchfork':
+        return (
+          <g {...S}>
+            <path d="M2 10L9 10M9 5v10M9 10h9M9 5h9M9 15h9" />
+            {dot(2, 10)}
+          </g>
+        );
+      case 'schiff-pitchfork':
+        return (
+          <g {...S}>
+            <path d="M2 14L9 10M9 5v10M9 10l9-3M9 5l9-3M9 15l9-3" />
+          </g>
+        );
+      case 'modified-schiff-pitchfork':
+        return (
+          <g {...S}>
+            <path d="M2 16l3-4 4-2M9 5v10M9 10l9-2M9 5l9-2M9 15l9-2" />
+          </g>
+        );
+      case 'ellipse':
+        return <ellipse {...S} cx="10" cy="10" rx="8" ry="5" />;
+      case 'circle':
+        return (
+          <g {...S}>
+            <circle cx="10" cy="10" r="7" />
+            {dot(10, 10)}
+          </g>
+        );
+      case 'triangle':
+        return <path {...S} d="M10 3l7 13H3z" />;
+      case 'brush':
+        return <path {...S} d="M3 15c3-1 3-6 6-6s2 5 5 4 2-6 3-8" />;
+      case 'fib-extension':
+        return <path {...S} d="M2 17l5-8 3 4M10 3h8M10 7h8M10 11h8M10 15h8" />;
+      case 'fib-channel':
+        return <path {...S} d="M2 14l16-8M2 17l16-8M2 11l16-8" />;
+      case 'fib-fan':
+        return <path {...S} d="M3 17L18 3M3 17l15-6M3 17l15-2M3 17h15" />;
+      case 'fib-time-zone':
+        return <path {...S} d="M3 3v14M5 3v14M8 3v14M12 3v14M18 3v14" />;
+      case 'fib-circles':
+        return (
+          <g {...S}>
+            <circle cx="10" cy="10" r="3" />
+            <circle cx="10" cy="10" r="5.5" />
+            <circle cx="10" cy="10" r="8" />
+          </g>
+        );
+      case 'gann-box':
+        return <path {...S} d="M3 3h14v14H3zM7.5 3v14M12.5 3v14M3 7.5h14M3 12.5h14" />;
+      case 'gann-fan':
+        return <path {...S} d="M3 17L17 3M3 17L17 10M3 17l7-14M3 17h14M3 17V3" />;
+      case 'xabcd':
+        return (
+          <g {...S}>
+            <path d="M2 16L6 4l4 8 4-6 4 10" />
+            <path d="M2 16l8-4M6 4l8 2" strokeDasharray="2 2" />
+          </g>
+        );
+      case 'abcd':
+        return <path {...S} d="M2 15L8 5l4 7 6-9" />;
+      case 'head-shoulders':
+        return <path {...S} d="M1 16l3-7 3 5 3-11 3 11 3-5 3 7M5 13h11" />;
+      case 'triangle-pattern':
+        return <path {...S} d="M2 4l4 12 4-8 3 6 3-3M2 4l16 7M6 16l12-5" />;
+      case 'three-drives':
+        return <path {...S} d="M1 17l3-6 2 3 4-8 2 3 4-7 3 2" />;
+      case 'elliott-impulse':
+        return <path {...S} d="M1 17l4-8 3 4 5-11 2 5 4-4" />;
+      case 'elliott-correction':
+        return <path {...S} d="M2 4l6 9 4-5 6 9" />;
+      case 'elliott-triangle':
+        return <path {...S} d="M1 10l4-7 3 13 3-10 3 7 3-4 2 2" />;
+      case 'elliott-combo':
+        return <path {...S} d="M2 4l5 8 4-4 7 9" />;
+      case 'callout':
+        return <path {...S} d="M3 4h14v8H9l-4 4v-4H3z" />;
+      case 'price-label':
+        return <path {...S} d="M2 10l4-4h12v8H6z" />;
+      case 'arrow-up':
+        return <path {...S} d="M10 3l6 7h-4v7H8v-7H4z" />;
+      case 'arrow-down':
+        return <path {...S} d="M10 17l6-7h-4V3H8v7H4z" />;
+      case 'flag':
+        return <path {...S} d="M5 18V2M5 3h11l-3 4 3 4H5" />;
+      case 'eye':
+        return (
+          <g {...S}>
+            <path d="M1.5 10S5 4 10 4s8.5 6 8.5 6S15 16 10 16 1.5 10 1.5 10z" />
+            <circle cx="10" cy="10" r="2.5" />
+          </g>
+        );
+      case 'eye-off':
+        return (
+          <path {...S} d="M1.5 10S5 4 10 4s8.5 6 8.5 6S15 16 10 16 1.5 10 1.5 10zM3 17L17 3" />
+        );
+      case 'lock':
+        return <path {...S} d="M5 9h10v8H5zM7 9V6a3 3 0 016 0v3" />;
+      case 'list':
+        return <path {...S} d="M7 5h10M7 10h10M7 15h10M3 5h.5M3 10h.5M3 15h.5" />;
       case 'magnet':
         return <path {...S} d="M5 3v7a5 5 0 0010 0V3M5 6h3M12 6h3" />;
       case 'trash':

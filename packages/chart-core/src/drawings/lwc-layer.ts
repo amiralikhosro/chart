@@ -23,6 +23,7 @@ import {
 } from './model';
 import { TimeMap } from './time-map';
 import { TOOL_BY_ID } from './tools';
+import { BRUSH_MAX_POINTS, BRUSH_STEP } from './tools-more';
 
 const ANCHOR_RADIUS = 5;
 const ANCHOR_HIT = 7;
@@ -41,6 +42,8 @@ interface Creating {
   tool: ToolId;
   points: DrawingPoint[];
   preview: DrawingPoint | null;
+  /** Freehand stroke: the pointer that draws it and its last sampled pane position. */
+  stroke?: { pointerId: number; last: Px };
 }
 
 interface Drag {
@@ -198,6 +201,12 @@ export class DrawingLayer extends PluginBase {
     return this.selected;
   }
 
+  /** Select a drawing from outside the chart (e.g. the drawing list); null clears. */
+  selectDrawing(id: string | null): void {
+    if (id !== null && !this.drawings.some((d) => d.id === id)) return;
+    this.select(id);
+  }
+
   // ------------------------------------------------------------ hover (chart API)
 
   hitTest(x: number, y: number): PrimitiveHoveredItem | null {
@@ -220,6 +229,8 @@ export class DrawingLayer extends PluginBase {
     }
     return this.map;
   }
+
+  private priceToY = (price: number): number | null => this.series.priceToCoordinate(price);
 
   private toPx(p: DrawingPoint): Px | null {
     const logical = this.timeMap().timeToLogical(p.time);
@@ -288,7 +299,7 @@ export class DrawingLayer extends PluginBase {
   private hitAt(p: Px): { id: string; anchor: number | null } | null {
     const rect = this.paneRect();
     const sel = this.drawings.find((d) => d.id === this.selected);
-    if (sel && !sel.locked) {
+    if (sel && !sel.locked && TOOL_BY_ID.get(sel.tool)?.anchors !== false) {
       const pts = sel.points.map((q) => this.toPx(q));
       const anchor = pts.findIndex(
         (q) => q !== null && Math.hypot(q.x - p.x, q.y - p.y) <= ANCHOR_HIT,
@@ -302,7 +313,17 @@ export class DrawingLayer extends PluginBase {
       const pts = d.points.map((q) => this.toPx(q));
       if (pts.some((q) => q === null)) continue;
       const def = TOOL_BY_ID.get(d.tool);
-      if (def?.hit({ pts: pts as Px[], p, rect, tol: BODY_HIT, drawing: d }))
+      if (
+        def?.hit({
+          pts: pts as Px[],
+          p,
+          rect,
+          tol: BODY_HIT,
+          drawing: d,
+          data: d.points,
+          priceToY: this.priceToY,
+        })
+      )
         return { id: d.id, anchor: null };
     }
     return null;
@@ -320,6 +341,17 @@ export class DrawingLayer extends PluginBase {
       if (!point) return;
       this.suspendChart();
       const def = TOOL_BY_ID.get(this.tool)!;
+      if (def.freehand) {
+        this.chart.chartElement().setPointerCapture?.(e.pointerId);
+        this.creating = {
+          tool: this.tool,
+          points: [point],
+          preview: null,
+          stroke: { pointerId: e.pointerId, last: p },
+        };
+        this.refresh();
+        return;
+      }
       const creating = this.creating ?? { tool: this.tool, points: [], preview: null };
       creating.points.push(point);
       this.creating = creating;
@@ -354,6 +386,18 @@ export class DrawingLayer extends PluginBase {
   };
 
   private onPointerMove = (e: PointerEvent): void => {
+    const stroke = this.creating?.stroke;
+    if (stroke) {
+      if (e.pointerId !== stroke.pointerId) return;
+      const p = this.panePoint(e);
+      if (!p || Math.hypot(p.x - stroke.last.x, p.y - stroke.last.y) < BRUSH_STEP) return;
+      const point = this.toData(p, false);
+      if (!point || this.creating!.points.length >= BRUSH_MAX_POINTS) return;
+      this.creating!.points.push(point);
+      stroke.last = p;
+      this.refresh();
+      return;
+    }
     if (this.creating) {
       const p = this.panePoint(e);
       const point = p && this.toData(p, true);
@@ -389,7 +433,8 @@ export class DrawingLayer extends PluginBase {
       const map = this.timeMap();
       points = drag.original.map((q) => {
         const l = map.timeToLogical(q.time);
-        const time = l === null ? q.time : (map.logicalToTime(Math.round(l) + dl) ?? q.time);
+        // Keep each point's offset within its slot (brush samples lie between bars).
+        const time = l === null ? q.time : (map.logicalToTime(l + dl) ?? q.time);
         return { time, price: q.price + dp };
       });
     }
@@ -407,6 +452,14 @@ export class DrawingLayer extends PluginBase {
       if (moved) this.changed();
       return;
     }
+    const stroke = this.creating?.stroke;
+    if (stroke && e.pointerId === stroke.pointerId) {
+      this.chart.chartElement().releasePointerCapture?.(e.pointerId);
+      if (this.creating!.points.length >= 2) this.finishCreation(this.creating!.points);
+      else this.endGesture();
+      this.refresh();
+      return;
+    }
     // Creation keeps the chart suspended between clicks only while a point is placed.
     if (!this.creating) this.resumeChart();
   };
@@ -414,7 +467,8 @@ export class DrawingLayer extends PluginBase {
   private finishCreation(points: DrawingPoint[]): void {
     const tool = this.creating!.tool;
     const drawing: Drawing = { id: newId(), tool, points, style: { ...this.style } };
-    if (tool === 'text') drawing.text = 'Text';
+    const text = TOOL_BY_ID.get(tool)?.defaultText;
+    if (text !== undefined) drawing.text = text;
     this.drawings.push(drawing);
     this.creating = null;
     this.resumeChart();
@@ -518,10 +572,12 @@ export class DrawingLayer extends PluginBase {
           drawing: d,
           formatPrice: (v) => fmt.format(v),
           barsBetween,
+          priceToY: this.priceToY,
           colors: this.colors,
         });
         ctx.restore();
-        if (d.id && d.id === this.selected) this.drawAnchors(ctx, pts as Px[], style.color);
+        if (d.id && d.id === this.selected && def.anchors !== false)
+          this.drawAnchors(ctx, pts as Px[], style.color);
       }
       ctx.restore();
     });

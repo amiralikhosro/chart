@@ -421,6 +421,10 @@ export class LwcChart implements ChartCore {
     return this.drawings.selectedId();
   }
 
+  selectDrawing(id: string | null): void {
+    this.drawings.selectDrawing(id);
+  }
+
   setDrawingStyle(style: DrawingStyle): void {
     this.drawings.setDefaultStyle(style);
   }

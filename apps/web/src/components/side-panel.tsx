@@ -3,12 +3,13 @@
 import { useState } from 'react';
 import { useWorkspace } from '@/lib/store';
 import { AlertsPanel } from './alerts-panel';
+import { ObjectTree } from './object-tree';
 import { OrderBook } from './order-book';
 import { Watchlist } from './watchlist';
 
-/** Right sidebar: watchlist, order book and alerts. */
+/** Right sidebar: watchlist, order book, alerts and the drawing list. */
 export function SidePanel() {
-  const [tab, setTab] = useState<'watchlist' | 'book' | 'alerts'>('watchlist');
+  const [tab, setTab] = useState<'watchlist' | 'book' | 'alerts' | 'objects'>('watchlist');
   const ticker = useWorkspace((s) => s.ticker);
   const setAlertDraft = useWorkspace((s) => s.setAlertDraft);
   const tabBtn = (id: typeof tab, label: string) => (
@@ -30,11 +31,14 @@ export function SidePanel() {
         {tabBtn('watchlist', 'Watchlist')}
         {tabBtn('book', 'Book')}
         {tabBtn('alerts', 'Alerts')}
+        {tabBtn('objects', 'Objects')}
       </div>
       {tab === 'watchlist' ? (
         <Watchlist />
       ) : tab === 'book' ? (
         <OrderBook />
+      ) : tab === 'objects' ? (
+        <ObjectTree />
       ) : (
         <AlertsPanel onCreate={() => setAlertDraft({ ticker })} />
       )}

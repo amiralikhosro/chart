@@ -5,7 +5,10 @@ import { Interval } from './core';
 export const DrawingRecord = z.object({
   id: z.string().max(64),
   tool: z.string().max(32),
-  points: z.array(z.object({ time: z.number().finite(), price: z.number().finite() })).max(8),
+  points: z
+    .array(z.object({ time: z.number().finite(), price: z.number().finite() }))
+    // Brush strokes carry up to 400 samples; every other tool at most 7 points.
+    .max(400),
   style: z.object({
     color: z.string().max(32),
     width: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]),

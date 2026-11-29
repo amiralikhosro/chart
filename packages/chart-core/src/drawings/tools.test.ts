@@ -1,13 +1,34 @@
 import { describe, expect, it } from 'vitest';
 import { TOOL_IDS } from './model';
 import { TOOLS, TOOL_BY_ID } from './tools';
+import { fibExtensionPrices, FIB_TIME_ZONES } from './tools-more';
+import type { DrawContext } from './draw-utils';
 
 const rect = { left: 0, top: 0, right: 500, bottom: 300 };
 const hit = (
   id: (typeof TOOL_IDS)[number],
   pts: { x: number; y: number }[],
   p: { x: number; y: number },
-) => TOOL_BY_ID.get(id)!.hit({ pts, p, rect, tol: 5, drawing: {} });
+) =>
+  TOOL_BY_ID.get(id)!.hit({
+    pts,
+    p,
+    rect,
+    tol: 5,
+    drawing: {},
+    // Price = 300 - y: a linear scale where y and price are interchangeable.
+    data: pts.map((q) => ({ time: q.x, price: 300 - q.y })),
+    priceToY: (price) => 300 - price,
+  });
+
+/** A canvas context that accepts every call (draw smoke tests). */
+const ctx = new Proxy(
+  {},
+  {
+    get: (_t, k) => (k === 'measureText' ? () => ({ width: 30 }) : () => undefined),
+    set: () => true,
+  },
+) as unknown as CanvasRenderingContext2D;
 
 describe('drawing tools', () => {
   it('defines every tool id exactly once', () => {
@@ -41,5 +62,106 @@ describe('drawing tools', () => {
     expect(pts[2]).toEqual({ time: 3600, price: 95 });
     const moved = long.constrain!([pts[0]!, { time: 7200, price: 112 }, pts[2]!], 1);
     expect(moved[2]!.time).toBe(7200);
+  });
+
+  it('every tool draws and hit-tests with its full point count and while being placed', () => {
+    for (const t of TOOLS) {
+      const n = t.freehand ? 5 : t.clicks;
+      for (let k = 1; k <= n; k++) {
+        const pts = Array.from({ length: k }, (_, i) => ({ x: 50 + i * 40, y: i % 2 ? 80 : 200 }));
+        const data = pts.map((q) => ({ time: q.x, price: 300 - q.y }));
+        const full = k === n ? (t.complete?.(data) ?? data) : data;
+        const c: DrawContext = {
+          ctx,
+          pts: full.map((d) => ({ x: d.time, y: 300 - d.price })),
+          data: full,
+          rect,
+          style: { color: '#2f8cf0', width: 2, dash: 'solid' },
+          drawing: { text: t.defaultText },
+          formatPrice: (v) => v.toFixed(2),
+          barsBetween: () => 3,
+          priceToY: (v) => 300 - v,
+          colors: { up: '#0f0', down: '#f00', text: '#fff', labelBg: '#000' },
+        };
+        expect(() => t.draw(c), `${t.id} with ${k} points`).not.toThrow();
+        expect(typeof hit(t.id, c.pts, { x: 60, y: 190 })).toBe('boolean');
+      }
+    }
+  });
+
+  it('pitchfork: median from the handle through the midpoint of the swing, tines parallel', () => {
+    const pts = [
+      { x: 100, y: 150 },
+      { x: 200, y: 100 },
+      { x: 200, y: 200 },
+    ];
+    // Median: y = 150 to the right, beyond the midpoint (200, 150).
+    expect(hit('pitchfork', pts, { x: 400, y: 151 })).toBe(true);
+    // Upper tine through (200, 100), horizontal too.
+    expect(hit('pitchfork', pts, { x: 450, y: 100 })).toBe(true);
+    expect(hit('pitchfork', pts, { x: 450, y: 125 })).toBe(false);
+    // Schiff: the median starts half-way to p1 in price, so it slopes down from (100, 125).
+    expect(hit('schiff-pitchfork', pts, { x: 300, y: 175 })).toBe(true);
+  });
+
+  it('trend-based Fib extension projects the A→B move from C', () => {
+    const levels = fibExtensionPrices(100, 150, 120);
+    expect(levels.find((l) => l.level === 1)!.price).toBe(170);
+    expect(levels.find((l) => l.level === 1.618)!.price).toBeCloseTo(200.9, 9);
+    // Level 1 at price 170 → y 130, drawn from C's x rightwards.
+    const pts = [
+      { x: 100, y: 200 },
+      { x: 200, y: 150 },
+      { x: 250, y: 180 },
+    ];
+    expect(hit('fib-extension', pts, { x: 300, y: 130 })).toBe(true);
+    expect(hit('fib-extension', pts, { x: 300, y: 140 })).toBe(false);
+  });
+
+  it('Fib time zones repeat the A→B span at Fibonacci multiples', () => {
+    expect(FIB_TIME_ZONES.slice(0, 8)).toEqual([0, 1, 2, 3, 5, 8, 13, 21]);
+    const pts = [
+      { x: 10, y: 100 },
+      { x: 30, y: 100 },
+    ];
+    expect(hit('fib-time-zone', pts, { x: 110, y: 5 })).toBe(true); // 5 × 20
+    expect(hit('fib-time-zone', pts, { x: 90, y: 5 })).toBe(false); // 4 × 20
+  });
+
+  it('Gann fan: the 1×1 line passes through B, the 2×1 reaches its price in half the time', () => {
+    const pts = [
+      { x: 0, y: 200 },
+      { x: 100, y: 100 },
+    ];
+    expect(hit('gann-fan', pts, { x: 150, y: 50 })).toBe(true);
+    expect(hit('gann-fan', pts, { x: 50, y: 100 })).toBe(true);
+    expect(hit('gann-fan', pts, { x: 100, y: 130 })).toBe(false);
+  });
+
+  it('patterns hit along their legs; shapes hit inside', () => {
+    const xabcd = [
+      { x: 0, y: 200 },
+      { x: 50, y: 50 },
+      { x: 100, y: 150 },
+      { x: 150, y: 80 },
+      { x: 200, y: 180 },
+    ];
+    expect(hit('xabcd', xabcd, { x: 25, y: 125 })).toBe(true);
+    expect(hit('xabcd', xabcd, { x: 25, y: 20 })).toBe(false);
+    const tri = [
+      { x: 0, y: 0 },
+      { x: 100, y: 0 },
+      { x: 50, y: 100 },
+    ];
+    expect(hit('triangle', tri, { x: 50, y: 30 })).toBe(true);
+    expect(hit('triangle', tri, { x: 95, y: 90 })).toBe(false);
+    expect(hit('brush', tri, { x: 75, y: 50 })).toBe(true);
+  });
+
+  it('text-carrying tools declare their default text', () => {
+    expect(TOOL_BY_ID.get('text')!.defaultText).toBe('Text');
+    expect(TOOL_BY_ID.get('callout')!.defaultText).toBe('Callout');
+    expect(TOOL_BY_ID.get('arrow-up')!.defaultText).toBe('');
+    expect(TOOL_BY_ID.get('trend-line')!.defaultText).toBeUndefined();
   });
 });

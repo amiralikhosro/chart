@@ -3,7 +3,7 @@
 ## Corpus Check
 - 537 files · ~403,403 words
 - Verdict: corpus is large enough that graph structure adds value.
-- Unclassified: 28 file(s) not represented in the graph (top: .csv 19, (none) 5, .graphify-bak 1)
+- Unclassified: 27 file(s) not represented in the graph (top: .csv 19, (none) 5, .example 1)
 
 ## Summary
 - 6361 nodes · 9524 edges · 394 communities (280 shown, 114 thin omitted)
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `52495625`
+- Built from commit: `437cdee4`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -418,16 +418,16 @@
 10. `Workspace()` - 28 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `Flake Triage Table` --references--> `load()`  [INFERRED]
-  .claude/agents/testing-test-automation-engineer.md → apps/web/src/app/(markets)/symbols/[slug]/page.tsx
-- `Reuse Page State (serial only — trade-off with isolation)` --references--> `page()`  [INFERRED]
-  .claude/skills/playwright-best-practices/infrastructure-ci-cd/performance.md → apps/web/src/lib/chart-feed.test.ts
-- `General` --references--> `defaults()`  [INFERRED]
-  .claude/skills/lightweight-charts-plugin-authoring/references/toolkit.md → apps/web/src/lib/indicator-alerts.ts
-- ``custom-series/hit-test` — `distanceToRange`, `seriesHitTestTolerance`, `nearestBar`, `nearestVerticalRange`, `createHitTestDataCache`` --references--> `span()`  [INFERRED]
-  .claude/skills/lightweight-charts-plugin-authoring/references/toolkit.md → crates/engine-core/tests/golden/gen.py
 - `Ground rules` --references--> `ChartCore`  [INFERRED]
   CLAUDE.md → packages/chart-core/src/types.ts
+- `3.1 Stack decisions` --references--> `ChartCore`  [INFERRED]
+  docs/PLAN.md → packages/chart-core/src/types.ts
+- `Layout` --references--> `ChartCore`  [INFERRED]
+  README.md → packages/chart-core/src/types.ts
+- ``custom-series/hit-test` — `distanceToRange`, `seriesHitTestTolerance`, `nearestBar`, `nearestVerticalRange`, `createHitTestDataCache`` --references--> `span()`  [INFERRED]
+  .claude/skills/lightweight-charts-plugin-authoring/references/toolkit.md → crates/engine-core/tests/golden/gen.py
+- `General` --references--> `defaults()`  [INFERRED]
+  .claude/skills/lightweight-charts-plugin-authoring/references/toolkit.md → apps/web/src/lib/indicator-alerts.ts
 
 ## Import Cycles
 - 1-file cycle: `crates/engine-core/src/ema.rs -> crates/engine-core/src/ema.rs`
@@ -439,10 +439,10 @@
 - 2-file cycle: `crates/engine-core/src/heikin_ashi.rs -> crates/engine-core/src/lib.rs -> crates/engine-core/src/heikin_ashi.rs`
 - 2-file cycle: `crates/engine-core/src/lib.rs -> crates/engine-core/src/macd.rs -> crates/engine-core/src/lib.rs`
 - 2-file cycle: `crates/engine-core/src/lib.rs -> crates/engine-core/src/stoch.rs -> crates/engine-core/src/lib.rs`
-- 2-file cycle: `crates/engine-core/src/atr.rs -> crates/engine-core/src/lib.rs -> crates/engine-core/src/atr.rs`
 - 2-file cycle: `crates/engine-core/src/bands.rs -> crates/engine-core/src/lib.rs -> crates/engine-core/src/bands.rs`
 - 2-file cycle: `crates/engine-core/src/bricks.rs -> crates/engine-core/src/lib.rs -> crates/engine-core/src/bricks.rs`
 - 2-file cycle: `crates/engine-core/src/lib.rs -> crates/engine-core/src/rsi.rs -> crates/engine-core/src/lib.rs`
+- 2-file cycle: `crates/engine-core/src/atr.rs -> crates/engine-core/src/lib.rs -> crates/engine-core/src/atr.rs`
 - 3-file cycle: `crates/engine-core/src/ema.rs -> crates/engine-core/src/lib.rs -> crates/engine-core/src/macd.rs -> crates/engine-core/src/ema.rs`
 - 3-file cycle: `crates/engine-core/src/ema.rs -> crates/engine-core/src/sma.rs -> crates/engine-core/src/lib.rs -> crates/engine-core/src/ema.rs`
 - 3-file cycle: `crates/engine-core/src/lib.rs -> crates/engine-core/src/stoch.rs -> crates/engine-core/src/sma.rs -> crates/engine-core/src/lib.rs`
@@ -1571,7 +1571,7 @@ Cohesion: 0.50
 Nodes (3): printWidth, singleQuote, trailingComma
 
 ## Knowledge Gaps
-- **191 isolated node(s):** `../../tsconfig.base.json`, `../../tsconfig.base.json`, `ZeroPeriod`, `LengthMismatch`, `NonPositive` (+186 more)
+- **191 isolated node(s):** `Limit`, `Market`, `Stop`, `Buy`, `Sell` (+186 more)
   These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 3795 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
 - **114 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
@@ -1579,16 +1579,16 @@ Nodes (3): printWidth, singleQuote, trailingComma
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `page()` connect `page` to `Test Optimization`, `Interval`?**
-  _High betweenness centrality (0.078) - this node is a cross-community bridge._
+  _High betweenness centrality (0.083) - this node is a cross-community bridge._
 - **Are the 3 inferred relationships involving `ChartCore` (e.g. with `Ground rules` and `3.1 Stack decisions`) actually correct?**
   _`ChartCore` has 3 INFERRED edges - model-reasoned connections that need verification._
-- **What connects `../../tsconfig.base.json`, `../../tsconfig.base.json`, `ZeroPeriod` to the rest of the system?**
+- **What connects `Limit`, `Market`, `Stop` to the rest of the system?**
   _191 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `broker/src/main.rs` be split into smaller, more focused modules?**
   _Cohesion score 0.05742296918767507 - nodes in this community are weakly interconnected._
 - **Why does `Fixtures & Hooks` connect `Fixtures & Hooks` to `Hooks`, `playwright-best-practices/SKILL.md`, `page`?**
-  _High betweenness centrality (0.057) - this node is a cross-community bridge._
+  _High betweenness centrality (0.059) - this node is a cross-community bridge._
 - **Should `indicators.ts` be split into smaller, more focused modules?**
   _Cohesion score 0.0642243328810493 - nodes in this community are weakly interconnected._
 - **Why does `Anti-Patterns to Avoid` connect `page` to `Fixtures & Hooks`?**
-  _High betweenness centrality (0.056) - this node is a cross-community bridge._
+  _High betweenness centrality (0.058) - this node is a cross-community bridge._

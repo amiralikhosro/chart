@@ -298,6 +298,80 @@ test('drawing tools: create, style, drag, delete; drawings follow the symbol acr
   expect(errors).toEqual([]);
 });
 
+test('more drawing tools: pitchfork, brush, callout text, drawing list and hide-all', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  await mockBackend(page);
+  await page.goto('/');
+  await expect(page.getByTestId('realtime-status')).toContainText('Live');
+  const stored = () =>
+    page.evaluate(
+      () =>
+        (JSON.parse(localStorage.getItem('workspace:v1') ?? '{}').state?.drawings?.[
+          'BINANCE:BTCUSDT'
+        ] ?? []) as { tool: string; points: unknown[]; text?: string; hidden?: boolean }[],
+    );
+  const box = (await page.getByTestId('chart').boundingBox())!;
+  const at = (fx: number, fy: number) => ({
+    x: box.x + box.width * fx,
+    y: box.y + box.height * fy,
+  });
+  const clickAt = async (...pts: [number, number][]) => {
+    for (const [fx, fy] of pts) {
+      const p = at(fx, fy);
+      await page.mouse.click(p.x, p.y);
+    }
+  };
+
+  // Pitchfork: three clicks (handle, swing high, swing low).
+  await page.getByRole('button', { name: 'Pitchfork', exact: true }).click();
+  await clickAt([0.2, 0.5], [0.35, 0.3], [0.4, 0.6]);
+  await expect.poll(async () => (await stored()).map((d) => d.tool)).toEqual(['pitchfork']);
+
+  // Brush: press, drag, release records a stroke of many points.
+  await page.getByRole('button', { name: 'More shapes tools' }).click();
+  await page.getByRole('menuitem', { name: 'Brush' }).click();
+  const s = at(0.5, 0.3);
+  await page.mouse.move(s.x, s.y);
+  await page.mouse.down();
+  for (let i = 1; i <= 12; i++) await page.mouse.move(s.x + i * 10, s.y + (i % 3) * 12);
+  await page.mouse.up();
+  await expect.poll(async () => (await stored()).at(-1)?.tool).toBe('brush');
+  expect((await stored()).at(-1)!.points.length).toBeGreaterThan(5);
+
+  // Callout: two clicks, then its text is edited from the properties bar.
+  await page.getByRole('button', { name: 'More annotation tools' }).click();
+  await page.getByRole('menuitem', { name: 'Callout' }).click();
+  await clickAt([0.7, 0.6], [0.8, 0.4]);
+  await page.getByRole('textbox', { name: 'Text' }).fill('Breakout');
+  await expect.poll(async () => (await stored()).at(-1)?.text).toBe('Breakout');
+
+  // Drawing list: newest first; hide one, then hide/show all from the toolbar.
+  await page.getByRole('tab', { name: 'Objects' }).click();
+  const items = page.getByRole('list', { name: 'Drawings' }).getByRole('listitem');
+  await expect(items).toHaveCount(3);
+  await expect(items.first()).toContainText('Callout · Breakout');
+  await page.getByRole('button', { name: 'Hide Pitchfork' }).click();
+  await expect.poll(async () => (await stored())[0]?.hidden).toBe(true);
+  await page.getByRole('button', { name: 'Hide all drawings' }).click();
+  await expect.poll(async () => (await stored()).every((d) => d.hidden)).toBe(true);
+  await page.getByRole('button', { name: 'Show all drawings' }).click();
+  await expect.poll(async () => (await stored()).some((d) => d.hidden)).toBe(false);
+
+  // Selecting from the list opens the properties bar; delete all asks once more.
+  await items.nth(1).getByRole('button', { name: 'Brush', exact: true }).click();
+  await expect(page.getByRole('toolbar', { name: 'Drawing properties' })).toBeVisible();
+  await page.getByRole('button', { name: 'Delete all' }).click();
+  await page.getByRole('button', { name: 'Confirm delete' }).click();
+  await expect.poll(async () => (await stored()).length).toBe(0);
+  await expect(page.getByText(/No drawings on BTCUSDT/)).toBeVisible();
+
+  expect(errors).toEqual([]);
+});
+
 test('signed in: the workspace autosaves to the account layout and adopts server conflicts', async ({
   page,
 }) => {

@@ -30,6 +30,7 @@ See README.md. Verify changes with `pnpm lint typecheck test` (turbo), `pnpm rus
 - Study rendering: `packages/chart-core/src/study-plan.ts` decides tail/append/full updates; any history replacement bumps the chart's generation. Don't bypass it.
 - `packages/engine-wasm/turbo.json` lists the Rust crates as build inputs — keep it in sync or turbo serves a stale WASM build from cache.
 - Drawings: model/tools/geometry/time-map in `packages/chart-core/src/drawings/` (pure, unit-tested); `lwc-layer.ts` is the one LWC-specific piece. Points are time/price; `logicalToCoordinate` mis-handles fractional indices, so always go through the layer's `toPx` (interpolates). The layer lives on the price series — `setSeriesKind` must detach/re-attach it.
+- Drawing tools are pure `ToolDef`s (`drawings/tools.ts` + `tools-more.ts`, helpers in `draw-utils.ts`): `draw`/`hit` get screen points, data points and `priceToY` (use it for price levels — pixel interpolation is wrong on log scales). `freehand` tools (brush) record a drag, `anchors: false` hides per-point handles, `defaultText` makes the properties bar show a text field. A new id goes in `TOOL_IDS`, the registry and `tool-icons.tsx`; the smoke test draws every tool at every point count.
 - Multi-chart: `charts[]` in the store; `ticker/interval/seriesKind/studies` at the top level are mirrors of the ACTIVE chart (update via the store setters, never directly). Per-chart UI reads `useWorkspace(s => s.charts.find(c => c.id === id))`. Cross-chart sync goes through `lib/sync-bus.ts`; chart-core reports only user-caused crosshair/range changes (no echo loops). `LayoutState` is v2; v1 is upgraded by the zod transform.
 - ChartScript lives in `crates/lang` (no loops by design — keep it that way: scripts from other users run in your browser). Library scripts in `apps/web/src/lib/script-library.ts` are a regression suite: each must compile without warnings and plot values. Script studies are `{ type: 'script', source, params }`.
 - The LWC time scale is the union of all series' times: `setBars` clears study data first so a new interval/symbol isn't fitted to stale timestamps.
@@ -49,6 +50,7 @@ See README.md. Verify changes with `pnpm lint typecheck test` (turbo), `pnpm rus
 This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.
 
 Rules:
+
 - When graphify-out/graph.json exists, run `graphify query "<question>"` before your first grep, search or source-file read for a codebase question, and put this rule in every subagent prompt that explores code. Read raw files only for lines the graph or an earlier read already located. Use `graphify path "<A>" "<B>"` for relationships and `graphify explain "<concept>"` for focused concepts. These return a scoped subgraph, usually much smaller than GRAPH_REPORT.md or raw grep output.
 - If graphify-out/wiki/index.md exists, use it for broad navigation instead of raw source browsing.
 - Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
