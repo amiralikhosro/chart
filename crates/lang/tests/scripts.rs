@@ -1,4 +1,10 @@
-#![allow(clippy::float_cmp, clippy::needless_range_loop)] // exact expected values in tests
+#![allow(
+    clippy::float_cmp,
+    clippy::needless_range_loop,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss
+)] // exact expected values and bar-index casts in tests
 
 //! End-to-end: source → check → run, cross-checked against engine-core's golden fixtures.
 
@@ -263,4 +269,145 @@ fn alert_needs_a_condition_and_a_literal_message() {
     assert!(errs.iter().any(|e| e.severity == Severity::Error));
     let errs = check("indicator \"x\"\nalert(close > 1, close)").unwrap_err();
     assert!(errs.iter().any(|e| e.message.contains("text")));
+}
+
+/// Brute-force pivot reference: the value at `i - right` when strictly beyond the `left`
+/// bars before it and at least as far as the `right` bars after it.
+fn pivot_ref(src: &[f64], left: usize, right: usize, high: bool) -> Vec<f64> {
+    (0..src.len())
+        .map(|i| {
+            if i < left + right {
+                return f64::NAN;
+            }
+            let c = i - right;
+            let v = src[c];
+            let before = (c - left..c).all(|j| if high { v > src[j] } else { v < src[j] });
+            let after = (c + 1..=i).all(|j| if high { v >= src[j] } else { v <= src[j] });
+            if before && after { v } else { f64::NAN }
+        })
+        .collect()
+}
+
+#[test]
+fn pivots_and_extreme_bars_match_a_brute_force_reference() {
+    let data = input();
+    let p = plots(
+        "indicator \"p\"\nplot(ta.pivothigh(high, 5, 3))\nplot(ta.pivotlow(low, 2, 4))\nplot(ta.highestbars(high, 10))\nplot(ta.lowestbars(low, 10))",
+    );
+    assert_close("pivothigh", &p[0], &pivot_ref(&data[2], 5, 3, true));
+    assert_close("pivotlow", &p[1], &pivot_ref(&data[3], 2, 4, false));
+    assert!(
+        p[0].iter().filter(|v| !v.is_nan()).count() > 5,
+        "some pivots found"
+    );
+    for i in 9..data[2].len() {
+        let window = &data[2][i - 9..=i];
+        let max = window.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let ago = p[2][i] as usize;
+        assert_eq!(data[2][i - ago], max, "highestbars[{i}]");
+        // The most recent bar among equal highs.
+        assert!(
+            window[10 - ago..].iter().all(|&v| v < max),
+            "most recent tie at {i}"
+        );
+        let lo = data[3][i - 9..=i]
+            .iter()
+            .copied()
+            .fold(f64::INFINITY, f64::min);
+        assert_eq!(data[3][i - p[3][i] as usize], lo, "lowestbars[{i}]");
+    }
+    assert!(p[2][8].is_nan());
+}
+
+#[test]
+fn drawings_record_lines_labels_and_boxes_with_bar_coordinates() {
+    let src = r#"
+indicator "zigzag" (overlay: true)
+let ph = ta.pivothigh(high, 3, 3)
+let hi = ta.highest(high, 10)
+let lo = ta.lowest(low, 10)
+var lastx = na
+var lasty = na
+if not is_na(ph) {
+  if not is_na(lastx) {
+    line(lastx, lasty, bar_index - 3, ph, color: color.orange, width: 2, style: "dashed")
+  }
+  lastx := bar_index - 3
+  lasty := ph
+  label(bar_index - 3, ph, "H {}")
+}
+if bar_index == last_bar_index {
+  box(bar_index - 10, hi, bar_index + 5, lo, color: color.rgb(0, 0, 255, 0.2))
+  line(bar_index, close, bar_index + 1, close, extend: "right")
+}
+"#;
+    let c = check(src).unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(c.warnings.is_empty(), "{:?}", c.warnings);
+    let data = input();
+    let out = run(&c, &[], bars(&data));
+    let d = &out.drawings;
+    let pivots = pivot_ref(&data[2], 3, 3, true);
+    let found: Vec<usize> = (0..pivots.len()).filter(|&i| !pivots[i].is_nan()).collect();
+    assert_eq!(d.labels.len(), found.len());
+    assert_eq!(
+        d.lines.len(),
+        found.len() - 1 + 1,
+        "a zigzag leg per pivot after the first, plus the last-bar line"
+    );
+    let first = &d.lines[0];
+    assert_eq!(first.x1, (found[0] - 3) as f64);
+    assert_eq!(first.y2, pivots[found[1]]);
+    assert_eq!(first.width, 2.0);
+    assert_eq!(first.style, lang::compile::LineStyle::Dashed);
+    assert!(!first.color.is_nan());
+    assert_eq!(d.labels[0].text, "H {}");
+    let last = d.lines.back().unwrap();
+    let n = data[4].len();
+    assert_eq!(last.x2, n as f64, "x may lie beyond the last bar");
+    assert_eq!(last.extend, lang::compile::Extend::Right);
+    assert_eq!(d.boxes.len(), 1);
+    assert_eq!(d.boxes[0].x1, (n - 11) as f64);
+}
+
+#[test]
+fn drawings_keep_the_newest_and_skip_na_points() {
+    let src =
+        "indicator \"many\"\nlabel(bar_index, close, \"x\")\nline(bar_index, na, bar_index, close)";
+    let c = check(src).unwrap();
+    let n = 1200;
+    let col: Vec<f64> = (0..n).map(f64::from).collect();
+    let b = Bars {
+        time: &col,
+        open: &col,
+        high: &col,
+        low: &col,
+        close: &col,
+        volume: &col,
+    };
+    let d = run(&c, &[], b).drawings;
+    assert_eq!(d.labels.len(), lang::MAX_DRAWINGS);
+    assert_eq!(d.labels[0].x, f64::from(n - 500));
+    assert!(d.lines.is_empty());
+}
+
+#[test]
+fn drawing_arguments_are_checked() {
+    let bad = |src: &str, needle: &str| {
+        let e = check(src).expect_err(src);
+        assert!(e.iter().any(|d| d.message.contains(needle)), "{src}: {e:?}");
+    };
+    bad(
+        "indicator \"x\"\nline(0, 1, 2, 3, style: \"wavy\")",
+        "style is",
+    );
+    bad(
+        "indicator \"x\"\nline(0, 1, 2, 3, extend: \"left\")",
+        "extend is",
+    );
+    bad("indicator \"x\"\nlabel(0, 1, 2)", "text literal");
+    bad(
+        "indicator \"x\"\nbox(0, 1, 2, true)",
+        "coordinates are numbers",
+    );
+    bad("indicator \"x\"\nlet y = line(0, 1, 2, 3)", "statement");
 }

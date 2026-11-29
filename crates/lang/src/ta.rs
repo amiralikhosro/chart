@@ -39,15 +39,29 @@ pub enum TaState {
         prev: Option<(f64, f64)>,
         kind: TaKind,
     },
+    /// Pivot high/low: the last left + right + 1 inputs; the candidate sits at `left`.
+    Pivot {
+        left: usize,
+        right: usize,
+        buf: VecDeque<f64>,
+        high: bool,
+    },
+    /// highestbars/lowestbars: the last n inputs.
+    ExtremeBars {
+        n: usize,
+        buf: VecDeque<f64>,
+        high: bool,
+    },
 }
 
 impl TaState {
     /// # Panics
     /// Never: lengths are clamped to at least 1 before constructing engine indicators.
     #[must_use]
-    pub fn new(kind: TaKind, length: f64) -> Self {
+    pub fn new(kind: TaKind, length: f64, length2: f64) -> Self {
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let n = (length.max(1.0).round() as usize).min(100_000);
+        let whole = |v: f64| (v.max(1.0).round() as usize).min(100_000);
+        let n = whole(length);
         let sma = || Sma::new(n).expect("n >= 1");
         match kind {
             TaKind::Sma => Self::Sma(sma()),
@@ -82,6 +96,21 @@ impl TaState {
             TaKind::Crossover | TaKind::Crossunder | TaKind::Cross => {
                 Self::Cross { prev: None, kind }
             }
+            TaKind::PivotHigh | TaKind::PivotLow => {
+                // Capped so the window stays small however the script is written.
+                let (left, right) = (n.min(500), whole(length2).min(500));
+                Self::Pivot {
+                    left,
+                    right,
+                    buf: VecDeque::with_capacity(left + right + 1),
+                    high: kind == TaKind::PivotHigh,
+                }
+            }
+            TaKind::HighestBars | TaKind::LowestBars => Self::ExtremeBars {
+                n,
+                buf: VecDeque::with_capacity(n),
+                high: kind == TaKind::HighestBars,
+            },
         }
     }
 
@@ -187,6 +216,57 @@ impl TaState {
                 };
                 *prev = Some((x, y));
                 f64::from(u8::from(crossed))
+            }
+            Self::Pivot {
+                left,
+                right,
+                buf,
+                high,
+            } => {
+                if x.is_nan() {
+                    return f64::NAN;
+                }
+                buf.push_back(x);
+                if buf.len() > *left + *right + 1 {
+                    buf.pop_front();
+                }
+                if buf.len() < *left + *right + 1 {
+                    return f64::NAN;
+                }
+                let c = buf[*left];
+                // Strictly beyond the bars before, at least as far as the bars after: of
+                // equal tops, the first one is the pivot.
+                let mut before = buf.range(..*left);
+                let mut after = buf.range(*left + 1..);
+                let is_pivot = if *high {
+                    before.all(|&v| c > v) && after.all(|&v| c >= v)
+                } else {
+                    before.all(|&v| c < v) && after.all(|&v| c <= v)
+                };
+                if is_pivot { c } else { f64::NAN }
+            }
+            Self::ExtremeBars { n, buf, high } => {
+                if x.is_nan() {
+                    return f64::NAN;
+                }
+                buf.push_back(x);
+                if buf.len() > *n {
+                    buf.pop_front();
+                }
+                if buf.len() < *n {
+                    return f64::NAN;
+                }
+                // Newest first, so ties report the most recent bar.
+                let mut best = 0;
+                for (ago, &v) in buf.iter().rev().enumerate() {
+                    let b = buf[buf.len() - 1 - best];
+                    if (*high && v > b) || (!*high && v < b) {
+                        best = ago;
+                    }
+                }
+                #[allow(clippy::cast_precision_loss)]
+                let ago = best as f64;
+                ago
             }
         }
     }

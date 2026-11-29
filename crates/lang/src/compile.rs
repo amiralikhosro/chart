@@ -24,6 +24,7 @@ pub enum Series {
     Volume,
     Time,
     BarIndex,
+    LastBarIndex,
     Hl2,
     Hlc3,
     Ohlc4,
@@ -65,6 +66,10 @@ pub enum TaKind {
     Crossover,
     Crossunder,
     Cross,
+    PivotHigh,
+    PivotLow,
+    HighestBars,
+    LowestBars,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -108,6 +113,55 @@ pub enum Op {
         index: usize,
         cond: Node,
     },
+    /// Adds a script drawing (line, label or box) built from this bar's values.
+    Draw(Draw),
+}
+
+/// Line dash, in the order the chart renderer uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LineStyle {
+    Solid,
+    Dashed,
+    Dotted,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Extend {
+    None,
+    Right,
+    Both,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LabelPosition {
+    Above,
+    Below,
+    Center,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Draw {
+    Line {
+        pts: [Node; 4],
+        color: Option<Node>,
+        width: f64,
+        style: LineStyle,
+        extend: Extend,
+    },
+    Label {
+        x: Node,
+        y: Node,
+        text: String,
+        color: Option<Node>,
+        position: LabelPosition,
+    },
+    Box {
+        pts: [Node; 4],
+        color: Option<Node>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -120,6 +174,8 @@ pub struct AlertInfo {
 pub struct TaSpec {
     pub kind: TaKind,
     pub length: ConstVal,
+    /// Second fixed length (pivots: `right`).
+    pub length2: ConstVal,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -202,6 +258,8 @@ struct Checker {
     warnings: Vec<Diagnostic>,
     /// >0 while inside an if-branch or ternary branch.
     conditional: usize,
+    /// line/label/box statements seen so far.
+    drawing_calls: usize,
     strategy: bool,
 }
 
@@ -218,6 +276,7 @@ pub fn compile(program: &Program) -> Result<Compiled, Vec<Diagnostic>> {
         errors: Vec::new(),
         warnings: Vec::new(),
         conditional: 0,
+        drawing_calls: 0,
         strategy: matches!(
             program.header.as_ref().map(|h| h.kind),
             Some(Kind::Strategy)
@@ -225,7 +284,7 @@ pub fn compile(program: &Program) -> Result<Compiled, Vec<Diagnostic>> {
     };
     let (name, overlay, strategy) = c.header(program);
     let ops = c.block(&program.body, true);
-    if c.plots.is_empty() && c.hlines.is_empty() && !c.strategy {
+    if c.plots.is_empty() && c.hlines.is_empty() && c.drawing_calls == 0 && !c.strategy {
         c.warnings.push(Diagnostic::warning(
             Span {
                 line: 1,
@@ -233,7 +292,7 @@ pub fn compile(program: &Program) -> Result<Compiled, Vec<Diagnostic>> {
                 end_line: 1,
                 end_col: 1,
             },
-            "nothing is plotted: add plot(…)",
+            "nothing is plotted: add plot(…) or a line/label/box",
         ));
     }
     if !c.errors.is_empty() {
@@ -607,6 +666,26 @@ impl Checker {
         }
     }
 
+    /// An optional color argument (None when absent; a failed compile is already reported).
+    fn color_arg(&mut self, e: Option<&Expr>) -> Option<Node> {
+        let e = e?;
+        let (n, ty) = self.expr(e)?;
+        if !ty.fits(Ty::Color) {
+            self.err(e.span, format!("color needs a color, not a {}", ty.name()));
+        }
+        Some(n)
+    }
+
+    /// Drawing statements per script are capped so a script can't flood the chart.
+    fn count_drawing(&mut self, span: Span) -> Option<()> {
+        self.drawing_calls += 1;
+        if self.drawing_calls > 64 {
+            self.err(span, "at most 64 line/label/box statements per script");
+            return None;
+        }
+        Some(())
+    }
+
     fn const_str(e: &Expr) -> Option<String> {
         match &e.kind {
             ExprKind::Str(s) => Some(s.clone()),
@@ -718,6 +797,90 @@ impl Checker {
                     index: self.alerts.len() - 1,
                     cond,
                 })
+            }
+            "line" | "box" => {
+                let mut pts = Vec::with_capacity(4);
+                for e in &a[..4] {
+                    let e = (*e)?;
+                    let (n, ty) = self.expr(e)?;
+                    if !ty.fits(Ty::Num) {
+                        self.err(
+                            e.span,
+                            format!("{name} coordinates are numbers, not a {}", ty.name()),
+                        );
+                    }
+                    pts.push(n);
+                }
+                let pts: [Node; 4] = pts.try_into().ok()?;
+                let color = self.color_arg(a[4]);
+                self.count_drawing(span)?;
+                if name == "box" {
+                    return Some(Op::Draw(Draw::Box { pts, color }));
+                }
+                let width = a[5].and_then(|e| match e.kind {
+                    ExprKind::Num(n) => Some(n.clamp(1.0, 4.0)),
+                    _ => None,
+                });
+                let style = match a[6].and_then(Self::const_str).as_deref() {
+                    None | Some("solid") => LineStyle::Solid,
+                    Some("dashed") => LineStyle::Dashed,
+                    Some("dotted") => LineStyle::Dotted,
+                    Some(_) => {
+                        self.err(a[6]?.span, "style is \"solid\", \"dashed\" or \"dotted\"");
+                        LineStyle::Solid
+                    }
+                };
+                let extend = match a[7].and_then(Self::const_str).as_deref() {
+                    None | Some("none") => Extend::None,
+                    Some("right") => Extend::Right,
+                    Some("both") => Extend::Both,
+                    Some(_) => {
+                        self.err(a[7]?.span, "extend is \"none\", \"right\" or \"both\"");
+                        Extend::None
+                    }
+                };
+                Some(Op::Draw(Draw::Line {
+                    pts,
+                    color,
+                    width: width.unwrap_or(1.0),
+                    style,
+                    extend,
+                }))
+            }
+            "label" => {
+                let (x, xt) = self.expr(a[0]?)?;
+                let (y, yt) = self.expr(a[1]?)?;
+                if !xt.fits(Ty::Num) || !yt.fits(Ty::Num) {
+                    self.err(span, "label x and y are numbers");
+                }
+                let text = Self::const_str(a[2]?).or_else(|| {
+                    self.err(
+                        a[2]?.span,
+                        "the label text is a text literal (`{}` shows the price)",
+                    );
+                    None
+                })?;
+                if text.chars().count() > 64 {
+                    self.err(a[2]?.span, "label text is at most 64 characters");
+                }
+                let color = self.color_arg(a[3]);
+                let position = match a[4].and_then(Self::const_str).as_deref() {
+                    None | Some("above") => LabelPosition::Above,
+                    Some("below") => LabelPosition::Below,
+                    Some("center") => LabelPosition::Center,
+                    Some(_) => {
+                        self.err(a[4]?.span, "position is \"above\", \"below\" or \"center\"");
+                        LabelPosition::Above
+                    }
+                };
+                self.count_drawing(span)?;
+                Some(Op::Draw(Draw::Label {
+                    x,
+                    y,
+                    text,
+                    color,
+                    position,
+                }))
             }
             _ if !self.strategy => {
                 self.err(span, format!("{name} needs a `strategy \"…\"` header"));
@@ -929,8 +1092,8 @@ impl Checker {
                     format!("{name} inside a condition only updates on bars where that branch runs; compute it with `let` first"),
                 ));
             }
-            // Length (when the function has one) must be known before the run.
-            let mut length = ConstVal::Lit(1.0);
+            // Lengths (when the function has them) must be known before the run.
+            let mut lengths = Vec::new();
             let mut nodes = Vec::new();
             for (p, a) in f.params.iter().zip(&bound) {
                 let Some(a) = a else { continue };
@@ -941,7 +1104,7 @@ impl Checker {
                         {
                             self.err(a.span, "length is a whole number ≥ 1");
                         }
-                        length = cv;
+                        lengths.push(cv);
                     } else {
                         self.err(
                             a.span,
@@ -965,7 +1128,12 @@ impl Checker {
                     nodes.push(n);
                 }
             }
-            self.ta.push(TaSpec { kind, length });
+            let lit1 = ConstVal::Lit(1.0);
+            self.ta.push(TaSpec {
+                kind,
+                length: lengths.first().copied().unwrap_or(lit1),
+                length2: lengths.get(1).copied().unwrap_or(lit1),
+            });
             return Some((Node::Ta(self.ta.len() - 1, nodes), f.ret));
         }
         let mut nodes = Vec::new();
@@ -1022,6 +1190,7 @@ fn series_of(n: &str) -> Option<Series> {
         "volume" => Series::Volume,
         "time" => Series::Time,
         "bar_index" => Series::BarIndex,
+        "last_bar_index" => Series::LastBarIndex,
         "hl2" => Series::Hl2,
         "hlc3" => Series::Hlc3,
         "ohlc4" => Series::Ohlc4,
@@ -1047,6 +1216,10 @@ fn ta_kind(n: &str) -> Option<TaKind> {
         "ta.crossover" => TaKind::Crossover,
         "ta.crossunder" => TaKind::Crossunder,
         "ta.cross" => TaKind::Cross,
+        "ta.pivothigh" => TaKind::PivotHigh,
+        "ta.pivotlow" => TaKind::PivotLow,
+        "ta.highestbars" => TaKind::HighestBars,
+        "ta.lowestbars" => TaKind::LowestBars,
         _ => return None,
     })
 }

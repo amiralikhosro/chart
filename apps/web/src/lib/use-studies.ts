@@ -84,7 +84,8 @@ export function useStudies(opts: {
         });
         if (res.backtest) markers.current.set(inst.uid, tradeMarkers(res.backtest, palette));
         else markers.current.delete(inst.uid);
-        if (res.spec.lines.length === 0) {
+        // A script with nothing to show (no plots, no drawings yet) has no study to render.
+        if (res.spec.lines.length === 0 && !res.spec.drawings) {
           if (shown.current.delete(inst.uid)) chart.removeStudy(inst.uid);
           continue;
         }

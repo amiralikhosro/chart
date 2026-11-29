@@ -46,6 +46,7 @@ export const chartscriptLanguage = StreamLanguage.define<{ inString: string | nu
           'volume',
           'time',
           'bar_index',
+          'last_bar_index',
           'hl2',
           'hlc3',
           'ohlc4',

@@ -32,7 +32,7 @@ pub mod vm;
 
 pub use compile::{Compiled, Meta};
 pub use span::{Diagnostic, Severity, Span};
-pub use vm::{Bars, Output, PlotOut, run};
+pub use vm::{Bars, BoxOut, Drawings, LabelOut, LineOut, MAX_DRAWINGS, Output, PlotOut, run};
 
 /// Lex, parse and check a script.
 pub fn check(source: &str) -> Result<Compiled, Vec<Diagnostic>> {

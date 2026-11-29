@@ -6,7 +6,7 @@
 export interface LibraryScript {
   id: string;
   name: string;
-  category: 'Trend' | 'Momentum' | 'Volatility' | 'Volume' | 'Strategy';
+  category: 'Trend' | 'Momentum' | 'Volatility' | 'Volume' | 'Patterns' | 'Strategy';
   source: string;
 }
 
@@ -437,6 +437,203 @@ let neg = ta.sma(tp < tp[1] ? flow : 0, len)
 plot(neg == 0 ? 100 : 100 - 100 / (1 + pos / neg), "MFI", color: #a855f7)
 hline(80)
 hline(20)
+`,
+  ),
+  // ------------------------------------------------------------------ patterns (drawings)
+  s(
+    'pivots',
+    'Pivot Points High/Low',
+    'Patterns',
+    `
+indicator "Pivots HL" (overlay: true)
+let left = input.int("Left bars", 10, min: 1)
+let right = input.int("Right bars", 10, min: 1)
+let ph = ta.pivothigh(high, left, right)
+let pl = ta.pivotlow(low, left, right)
+if not is_na(ph) {
+  label(bar_index - right, ph, "{}", color: #e5484d)
+}
+if not is_na(pl) {
+  label(bar_index - right, pl, "{}", color: #30a46c, position: "below")
+}
+alert(not is_na(ph), "New pivot high")
+alert(not is_na(pl), "New pivot low")
+`,
+  ),
+  s(
+    'zigzag',
+    'ZigZag',
+    'Patterns',
+    `
+indicator "ZigZag" (overlay: true)
+let depth = input.int("Depth", 8, min: 2)
+let ph = ta.pivothigh(high, depth, depth)
+let pl = ta.pivotlow(low, depth, depth)
+// p: the newest swing (it may still be extended); q: the swing before it (locked).
+var dir = 0
+var px = na
+var py = na
+var qx = na
+var qy = na
+if not is_na(ph) {
+  if dir == 1 {
+    if ph > py {
+      px := bar_index - depth
+      py := ph
+    }
+  } else {
+    if not is_na(qx) {
+      line(qx, qy, px, py, color: #f0b429, width: 2)
+    }
+    qx := px
+    qy := py
+    px := bar_index - depth
+    py := ph
+    dir := 1
+  }
+}
+if not is_na(pl) {
+  if dir == -1 {
+    if pl < py {
+      px := bar_index - depth
+      py := pl
+    }
+  } else {
+    if not is_na(qx) {
+      line(qx, qy, px, py, color: #f0b429, width: 2)
+    }
+    qx := px
+    qy := py
+    px := bar_index - depth
+    py := pl
+    dir := -1
+  }
+}
+if bar_index == last_bar_index and not is_na(qx) {
+  line(qx, qy, px, py, color: #f0b429, width: 2, style: "dashed")
+}
+`,
+  ),
+  s(
+    'auto-fib',
+    'Auto Fib Retracement',
+    'Patterns',
+    `
+indicator "Auto Fib" (overlay: true)
+let len = input.int("Lookback", 150, min: 10)
+let hi = ta.highest(high, len)
+let lo = ta.lowest(low, len)
+let hb = ta.highestbars(high, len)
+let lb = ta.lowestbars(low, len)
+// Retrace the latest swing: from the older extreme to the newer one.
+let up = hb < lb
+let start = bar_index - math.max(hb, lb)
+let range = hi - lo
+let base = up ? hi : lo
+let sgn = up ? -1 : 1
+if bar_index == last_bar_index {
+  line(start, base, bar_index, base, color: #94a3b8, extend: "right")
+  line(start, base + sgn * range * 0.236, bar_index, base + sgn * range * 0.236, color: #e5484d, extend: "right")
+  line(start, base + sgn * range * 0.382, bar_index, base + sgn * range * 0.382, color: #f0b429, extend: "right")
+  line(start, base + sgn * range * 0.5, bar_index, base + sgn * range * 0.5, color: #30a46c, extend: "right")
+  line(start, base + sgn * range * 0.618, bar_index, base + sgn * range * 0.618, color: #14b8a6, extend: "right")
+  line(start, base + sgn * range * 0.786, bar_index, base + sgn * range * 0.786, color: #2f8cf0, extend: "right")
+  line(start, base + sgn * range, bar_index, base + sgn * range, color: #94a3b8, extend: "right")
+  label(start, base, "0 ({})", color: #94a3b8, position: "center")
+  label(start, base + sgn * range * 0.236, "0.236 ({})", color: #e5484d, position: "center")
+  label(start, base + sgn * range * 0.382, "0.382 ({})", color: #f0b429, position: "center")
+  label(start, base + sgn * range * 0.5, "0.5 ({})", color: #30a46c, position: "center")
+  label(start, base + sgn * range * 0.618, "0.618 ({})", color: #14b8a6, position: "center")
+  label(start, base + sgn * range * 0.786, "0.786 ({})", color: #2f8cf0, position: "center")
+  label(start, base + sgn * range, "1 ({})", color: #94a3b8, position: "center")
+}
+`,
+  ),
+  s(
+    'candle-patterns',
+    'Candlestick Patterns',
+    'Patterns',
+    `
+indicator "Candles" (overlay: true)
+let body = math.abs(close - open)
+let range = high - low
+let upper = high - math.max(open, close)
+let lower = math.min(open, close) - low
+let trend = ta.sma(close, 10)
+let bullEngulf = close > open and close[1] < open[1] and close >= open[1] and open <= close[1] and body > body[1]
+let bearEngulf = close < open and close[1] > open[1] and open >= close[1] and close <= open[1] and body > body[1]
+let doji = range > 0 and body <= range * 0.1
+let hammer = body > 0 and lower >= body * 2 and upper <= body * 0.5 and close < trend
+let star = body > 0 and upper >= body * 2 and lower <= body * 0.5 and close > trend
+if bullEngulf {
+  label(bar_index, low, "Engulfing", color: #30a46c, position: "below")
+}
+if bearEngulf {
+  label(bar_index, high, "Engulfing", color: #e5484d)
+}
+if hammer {
+  label(bar_index, low, "Hammer", color: #30a46c, position: "below")
+}
+if star {
+  label(bar_index, high, "Shooting star", color: #e5484d)
+}
+if doji and not hammer and not star {
+  label(bar_index, high, "Doji", color: #94a3b8)
+}
+alert(bullEngulf, "Bullish engulfing")
+alert(bearEngulf, "Bearish engulfing")
+alert(hammer, "Hammer")
+alert(star, "Shooting star")
+`,
+  ),
+  s(
+    'support-resistance',
+    'Support & Resistance',
+    'Patterns',
+    `
+indicator "S/R" (overlay: true)
+let n = input.int("Pivot strength", 10, min: 2)
+let ph = ta.pivothigh(high, n, n)
+let pl = ta.pivotlow(low, n, n)
+// The three latest pivot highs (resistance) and lows (support).
+var r1 = na
+var r1x = na
+var r2 = na
+var r2x = na
+var r3 = na
+var r3x = na
+var s1 = na
+var s1x = na
+var s2 = na
+var s2x = na
+var s3 = na
+var s3x = na
+if not is_na(ph) {
+  r3 := r2
+  r3x := r2x
+  r2 := r1
+  r2x := r1x
+  r1 := ph
+  r1x := bar_index - n
+}
+if not is_na(pl) {
+  s3 := s2
+  s3x := s2x
+  s2 := s1
+  s2x := s1x
+  s1 := pl
+  s1x := bar_index - n
+}
+if bar_index == last_bar_index {
+  line(r1x, r1, bar_index, r1, color: #e5484d, width: 2, extend: "right")
+  line(r2x, r2, bar_index, r2, color: #e5484d, extend: "right")
+  line(r3x, r3, bar_index, r3, color: #e5484d, style: "dashed", extend: "right")
+  line(s1x, s1, bar_index, s1, color: #30a46c, width: 2, extend: "right")
+  line(s2x, s2, bar_index, s2, color: #30a46c, extend: "right")
+  line(s3x, s3, bar_index, s3, color: #30a46c, style: "dashed", extend: "right")
+  label(bar_index + 4, r1, "R1 {}", color: #e5484d, position: "center")
+  label(bar_index + 4, s1, "S1 {}", color: #30a46c, position: "center")
+}
 `,
   ),
   // ------------------------------------------------------------------ strategies

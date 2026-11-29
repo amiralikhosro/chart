@@ -102,6 +102,29 @@ export interface StudyLine {
   lineWidth?: 1 | 2 | 3 | 4;
 }
 
+/** Objects a script drew, in time/price space (times may lie past the last bar). */
+export interface ScriptDrawings {
+  lines: {
+    t1: number;
+    p1: number;
+    t2: number;
+    p2: number;
+    color: string;
+    width: number;
+    style: 'solid' | 'dashed' | 'dotted';
+    extend: 'none' | 'right' | 'both';
+  }[];
+  /** `{}` in the text is replaced with the formatted price. */
+  labels: {
+    t: number;
+    p: number;
+    text: string;
+    color: string;
+    position: 'above' | 'below' | 'center';
+  }[];
+  boxes: { t1: number; top: number; t2: number; bottom: number; color: string }[];
+}
+
 export interface StudySpec {
   id: string;
   /** Overlay on the price pane, or a pane of its own below it. */
@@ -109,6 +132,8 @@ export interface StudySpec {
   lines: StudyLine[];
   /** Horizontal guide levels (e.g. RSI 30/70), drawn on the first line. */
   levels?: { price: number; color: string }[];
+  /** Lines, labels and boxes drawn by a script. */
+  drawings?: ScriptDrawings;
   precision?: number;
   /** Changes whenever the values change for a reason other than new bars (e.g. params). */
   revision?: string;

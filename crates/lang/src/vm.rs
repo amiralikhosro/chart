@@ -3,7 +3,13 @@
 //! a run is O(bars × script size) and always terminates.
 
 use crate::ast::BinOp;
-use crate::compile::{Compiled, ConstVal, HlineInfo, MathFn, Node, Op, Series};
+use std::collections::VecDeque;
+
+use serde::Serialize;
+
+use crate::compile::{
+    Compiled, ConstVal, Draw, Extend, HlineInfo, LabelPosition, LineStyle, MathFn, Node, Op, Series,
+};
 use crate::strategy::{Backtest, Broker, Order};
 use crate::ta::TaState;
 
@@ -24,6 +30,62 @@ pub struct PlotOut {
     pub colors: Option<Vec<f64>>,
 }
 
+/// Script drawings kept per kind: the newest ones win.
+pub const MAX_DRAWINGS: usize = 500;
+
+/// x values are bar indices (fractional or beyond the last bar allowed); colors are packed
+/// RGBA (NaN = the chart's default).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LineOut {
+    pub x1: f64,
+    pub y1: f64,
+    pub x2: f64,
+    pub y2: f64,
+    pub color: f64,
+    pub width: f64,
+    pub style: LineStyle,
+    pub extend: Extend,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LabelOut {
+    pub x: f64,
+    pub y: f64,
+    pub text: String,
+    pub color: f64,
+    pub position: LabelPosition,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct BoxOut {
+    pub x1: f64,
+    pub top: f64,
+    pub x2: f64,
+    pub bottom: f64,
+    pub color: f64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Drawings {
+    pub lines: VecDeque<LineOut>,
+    pub labels: VecDeque<LabelOut>,
+    pub boxes: VecDeque<BoxOut>,
+}
+
+impl Drawings {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.lines.is_empty() && self.labels.is_empty() && self.boxes.is_empty()
+    }
+}
+
+fn keep<T>(q: &mut VecDeque<T>, item: T) {
+    if q.len() == MAX_DRAWINGS {
+        q.pop_front();
+    }
+    q.push_back(item);
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Output {
     pub plots: Vec<PlotOut>,
@@ -31,6 +93,7 @@ pub struct Output {
     pub backtest: Option<Backtest>,
     /// Per alert condition: the bar indices where it was true.
     pub alerts: Vec<Vec<usize>>,
+    pub drawings: Drawings,
 }
 
 /// Input values with defaults filled in, clamped to their ranges (ints rounded).
@@ -78,7 +141,7 @@ pub fn run(c: &Compiled, given_inputs: &[f64], bars: Bars<'_>) -> Output {
         ta: c
             .ta
             .iter()
-            .map(|s| TaState::new(s.kind, konst(s.length)))
+            .map(|s| TaState::new(s.kind, konst(s.length), konst(s.length2)))
             .collect(),
         plots: c
             .meta
@@ -91,6 +154,7 @@ pub fn run(c: &Compiled, given_inputs: &[f64], bars: Bars<'_>) -> Output {
             .collect(),
         broker: c.meta.strategy.clone().map(Broker::new),
         alerts: vec![Vec::new(); c.meta.alerts.len()],
+        drawings: Drawings::default(),
     };
     for i in 0..n {
         vm.i = i;
@@ -131,6 +195,7 @@ pub fn run(c: &Compiled, given_inputs: &[f64], bars: Bars<'_>) -> Output {
         hlines,
         backtest,
         alerts: vm.alerts,
+        drawings: vm.drawings,
     }
 }
 
@@ -163,6 +228,7 @@ struct Vm<'a> {
     plots: Vec<PlotOut>,
     broker: Option<Broker>,
     alerts: Vec<Vec<usize>>,
+    drawings: Drawings,
 }
 
 fn truthy(v: f64) -> bool {
@@ -231,11 +297,88 @@ impl Vm<'_> {
                         self.alerts[*index].push(self.i);
                     }
                 }
+                Op::Draw(d) => self.draw(d),
                 Op::CloseAll => {
                     if let Some(b) = self.broker.as_mut() {
                         b.submit(Order::CloseAll);
                     }
                 }
+            }
+        }
+    }
+
+    fn color_of(&mut self, c: Option<&Node>) -> f64 {
+        c.map_or(f64::NAN, |n| self.eval(n))
+    }
+
+    /// Records a drawing; one with an na coordinate is skipped.
+    fn draw(&mut self, d: &Draw) {
+        match d {
+            Draw::Line {
+                pts,
+                color: c,
+                width,
+                style,
+                extend,
+            } => {
+                let [x1, y1, x2, y2] = [0, 1, 2, 3].map(|k| clean(self.eval(&pts[k])));
+                let color = self.color_of(c.as_ref());
+                if [x1, y1, x2, y2].iter().any(|v| v.is_nan()) {
+                    return;
+                }
+                keep(
+                    &mut self.drawings.lines,
+                    LineOut {
+                        x1,
+                        y1,
+                        x2,
+                        y2,
+                        color,
+                        width: *width,
+                        style: *style,
+                        extend: *extend,
+                    },
+                );
+            }
+            Draw::Label {
+                x,
+                y,
+                text,
+                color: c,
+                position,
+            } => {
+                let (x, y) = (clean(self.eval(x)), clean(self.eval(y)));
+                let color = self.color_of(c.as_ref());
+                if x.is_nan() || y.is_nan() {
+                    return;
+                }
+                keep(
+                    &mut self.drawings.labels,
+                    LabelOut {
+                        x,
+                        y,
+                        text: text.clone(),
+                        color,
+                        position: *position,
+                    },
+                );
+            }
+            Draw::Box { pts, color: c } => {
+                let [x1, top, x2, bottom] = [0, 1, 2, 3].map(|k| clean(self.eval(&pts[k])));
+                let color = self.color_of(c.as_ref());
+                if [x1, top, x2, bottom].iter().any(|v| v.is_nan()) {
+                    return;
+                }
+                keep(
+                    &mut self.drawings.boxes,
+                    BoxOut {
+                        x1,
+                        top,
+                        x2,
+                        bottom,
+                        color,
+                    },
+                );
             }
         }
     }
@@ -251,6 +394,8 @@ impl Vm<'_> {
             Series::Time => b.time[i],
             #[allow(clippy::cast_precision_loss)]
             Series::BarIndex => i as f64,
+            #[allow(clippy::cast_precision_loss)]
+            Series::LastBarIndex => b.close.len().saturating_sub(1) as f64,
             Series::Hl2 => f64::midpoint(b.high[i], b.low[i]),
             Series::Hlc3 => (b.high[i] + b.low[i] + b.close[i]) / 3.0,
             Series::Ohlc4 => (b.open[i] + b.high[i] + b.low[i] + b.close[i]) / 4.0,

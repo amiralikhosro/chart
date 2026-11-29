@@ -40,6 +40,7 @@ import { planStudyUpdate, type StudySnapshot } from './study-plan';
 import { paneContentElement } from '@tradingview/lwc-toolkit/dom/pane-element';
 import { DrawingLayer } from './drawings/lwc-layer';
 import { ProfileLayer, type ProfileData } from './profile-layer';
+import { ScriptDrawingsLayer } from './script-drawings-layer';
 import type { DrawingEvent, DrawingPatch, DrawingStyle, Drawing, ToolId } from './drawings/model';
 
 type AnySeries = ISeriesApi<SeriesType>;
@@ -49,9 +50,14 @@ interface StudyState {
   series: Map<string, AnySeries>;
   pane: IPaneApi<Time> | null;
   priceLines: IPriceLine[];
+  /** Script lines/labels/boxes, on the first plot (or an invisible anchor series). */
+  drawLayer: ScriptDrawingsLayer;
   /** What the series currently show; null before the first send. */
   rendered: StudySnapshot | null;
 }
+
+/** Series key of the invisible series a drawing-only script draws on. */
+const ANCHOR_ID = '__anchor';
 
 /** Height of a separate study pane relative to the price pane (stretch factor 1). */
 const STUDY_PANE_STRETCH = 0.3;
@@ -164,7 +170,8 @@ export class LwcChart implements ChartCore {
     };
     const move = (e: PointerEvent) => {
       if (!drag) {
-        if (e.buttons === 0) root.style.cursor = this.lineAt(e.clientX, e.clientY) >= 0 ? 'ns-resize' : '';
+        if (e.buttons === 0)
+          root.style.cursor = this.lineAt(e.clientX, e.clientY) >= 0 ? 'ns-resize' : '';
         return;
       }
       e.stopPropagation();
@@ -572,6 +579,7 @@ export class LwcChart implements ChartCore {
       if (state) this.removeStudy(spec.id);
       state = this.createStudy(spec);
     }
+    state.drawLayer.set(spec.drawings, '#ffffff');
     const prevSpec = state.spec;
     const colorsChanged =
       prevSpec !== spec &&
@@ -626,8 +634,41 @@ export class LwcChart implements ChartCore {
         series.setData(this.bars.map((_, i) => point(i)));
       }
     }
+    const anchor = state.series.get(ANCHOR_ID);
+    if (anchor) this.feedAnchor(anchor, spec, plan);
     state.spec = spec;
     state.rendered = next;
+  }
+
+  /**
+   * Price-to-pixel mapping needs data on the series, so the invisible anchor of a
+   * drawing-only script carries the closes (overlay: already on that scale) or, in its own
+   * pane, a constant inside the drawn range.
+   */
+  private feedAnchor(anchor: AnySeries, spec: StudySpec, plan: 'tail' | 'append' | 'full'): void {
+    let constant = NaN;
+    if (spec.pane === 'separate') {
+      const d = spec.drawings;
+      const ps = [
+        ...(d?.lines.flatMap((l) => [l.p1, l.p2]) ?? []),
+        ...(d?.labels.map((l) => l.p) ?? []),
+        ...(d?.boxes.flatMap((b) => [b.top, b.bottom]) ?? []),
+      ];
+      if (ps.length) constant = (Math.min(...ps) + Math.max(...ps)) / 2;
+    }
+    const point = (i: number) => {
+      const b = this.bars[i]!;
+      const value = spec.pane === 'separate' ? constant : b.close;
+      const time = b.time as UTCTimestamp;
+      return Number.isFinite(value) ? { time, value } : { time };
+    };
+    const last = this.bars.length - 1;
+    if (plan === 'full' || spec.pane === 'separate')
+      anchor.setData(this.bars.map((_, i) => point(i)));
+    else {
+      if (plan === 'append') anchor.update(point(last - 1));
+      anchor.update(point(last));
+    }
   }
 
   removeStudy(id: string): void {
@@ -674,6 +715,25 @@ export class LwcChart implements ChartCore {
             );
       series.set(line.id, s as AnySeries);
     }
+    // A script that only draws still needs a series on the right scale to draw on.
+    if (spec.lines.length === 0) {
+      const anchor = this.chart.addSeries(
+        LineSeries,
+        {
+          color: 'rgba(0,0,0,0)',
+          priceFormat,
+          priceLineVisible: false,
+          lastValueVisible: false,
+          crosshairMarkerVisible: false,
+          title: '',
+        },
+        paneIndex,
+      );
+      series.set(ANCHOR_ID, anchor as AnySeries);
+    }
+    const host = series.get(spec.lines[0]?.id ?? ANCHOR_ID)!;
+    const drawLayer = new ScriptDrawingsLayer((t) => this.drawings.timeToX(t), '#ffffff');
+    host.attachPrimitive(drawLayer);
     const firstLine = series.get(spec.lines[0]?.id ?? '');
     const priceLines = firstLine
       ? (spec.levels ?? []).map((level) =>
@@ -686,7 +746,7 @@ export class LwcChart implements ChartCore {
           }),
         )
       : [];
-    const state: StudyState = { spec, series, pane, priceLines, rendered: null };
+    const state: StudyState = { spec, series, pane, priceLines, drawLayer, rendered: null };
     this.studies.set(spec.id, state);
     return state;
   }

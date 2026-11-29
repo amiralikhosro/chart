@@ -1,0 +1,156 @@
+import type { CanvasRenderingTarget2D } from 'fancy-canvas';
+import type {
+  AutoscaleInfo,
+  IPrimitivePaneRenderer,
+  IPrimitivePaneView,
+  Logical,
+  PrimitivePaneViewZOrder,
+} from 'lightweight-charts';
+import { PluginBase } from '@tradingview/lwc-toolkit/plugin-base';
+import { clipLine, type Px } from './drawings/geometry';
+import type { ScriptDrawings } from './types';
+
+const EMPTY: ScriptDrawings = { lines: [], labels: [], boxes: [] };
+
+/**
+ * Lines, labels and boxes a script drew, on the series it is attached to (the study's
+ * first plot, or a transparent anchor series for drawing-only scripts). `timeToX` comes from
+ * the chart's drawing layer so script objects line up with user drawings and with bars.
+ */
+export class ScriptDrawingsLayer extends PluginBase {
+  private data: ScriptDrawings = EMPTY;
+  private readonly views: IPrimitivePaneView[];
+
+  constructor(
+    private readonly timeToX: (time: number) => number | null,
+    private labelText: string,
+  ) {
+    super();
+    const renderer: IPrimitivePaneRenderer = { draw: (t) => this.draw(t) };
+    this.views = [{ zOrder: (): PrimitivePaneViewZOrder => 'top', renderer: () => renderer }];
+  }
+
+  set(data: ScriptDrawings | undefined, labelText: string): void {
+    this.data = data ?? EMPTY;
+    this.labelText = labelText;
+    try {
+      this.requestUpdate();
+    } catch {
+      // Not attached yet.
+    }
+  }
+
+  paneViews(): readonly IPrimitivePaneView[] {
+    return this.views;
+  }
+
+  updateAllViews(): void {}
+
+  /** Keeps drawn prices in view, so a drawing-only script scales its pane. */
+  autoscaleInfo(start: Logical, end: Logical): AutoscaleInfo | null {
+    const { lines, labels, boxes } = this.data;
+    if (!lines.length && !labels.length && !boxes.length) return null;
+    const left = this.chart.timeScale().logicalToCoordinate(start);
+    const right = this.chart.timeScale().logicalToCoordinate(end);
+    const inView = (t1: number, t2 = t1) => {
+      const a = this.timeToX(t1);
+      const b = this.timeToX(t2);
+      if (a === null || b === null || left === null || right === null) return true;
+      return Math.max(a, b) >= left && Math.min(a, b) <= right;
+    };
+    let lo = Infinity;
+    let hi = -Infinity;
+    const take = (...ps: number[]) => {
+      for (const p of ps) {
+        lo = Math.min(lo, p);
+        hi = Math.max(hi, p);
+      }
+    };
+    for (const l of lines) if (inView(l.t1, l.t2)) take(l.p1, l.p2);
+    for (const l of labels) if (inView(l.t)) take(l.p);
+    for (const b of boxes) if (inView(b.t1, b.t2)) take(b.top, b.bottom);
+    return Number.isFinite(lo) ? { priceRange: { minValue: lo, maxValue: hi } } : null;
+  }
+
+  private draw(target: CanvasRenderingTarget2D): void {
+    const { lines, labels, boxes } = this.data;
+    if (!lines.length && !labels.length && !boxes.length) return;
+    const series = this.series;
+    const width = this.chart.timeScale().width();
+    const height = series.getPane().getHeight();
+    const rect = { left: 0, top: 0, right: width, bottom: height };
+    const fmt = series.priceFormatter();
+    const pt = (t: number, p: number): Px | null => {
+      const x = this.timeToX(t);
+      const y = series.priceToCoordinate(p);
+      return x === null || y === null ? null : { x, y };
+    };
+
+    target.useMediaCoordinateSpace(({ context: ctx }) => {
+      ctx.save();
+      for (const b of boxes) {
+        const a = pt(b.t1, b.top);
+        const c = pt(b.t2, b.bottom);
+        if (!a || !c) continue;
+        ctx.fillStyle = b.color;
+        ctx.fillRect(
+          Math.min(a.x, c.x),
+          Math.min(a.y, c.y),
+          Math.abs(c.x - a.x),
+          Math.abs(c.y - a.y),
+        );
+      }
+      for (const l of lines) {
+        const a = pt(l.t1, l.p1);
+        const b = pt(l.t2, l.p2);
+        if (!a || !b) continue;
+        const seg =
+          a.x === b.x && a.y === b.y
+            ? null
+            : clipLine(a, b, rect, l.extend === 'both', l.extend !== 'none');
+        if (!seg) continue;
+        ctx.strokeStyle = l.color;
+        ctx.lineWidth = l.width;
+        const w = l.width;
+        ctx.setLineDash(
+          l.style === 'dashed' ? [4 * w, 3 * w] : l.style === 'dotted' ? [w, 2 * w] : [],
+        );
+        ctx.beginPath();
+        ctx.moveTo(seg[0].x, seg[0].y);
+        ctx.lineTo(seg[1].x, seg[1].y);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      ctx.font = '11px ui-sans-serif, system-ui, sans-serif';
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'center';
+      for (const l of labels) {
+        const a = pt(l.t, l.p);
+        if (!a || a.x < -100 || a.x > width + 100) continue;
+        const text = l.text.replaceAll('{}', fmt.format(l.p));
+        const w = ctx.measureText(text).width + 10;
+        const h = 18;
+        // A pointer from the box to the point (none when centred on it).
+        const dir = l.position === 'above' ? -1 : l.position === 'below' ? 1 : 0;
+        const cy = a.y + dir * (h / 2 + 6);
+        // Keep the box inside the pane; the pointer still marks the exact point.
+        const left = Math.min(Math.max(a.x - w / 2, 2), width - w - 2);
+        ctx.fillStyle = l.color;
+        ctx.beginPath();
+        ctx.roundRect(left, cy - h / 2, w, h, 3);
+        ctx.fill();
+        if (dir !== 0) {
+          ctx.beginPath();
+          ctx.moveTo(a.x - 4, cy - (dir * h) / 2);
+          ctx.lineTo(a.x + 4, cy - (dir * h) / 2);
+          ctx.lineTo(a.x, a.y);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.fillStyle = this.labelText;
+        ctx.fillText(text, left + w / 2, cy);
+      }
+      ctx.restore();
+    });
+  }
+}

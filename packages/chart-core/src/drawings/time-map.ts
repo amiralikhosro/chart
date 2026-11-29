@@ -45,6 +45,18 @@ export class TimeMap {
     return this.times[i]!;
   }
 
+  /** Time at a fractional logical index, interpolated inside and extrapolated outside. */
+  logicalToTimeExact(logical: number): number | null {
+    const n = this.times.length;
+    if (n === 0 || !Number.isFinite(logical)) return null;
+    if (logical <= 0) return this.times[0]! + logical * this.step;
+    if (logical >= n - 1) return this.times[n - 1]! + (logical - (n - 1)) * this.step;
+    const lo = Math.floor(logical);
+    const a = this.times[lo]!;
+    const b = this.times[lo + 1]!;
+    return a + (b - a) * (logical - lo);
+  }
+
   /** Bar index under a logical position, when it is a real bar. */
   barIndex(logical: number): number | null {
     const i = Math.round(logical);

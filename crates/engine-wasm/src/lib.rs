@@ -288,6 +288,10 @@ impl ScriptRun {
             serde_json::to_string(b).unwrap_or_default()
         })
     }
+    /// JSON `{ lines, labels, boxes }`: x in bar indices, colors packed RGBA (null = default).
+    pub fn drawings(&self) -> String {
+        serde_json::to_string(&self.out.drawings).unwrap_or_default()
+    }
     /// JSON: per `alert(…)` condition, the bar indices where it was true.
     pub fn alerts(&self) -> String {
         serde_json::to_string(&self.out.alerts).unwrap_or_default()

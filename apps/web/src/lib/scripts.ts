@@ -1,4 +1,4 @@
-import type { StudyLine, StudySpec } from '@repo/chart-core';
+import { TimeMap, type ScriptDrawings, type StudyLine, type StudySpec } from '@repo/chart-core';
 import type { Engine } from './engine';
 import type { Columns, Palette } from './indicators';
 
@@ -105,6 +105,17 @@ export function rgba(packed: number): string {
   return `rgba(${v >>> 24}, ${(v >>> 16) & 0xff}, ${(v >>> 8) & 0xff}, ${a.toFixed(3)})`;
 }
 
+/** A CSS rgb()/rgba()/hex color with its alpha replaced (other formats are returned as-is). */
+export function withAlphaCss(color: string, alpha: number): string {
+  const hex = /^#([0-9a-f]{6})$/i.exec(color);
+  if (hex) {
+    const n = parseInt(hex[1]!, 16);
+    return `rgba(${n >> 16}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
+  }
+  const m = /^rgba?\(([^,]+),([^,]+),([^,)]+)/.exec(color);
+  return m ? `rgba(${m[1]!.trim()}, ${m[2]!.trim()}, ${m[3]!.trim()}, ${alpha})` : color;
+}
+
 /** Instance params ("0", "1", …) → input values in declaration order. */
 export function inputValues(meta: ScriptMeta, params: Record<string, number>): Float64Array {
   return Float64Array.from(meta.inputs, (inp, i) => params[String(i)] ?? inp.default);
@@ -121,6 +132,77 @@ export function scriptLabel(
   );
   if (!values.length) return meta.name;
   return short ? `${meta.name} ${values.join(' ')}` : `${meta.name} (${values.join(', ')})`;
+}
+
+/** Drawings as the engine returns them: x in bar indices, colors packed RGBA or null. */
+interface RawDrawings {
+  lines: {
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+    color: number | null;
+    width: number;
+    style: 'solid' | 'dashed' | 'dotted';
+    extend: 'none' | 'right' | 'both';
+  }[];
+  labels: {
+    x: number;
+    y: number;
+    text: string;
+    color: number | null;
+    position: 'above' | 'below' | 'center';
+  }[];
+  boxes: { x1: number; top: number; x2: number; bottom: number; color: number | null }[];
+}
+
+/**
+ * Bar indices → times (between bars interpolated, past the last bar extrapolated by the
+ * usual bar step), default colors filled in. Objects whose x can't be placed are dropped.
+ */
+export function mapDrawings(
+  raw: RawDrawings,
+  times: ArrayLike<number>,
+  colors: { line: string; label: string; box: string },
+): ScriptDrawings | undefined {
+  if (!raw.lines.length && !raw.labels.length && !raw.boxes.length) return undefined;
+  const map = new TimeMap(Array.from(times));
+  const t = (x: number) => map.logicalToTimeExact(x);
+  const col = (c: number | null, fallback: string) => (c === null ? fallback : rgba(c));
+  const out: ScriptDrawings = { lines: [], labels: [], boxes: [] };
+  for (const l of raw.lines) {
+    const t1 = t(l.x1);
+    const t2 = t(l.x2);
+    if (t1 === null || t2 === null) continue;
+    out.lines.push({
+      t1,
+      p1: l.y1,
+      t2,
+      p2: l.y2,
+      color: col(l.color, colors.line),
+      width: l.width,
+      style: l.style,
+      extend: l.extend,
+    });
+  }
+  for (const l of raw.labels) {
+    const time = t(l.x);
+    if (time === null) continue;
+    out.labels.push({
+      t: time,
+      p: l.y,
+      text: l.text,
+      color: col(l.color, colors.label),
+      position: l.position,
+    });
+  }
+  for (const b of raw.boxes) {
+    const t1 = t(b.x1);
+    const t2 = t(b.x2);
+    if (t1 === null || t2 === null) continue;
+    out.boxes.push({ t1, top: b.top, t2, bottom: b.bottom, color: col(b.color, colors.box) });
+  }
+  return out;
 }
 
 export type ScriptResult =
@@ -170,6 +252,12 @@ export function runScript(
       return line;
     });
     const hlines = JSON.parse(run.hlines()) as ScriptMeta['hlines'];
+    const study0 = palette.study[0]!;
+    const drawings = mapDrawings(JSON.parse(run.drawings()) as RawDrawings, cols.time, {
+      line: study0,
+      label: study0,
+      box: withAlphaCss(study0, 0.15),
+    });
     const bt = run.backtest();
     const backtest: Backtest | null = bt
       ? { ...(JSON.parse(bt) as Omit<Backtest, 'equity'>), equity: run.equity() }
@@ -182,6 +270,7 @@ export function runScript(
         pane: meta.overlay ? 'overlay' : 'separate',
         precision: meta.overlay ? precision : 2,
         lines,
+        ...(drawings ? { drawings } : {}),
         levels: hlines.map((h) => ({
           price: h.price,
           color: h.color !== null ? rgba(h.color) : palette.guide,

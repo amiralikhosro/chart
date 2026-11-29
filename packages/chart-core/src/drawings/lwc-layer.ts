@@ -232,7 +232,16 @@ export class DrawingLayer extends PluginBase {
 
   private priceToY = (price: number): number | null => this.series.priceToCoordinate(price);
 
-  private toPx(p: DrawingPoint): Px | null {
+  /** Pane x of a time (between or beyond bars too), or null before the series is ready. */
+  timeToX(time: number): number | null {
+    try {
+      return this.toPx({ time, price: 0 }, true)?.x ?? null;
+    } catch {
+      return null; // not attached
+    }
+  }
+
+  private toPx(p: DrawingPoint, xOnly = false): Px | null {
     const logical = this.timeMap().timeToLogical(p.time);
     if (logical === null) return null;
     // logicalToCoordinate only handles whole indices (a fractional one lands at the pane's
@@ -244,7 +253,7 @@ export class DrawingLayer extends PluginBase {
     const frac = logical - lo;
     const x1 = frac === 0 ? x0 : ts.logicalToCoordinate((lo + 1) as Logical);
     const x = x0 === null || x1 === null ? null : x0 + (x1 - x0) * frac;
-    const y = this.series.priceToCoordinate(p.price);
+    const y = xOnly ? 0 : this.series.priceToCoordinate(p.price);
     return x === null || y === null ? null : { x, y };
   }
 

@@ -324,9 +324,9 @@
     "semantic_hash": ""
   },
   "apps/web/e2e/workspace.spec.ts": {
-    "mtime": 1795960019.5275383,
-    "seen": 1795974768.997953,
-    "ast_hash": "8499de31524a26b7e52301bd7b165185",
+    "mtime": 1795974879.4645026,
+    "seen": 1795974990.629418,
+    "ast_hash": "d569f07747dfe02e3e1e78d6499962ed",
     "semantic_hash": ""
   },
   "apps/web/next.config.ts": {
@@ -438,15 +438,15 @@
     "semantic_hash": ""
   },
   "apps/web/src/components/drawing-properties.tsx": {
-    "mtime": 1795948280.5183597,
-    "seen": 1795974768.9979775,
-    "ast_hash": "ab35db484211d6a69717cd9a3f67c616",
+    "mtime": 1795974835.096686,
+    "seen": 1795974990.6294346,
+    "ast_hash": "133d923c1a765f12a0b543185e330149",
     "semantic_hash": ""
   },
   "apps/web/src/components/drawing-toolbar.tsx": {
-    "mtime": 1795949081.5469131,
-    "seen": 1795974768.997979,
-    "ast_hash": "601e956db28a0ee60bed2444edc7350d",
+    "mtime": 1795974843.990214,
+    "seen": 1795974990.6294355,
+    "ast_hash": "06b0a4c098397e68076b3d4b581f21b1",
     "semantic_hash": ""
   },
   "apps/web/src/components/equity-curve.tsx": {
@@ -534,9 +534,9 @@
     "semantic_hash": ""
   },
   "apps/web/src/components/side-panel.tsx": {
-    "mtime": 1795960006.7410614,
-    "seen": 1795974768.9979997,
-    "ast_hash": "6f8f28b4a696025827fa03e229e61230",
+    "mtime": 1795974832.6874669,
+    "seen": 1795974990.6294506,
+    "ast_hash": "ff0ada86a92bf41dd6a4bd31df163889",
     "semantic_hash": ""
   },
   "apps/web/src/components/site-nav.tsx": {
@@ -582,9 +582,9 @@
     "semantic_hash": ""
   },
   "apps/web/src/components/tool-icons.tsx": {
-    "mtime": 1795974743.2801502,
-    "seen": 1795974768.9980097,
-    "ast_hash": "91dd49d92de15fcf51fdc7961161d0eb",
+    "mtime": 1795974925.7735736,
+    "seen": 1795974990.6294575,
+    "ast_hash": "e40bc39e2761b8a4656e73ffa732fad3",
     "semantic_hash": ""
   },
   "apps/web/src/components/trading-panel.tsx": {
@@ -1146,9 +1146,9 @@
     "semantic_hash": ""
   },
   "packages/chart-core/src/drawings/tools-more.ts": {
-    "mtime": 1795974644.4746418,
-    "seen": 1795974768.9981315,
-    "ast_hash": "6e2e636cf843cdae18ab41e9706ba3e9",
+    "mtime": 1795974925.658576,
+    "seen": 1795974990.6295388,
+    "ast_hash": "605ec9165778c669631b0771ca5f242f",
     "semantic_hash": ""
   },
   "packages/chart-core/src/drawings/tools.test.ts": {
@@ -3114,9 +3114,9 @@
     "semantic_hash": ""
   },
   "CLAUDE.md": {
-    "mtime": 1795974761.248795,
-    "seen": 1795974768.998508,
-    "ast_hash": "73781fa31fb6e114192a923ba931cc08",
+    "mtime": 1795974985.6663723,
+    "seen": 1795974990.6298554,
+    "ast_hash": "f03ecf4b2b8de3b09535cb191a591d98",
     "semantic_hash": ""
   },
   "README.md": {
@@ -3132,9 +3132,9 @@
     "semantic_hash": ""
   },
   "docs/AUDIT.md": {
-    "mtime": 1795974280.5765145,
-    "seen": 1795974768.9985104,
-    "ast_hash": "1d0be47a1165b87b41f4137357533f18",
+    "mtime": 1795974985.638373,
+    "seen": 1795974990.6298583,
+    "ast_hash": "65f55b64c121c4ad5fcac99a836674f4",
     "semantic_hash": ""
   },
   "docs/PLAN.md": {
@@ -3225,6 +3225,12 @@
     "mtime": 1795952164.41856,
     "seen": 1795974786.170878,
     "ast_hash": "f5d0bcba7ec2fc20110214a8f4a4f7be",
+    "semantic_hash": ""
+  },
+  "apps/web/src/components/object-tree.tsx": {
+    "mtime": 1795974812.915247,
+    "seen": 1795974990.6294434,
+    "ast_hash": "97ca0f57b09b02bddb12f4ae9e7038a8",
     "semantic_hash": ""
   },
   "pnpm-lock.yaml": {

@@ -614,6 +614,12 @@ test('scripts: write with live diagnostics, add to chart, open from the library'
   await page.getByRole('button', { name: 'Add Donchian Channels to chart' }).click();
   await expect(chips).toContainText('Donchian 20');
 
+  // A script that only draws (no plots) still goes on the chart.
+  await page.getByRole('button', { name: 'Open…' }).click();
+  await page.getByRole('textbox', { name: 'Search scripts' }).fill('ZigZag');
+  await page.getByRole('button', { name: 'Add ZigZag to chart' }).click();
+  await expect(chips).toContainText('ZigZag 8');
+
   expect(errors).toEqual([]);
 });
 

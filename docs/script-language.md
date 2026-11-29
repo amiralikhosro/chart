@@ -50,7 +50,8 @@ a whole number ≥ 0 — there is no access to future bars.
 
 ## Built-in series
 
-`open high low close volume time bar_index hl2 hlc3 ohlc4`
+`open high low close volume time bar_index last_bar_index hl2 hlc3 ohlc4` (`last_bar_index` is
+the newest bar's `bar_index`: `if bar_index == last_bar_index { … }` runs once).
 
 ## Functions
 
@@ -61,11 +62,36 @@ a whole number ≥ 0 — there is no access to future bars.
 - **na:** `is_na(x)`, `nz(x, replacement = 0)`.
 - **Math:** `math.abs max min sqrt log exp pow round floor ceil sign`.
 - **TA** (stateful per call; `length` must be fixed): `ta.sma ema wma rma rsi stdev highest
-lowest change roc atr tr cum crossover crossunder cross`. Results match the platform's
+lowest change roc atr tr cum crossover crossunder cross pivothigh pivotlow highestbars
+lowestbars`. `ta.pivothigh(src, left, right)` returns the pivot confirmed on this bar (the
+  value `right` bars ago) or na — draw it at `bar_index - right`; `ta.highestbars(src, len)`
+  is how many bars ago the window's high was. Results match the platform's
   built-in indicators exactly (tested against the engine's golden fixtures). A `ta.*` call
   inside an `if` branch or `? :` only updates on bars where it runs — the editor warns.
 - **Strategy:** `strategy.entry(id, strategy.long | strategy.short)`, `strategy.close(id)`,
   `strategy.close_all()`.
+
+## Drawings
+
+`line(x1, y1, x2, y2, color:, width: 1–4, style: "solid" | "dashed" | "dotted", extend:
+"none" | "right" | "both")`, `label(x, y, "text", color:, position: "above" | "below" |
+"center")` and `box(x1, top, x2, bottom, color:)` draw on the script's pane. `x` is a
+`bar_index` (fractional, or past the last bar to project into the future); `{}` in a label
+shows the price. Each statement adds one object every time it runs; the newest 500 lines,
+labels and boxes are kept, and an object with an na coordinate is skipped. There are no
+handles to move or delete objects: draw history as it is confirmed (pivots) and the
+current state once, on the last bar.
+
+```
+indicator "Swing labels" (overlay: true)
+let ph = ta.pivothigh(high, 5, 5)
+if not is_na(ph) {
+  label(bar_index - 5, ph, "H {}", color: #e5484d)
+}
+```
+
+The library's Patterns scripts (pivots, ZigZag, auto Fibonacci, candlestick patterns,
+support & resistance) are built this way.
 
 ## Alerts
 
