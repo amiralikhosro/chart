@@ -41,6 +41,11 @@ const SYMBOLS = [
   },
 ];
 
+async function pickChartType(page: Page, label: string) {
+  await page.getByRole('button', { name: /^Chart type:/ }).click();
+  await page.getByRole('menuitemradio', { name: label, exact: true }).click();
+}
+
 async function mockBackend(page: Page, opts: { session?: object | null } = {}) {
   const barRequests: URL[] = [];
   // Better Auth asks for the session on load; signed out by default.
@@ -153,11 +158,8 @@ test('workspace: live data, symbol search, history paging, theme', async ({ page
   await expect.poll(panes).toBeGreaterThan(before);
   await page.getByRole('button', { name: 'Remove Relative Strength Index (14)' }).click();
   await expect.poll(panes).toBe(before);
-  await page.getByRole('button', { name: 'Heikin Ashi' }).click();
-  await expect(page.getByRole('button', { name: 'Heikin Ashi' })).toHaveAttribute(
-    'aria-pressed',
-    'true',
-  );
+  await pickChartType(page, 'Heikin Ashi');
+  await expect(page.getByRole('button', { name: 'Chart type: Heikin Ashi' })).toBeVisible();
 
   // Interval + theme persist across reload.
   await page.getByRole('button', { name: '4h', exact: true }).click();
@@ -387,6 +389,63 @@ test('multi-chart: grid, activation, symbol sync on, interval sync off', async (
   await expect(legends).toHaveCount(4);
   await page.reload();
   await expect(page.getByTestId('legend')).toHaveCount(4);
+
+  expect(errors).toEqual([]);
+});
+
+test('analysis: compare, volume profile, shortcuts, bar replay', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  await mockBackend(page);
+  await page.goto('/');
+  await expect(page.getByTestId('legend')).toContainText('BTCUSDT · 1h');
+
+  // Compare with ETH: a chip appears and can be removed.
+  await page.getByRole('button', { name: 'Compare', exact: true }).click();
+  await expect(page.getByRole('combobox', { name: 'Search symbol' })).toHaveAttribute(
+    'placeholder',
+    'Compare with…',
+  );
+  await page.keyboard.type('ETH');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('list', { name: 'Compared symbols' })).toContainText('ETHUSDT');
+  await page.getByRole('button', { name: 'Stop comparing ETHUSDT' }).click();
+  await expect(page.getByRole('list', { name: 'Compared symbols' })).toHaveCount(0);
+
+  // Volume profile is an indicator like any other.
+  await page.getByRole('button', { name: 'Indicators' }).click();
+  await page
+    .getByRole('dialog', { name: 'Indicators' })
+    .getByRole('button', { name: /^Volume Profile/ })
+    .click();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('list', { name: 'Active indicators' })).toContainText('VPVR 24 70');
+
+  // Alt+T picks the trend line tool; Escape returns to the cursor.
+  await page.getByTestId('chart').click();
+  await page.keyboard.press('Alt+KeyT');
+  await expect(page.getByRole('button', { name: 'Trend line' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: 'Cursor' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+
+  // Replay: pick a bar, step forward, exit back to live.
+  await page.getByRole('button', { name: 'Replay', exact: true }).click();
+  const box = (await page.getByTestId('chart').boundingBox())!;
+  await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.4);
+  const toolbar = page.getByRole('toolbar', { name: 'Bar replay' });
+  await expect(toolbar).toBeVisible();
+  const before = await page.getByTestId('replay-progress').textContent();
+  await toolbar.getByRole('button', { name: 'Step forward', exact: true }).click();
+  await expect(page.getByTestId('replay-progress')).not.toHaveText(before!);
+  await toolbar.getByRole('button', { name: 'Exit replay', exact: true }).click();
+  await expect(toolbar).toBeHidden();
 
   expect(errors).toEqual([]);
 });

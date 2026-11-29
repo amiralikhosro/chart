@@ -23,6 +23,7 @@ describe('workspace persistence migration', () => {
             { uid: 'rsi14', type: 'rsi', params: { period: 14 } },
             { uid: 'bb', type: 'bb', params: { period: 20, mult: 2 } },
           ],
+          compare: [],
         },
       ],
       activeChart: 'c1',
@@ -40,7 +41,7 @@ describe('workspace persistence migration', () => {
     };
     const v2 = migrateWorkspace(structuredClone(v1), 1) as { charts: unknown[]; grid: string };
     expect(v2.grid).toBe('1');
-    expect(v2.charts).toEqual([{ id: 'c1', ...v1 }]);
+    expect(v2.charts).toEqual([{ id: 'c1', ...v1, compare: [] }]);
   });
 
   it('leaves current-version state alone', () => {

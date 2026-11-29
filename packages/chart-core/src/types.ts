@@ -1,5 +1,6 @@
 import type { Bar } from '@repo/types';
 import type { Drawing, DrawingEvent, DrawingPatch, DrawingStyle, ToolId } from './drawings/model';
+import type { ProfileData } from './profile-layer';
 
 export type SeriesKind = 'candles' | 'bars' | 'line' | 'area' | 'heikin-ashi';
 
@@ -17,6 +18,10 @@ export interface ChartTheme {
   labelBg: string;
   labelText: string;
   anchorFill: string;
+  /** Volume profile rows: value area, outside it, point of control. */
+  profileInside: string;
+  profileOutside: string;
+  profilePoc: string;
 }
 
 export interface ChartOptions {
@@ -113,6 +118,20 @@ export interface ChartCore {
   setCrosshairTime(time: number | null): void;
   onVisibleTimeRangeChange(callback: (range: TimeRange) => void): Unsubscribe;
   setVisibleTimeRange(range: TimeRange): void;
+  /** Visible-range volume profile (null hides it). */
+  setVolumeProfile(profile: ProfileData | null): void;
+  /** Range of bar indices currently on screen (clamped to the data). */
+  visibleBarRange(): { from: number; to: number } | null;
+  /** Fires on every visible-range change, user or programmatic. */
+  onVisibleBarsChange(callback: () => void): Unsubscribe;
+  /** Time of the bar under a viewport point in the price pane (null outside it / no data). */
+  timeAtClient(clientX: number, clientY: number): number | null;
+
+  // Compare: other symbols as lines; the price scale switches to percent while any exist.
+  setCompare(id: string, bars: readonly Bar[], color: string): void;
+  prependCompare(id: string, bars: readonly Bar[]): void;
+  updateCompare(id: string, bar: Bar): void;
+  removeCompare(id: string): void;
   /** Labeled horizontal price lines on the price axis (e.g. alert levels). Replaces all. */
   setPriceLines(lines: readonly PriceLineSpec[]): void;
   destroy(): void;

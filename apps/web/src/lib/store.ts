@@ -38,7 +38,11 @@ export interface StudyInstance {
 }
 
 /** One chart of the grid. */
-export type ChartState = ChartRecord & { studies: StudyInstance[]; seriesKind: SeriesKind };
+export type ChartState = ChartRecord & {
+  studies: StudyInstance[];
+  seriesKind: SeriesKind;
+  compare: string[];
+};
 
 const newUid = () => `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 const newChartId = () => `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
@@ -49,6 +53,7 @@ const DEFAULT_CHART: ChartState = {
   interval: '1h',
   seriesKind: 'candles',
   studies: [{ uid: 'volume', type: 'volume', params: {} }],
+  compare: [],
 };
 
 /** v0 stored indicator ids with baked-in params ('rsi14'); v1 stores instances. */
@@ -85,6 +90,7 @@ export function migrateWorkspace(persisted: unknown, version: number): unknown {
       interval: (state.interval as Interval) ?? DEFAULT_CHART.interval,
       seriesKind: (state.seriesKind as SeriesKind) ?? DEFAULT_CHART.seriesKind,
       studies: (state.studies as StudyInstance[]) ?? DEFAULT_CHART.studies,
+      compare: [],
     };
     for (const k of ['ticker', 'interval', 'seriesKind', 'studies']) delete state[k];
     Object.assign(state, { charts: [chart], activeChart: 'c1', grid: '1', sync: DEFAULT_SYNC });
@@ -105,6 +111,10 @@ export interface WorkspaceState {
   theme: 'dark' | 'light';
   watchlist: string[];
   searchOpen: boolean;
+  /** What picking a symbol in the search does: switch the chart, or add a comparison. */
+  searchMode: 'symbol' | 'compare';
+  /** Chart waiting for the user to click the bar where bar replay starts. */
+  replayPick: string | null;
   /** Drawings per ticker (shared by every chart and interval of that symbol). */
   drawings: Record<string, Drawing[]>;
   drawingStyle: DrawingStyle;
@@ -138,7 +148,10 @@ export interface WorkspaceState {
   toggleTheme: () => void;
   addToWatchlist: (ticker: string) => void;
   removeFromWatchlist: (ticker: string) => void;
-  setSearchOpen: (open: boolean) => void;
+  setSearchOpen: (open: boolean, mode?: WorkspaceState['searchMode']) => void;
+  setReplayPick: (chartId: string | null) => void;
+  addCompare: (ticker: string) => void;
+  removeCompare: (ticker: string) => void;
   addStudy: (type: string, params?: Record<string, number>) => string;
   removeStudy: (uid: string) => void;
   updateStudyParams: (uid: string, params: Record<string, number>) => void;
@@ -183,6 +196,8 @@ export const useWorkspace = create<WorkspaceState>()(
       theme: 'dark',
       watchlist: DEFAULT_WATCHLIST,
       searchOpen: false,
+      searchMode: 'symbol',
+      replayPick: null,
       drawings: {},
       drawingStyle: DEFAULT_STYLE,
       magnet: false,
@@ -263,7 +278,21 @@ export const useWorkspace = create<WorkspaceState>()(
       addToWatchlist: (t) =>
         set((s) => (s.watchlist.includes(t) ? s : { watchlist: [...s.watchlist, t] })),
       removeFromWatchlist: (t) => set((s) => ({ watchlist: s.watchlist.filter((w) => w !== t) })),
-      setSearchOpen: (searchOpen) => set({ searchOpen }),
+      setSearchOpen: (searchOpen, searchMode = 'symbol') => set({ searchOpen, searchMode }),
+      setReplayPick: (replayPick) => set({ replayPick }),
+      addCompare: (ticker) =>
+        set((s) => ({
+          searchOpen: false,
+          ...updateActive(s, (c) =>
+            c.ticker === ticker || c.compare.includes(ticker) || c.compare.length >= 3
+              ? c
+              : { ...c, compare: [...c.compare, ticker] },
+          ),
+        })),
+      removeCompare: (ticker) =>
+        set((s) =>
+          updateActive(s, (c) => ({ ...c, compare: c.compare.filter((t) => t !== ticker) })),
+        ),
       setDrawings: (ticker, list) =>
         set((s) => {
           const drawings = { ...s.drawings };

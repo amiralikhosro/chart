@@ -24,7 +24,7 @@ export function AccountMenu() {
         <button
           type="button"
           onClick={() => setDialog(true)}
-          className="h-8 rounded-md bg-accent px-3 text-sm font-medium text-accent-fg hover:bg-accent/90"
+          className="h-8 whitespace-nowrap rounded-md bg-accent px-3 text-sm font-medium text-accent-fg hover:bg-accent/90"
         >
           Sign in
         </button>

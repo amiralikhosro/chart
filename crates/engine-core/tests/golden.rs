@@ -136,6 +136,22 @@ fn heikin_ashi() {
 }
 
 #[test]
+fn volume_profile() {
+    let x = input();
+    let p = ec::volume_profile(&x.high, &x.low, &x.volume, 24, 0.7).unwrap();
+    let meta = &fixture!("vprofile_24_meta")[0];
+    assert_close("vp.rows", &p.rows, &fixture!("vprofile_24")[0]);
+    assert_close("vp.low/high", &[p.low, p.high], &meta[0..2]);
+    #[allow(clippy::cast_precision_loss)]
+    let idx = [
+        p.poc as f64,
+        p.value_area_low as f64,
+        p.value_area_high as f64,
+    ];
+    assert_close("vp.poc/va", &idx, &meta[2..5]);
+}
+
+#[test]
 fn rejects_mismatched_lengths() {
     assert_eq!(
         ec::atr(&[1.0], &[1.0, 2.0], &[1.0], 1),

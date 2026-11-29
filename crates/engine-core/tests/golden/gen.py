@@ -23,6 +23,12 @@ Target is TA-Lib compatibility unless noted:
   OBV      OBV[0] = volume[0]; then +/- volume on up/down close, unchanged on equal. (TA-Lib)
   VWAP     sum(typical*vol)/sum(vol), typical = (H+L+C)/3, reset at each UTC day start;
            NaN while the session volume is 0. (No TA-Lib equivalent.)
+  VPROFILE Volume profile over the given bars: N equal rows from min(low) to max(high); each
+           bar's volume is spread over its [low, high] in proportion to the overlap with each
+           row; a bar with high == low puts all of it in the row containing that price (the
+           top row includes the top edge). POC = the row with most volume (lowest index on
+           ties). Value area: start at POC, repeatedly add the neighbouring row (above or
+           below) with more volume (above on ties) until >= 70% of the total.
   HA       Heikin Ashi: close=(O+H+L+C)/4; open[0]=(O0+C0)/2, open[i]=(open[i-1]+close[i-1])/2;
            high=max(H, open, close); low=min(L, open, close).
 """
@@ -179,6 +185,41 @@ def heikin_ashi(o, h, l, c):
     return ho, hh, hl, hc
 
 
+def volume_profile(h, l, v, rows, va=0.7):
+    lo, hi = min(l), max(h)
+    out = [0.0] * rows
+    if hi == lo:
+        out[0] = sum(v)
+        return lo, hi, out, 0, 0, 0
+    step = (hi - lo) / rows
+
+    def row_of(price):
+        return min(rows - 1, int((price - lo) / step))
+
+    for bh, bl, bv in zip(h, l, v):
+        if bh == bl:
+            out[row_of(bh)] += bv
+            continue
+        for r in range(row_of(bl), row_of(bh) + 1):
+            r_lo, r_hi = lo + r * step, lo + (r + 1) * step
+            overlap = min(bh, r_hi) - max(bl, r_lo)
+            if overlap > 0:
+                out[r] += bv * overlap / (bh - bl)
+    poc = max(range(rows), key=lambda r: (out[r], -r))
+    total = sum(out)
+    a, b, acc = poc, poc, out[poc]
+    while acc < va * total and (a > 0 or b < rows - 1):
+        up = out[b + 1] if b < rows - 1 else -1
+        down = out[a - 1] if a > 0 else -1
+        if up >= down:
+            b += 1
+            acc += out[b]
+        else:
+            a -= 1
+            acc += out[a]
+    return lo, hi, out, poc, a, b
+
+
 def write(name, cols):
     with open(os.path.join(HERE, f"{name}.csv"), "w", newline="") as f:
         w = csv.writer(f)
@@ -204,6 +245,9 @@ if __name__ == "__main__":
     write("stoch_14_3_3", {"k": sk, "d": sd})
     write("obv", {"v": obv(c, v)})
     write("vwap", {"v": vwap(t, h, l, c, v)})
+    lo_, hi_, prof, poc, va_lo, va_hi = volume_profile(h, l, v, 24)
+    write("vprofile_24", {"rows": prof})
+    write("vprofile_24_meta", {"v": [lo_, hi_, float(poc), float(va_lo), float(va_hi)]})
     ho, hh, hl, hc = heikin_ashi(o, h, l, c)
     write("heikin_ashi", {"open": ho, "high": hh, "low": hl, "close": hc})
     print("wrote fixtures to", HERE)

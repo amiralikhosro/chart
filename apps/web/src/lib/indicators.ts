@@ -68,6 +68,8 @@ export interface IndicatorDef {
   params: ParamSpec[];
   /** Not meaningful on daily+ bars (VWAP resets each UTC day). */
   intradayOnly?: boolean;
+  /** Rendered by the chart's volume-profile layer from the visible bars, not as series. */
+  profile?: boolean;
   compute(
     e: Engine,
     c: Columns,
@@ -285,6 +287,18 @@ export const INDICATORS: IndicatorDef[] = [
       precision: prec,
       lines: [line('v', p.study[4]!, e.atr(c.high, c.low, c.close, n!), 2)],
     }),
+  },
+  {
+    id: 'vpvr',
+    name: 'Volume Profile (visible range)',
+    short: 'VPVR',
+    pane: 'overlay',
+    profile: true,
+    params: [
+      { key: 'rows', label: 'Rows', default: 24, min: 4, max: 200 },
+      { key: 'valueArea', label: 'Value area %', default: 70, min: 10, max: 100 },
+    ],
+    compute: () => ({ lines: [] }),
   },
   {
     id: 'obv',

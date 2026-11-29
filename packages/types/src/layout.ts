@@ -31,6 +31,8 @@ export const ChartRecord = z.object({
   interval: Interval,
   seriesKind: SeriesKind,
   studies: z.array(StudyRecord).max(50),
+  /** Other symbols overlaid as lines (percent scale). */
+  compare: z.array(z.string().max(64)).max(3).default([]),
 });
 export type ChartRecord = z.infer<typeof ChartRecord>;
 
@@ -90,6 +92,7 @@ export const LayoutState = z.union([
         interval: v1.interval,
         seriesKind: v1.seriesKind,
         studies: v1.studies,
+        compare: [],
       },
     ],
     activeChart: 'c1',

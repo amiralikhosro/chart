@@ -46,7 +46,7 @@ describe('indicator registry (real WASM engine)', () => {
 
   it('every indicator yields lines aligned to the bars', () => {
     const c = toColumns(bars);
-    for (const def of INDICATORS) {
+    for (const def of INDICATORS.filter((d) => !d.profile)) {
       const spec = def.compute(wasm, c, palette, 2, resolveParams(def));
       expect(spec.lines.length, def.id).toBeGreaterThan(0);
       for (const l of spec.lines) expect(l.values.length, `${def.id}.${l.id}`).toBe(bars.length);

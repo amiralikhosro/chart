@@ -99,3 +99,24 @@ pub fn heikin_ashi(
     let h = ec::heikin_ashi(open, high, low, close).map_err(|e| js(&e))?;
     Ok(flat(&[&h.open, &h.high, &h.low, &h.close]))
 }
+
+/// Volume profile, flattened: `[low, high, poc, valueAreaLow, valueAreaHigh, ...rows]`.
+#[wasm_bindgen]
+pub fn volume_profile(
+    high: &[f64],
+    low: &[f64],
+    volume: &[f64],
+    rows: usize,
+    value_area: f64,
+) -> Result<Vec<f64>, JsError> {
+    let p = ec::volume_profile(high, low, volume, rows, value_area).map_err(|e| js(&e))?;
+    #[allow(clippy::cast_precision_loss)]
+    let head = [
+        p.low,
+        p.high,
+        p.poc as f64,
+        p.value_area_low as f64,
+        p.value_area_high as f64,
+    ];
+    Ok(flat(&[&head, &p.rows]))
+}

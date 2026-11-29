@@ -7,7 +7,8 @@ import { symbolOf } from '@/lib/format';
 import { useWorkspace } from '@/lib/store';
 
 export function SymbolSearch() {
-  const { searchOpen, setSearchOpen, setTicker, addToWatchlist } = useWorkspace();
+  const { searchOpen, searchMode, setSearchOpen, setTicker, addCompare, addToWatchlist } =
+    useWorkspace();
   const [q, setQ] = useState('');
   const [active, setActive] = useState(0);
   // Enter pressed before results for the current query arrived: pick the top hit when they do.
@@ -22,13 +23,15 @@ export function SymbolSearch() {
     placeholderData: (prev) => prev,
   });
   const items = results.data ?? [];
+  const choose = (ticker: string) =>
+    searchMode === 'compare' ? addCompare(ticker) : setTicker(ticker);
   const settled = results.isSuccess && !results.isPlaceholderData && !results.isFetching;
 
   useEffect(() => {
     if (!pendingEnter || !settled) return;
     setPendingEnter(false);
-    if (items[0]) setTicker(items[0].ticker);
-  }, [pendingEnter, settled, items, setTicker]);
+    if (items[0]) choose(items[0].ticker);
+  }, [pendingEnter, settled, items, choose]);
 
   // Typing anywhere (outside inputs) opens search pre-filled; ⌘K / Ctrl+K toggles it.
   useEffect(() => {
@@ -58,8 +61,6 @@ export function SymbolSearch() {
   }, [searchOpen]);
 
   if (!searchOpen) return null;
-
-  const choose = (ticker: string) => setTicker(ticker);
 
   return (
     <div
@@ -92,7 +93,7 @@ export function SymbolSearch() {
               else setPendingEnter(true);
             }
           }}
-          placeholder="Search symbol"
+          placeholder={searchMode === 'compare' ? 'Compare with…' : 'Search symbol'}
           aria-label="Search symbol"
           role="combobox"
           aria-expanded="true"

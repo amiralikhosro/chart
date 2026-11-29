@@ -10,6 +10,7 @@ export type {
   ToolId,
 } from './drawings/model';
 export { DEFAULT_STYLE, TOOL_IDS } from './drawings/model';
+export type { ProfileData } from './profile-layer';
 export { TOOLS, TOOL_GROUPS, type ToolGroup } from './drawings/tools';
 export type {
   ChartCore,

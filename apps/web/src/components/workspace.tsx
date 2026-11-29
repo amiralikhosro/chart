@@ -4,7 +4,7 @@ import dynamic from 'next/dynamic';
 import { useEffect } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { Button } from '@repo/ui';
-import type { SeriesKind } from '@repo/chart-core';
+import type { ToolId } from '@repo/chart-core';
 import type { Interval } from '@repo/types';
 import { symbolOf } from '@/lib/format';
 import { useWorkspace } from '@/lib/store';
@@ -14,6 +14,7 @@ import { AlertDialog } from './alert-dialog';
 import { SidePanel } from './side-panel';
 import { Toasts } from './toasts';
 import { AccountMenu } from './account-menu';
+import { ChartTypeMenu } from './chart-type-menu';
 import { DrawingToolbar } from './drawing-toolbar';
 import { LayoutGridMenu } from './layout-grid-menu';
 import { LayoutMenu } from './layout-menu';
@@ -25,25 +26,15 @@ import { SymbolSearch } from './symbol-search';
 const ChartView = dynamic(() => import('./chart-view').then((m) => m.ChartView), { ssr: false });
 
 const INTERVALS: Interval[] = ['1m', '5m', '15m', '1h', '4h', '1D', '1W', '1M'];
-const KINDS: { kind: SeriesKind; label: string }[] = [
-  { kind: 'candles', label: 'Candles' },
-  { kind: 'bars', label: 'Bars' },
-  { kind: 'line', label: 'Line' },
-  { kind: 'area', label: 'Area' },
-  { kind: 'heikin-ashi', label: 'Heikin Ashi' },
-];
 
 export function Workspace() {
-  const {
-    ticker,
-    interval,
-    seriesKind,
-    theme,
-    setInterval,
-    setSeriesKind,
-    toggleTheme,
-    setSearchOpen,
-  } = useWorkspace();
+  // Selectors: re-render on these fields only, not on every drag/tick in the store.
+  const ticker = useWorkspace((s) => s.ticker);
+  const interval = useWorkspace((s) => s.interval);
+  const theme = useWorkspace((s) => s.theme);
+  const setInterval = useWorkspace((s) => s.setInterval);
+  const toggleTheme = useWorkspace((s) => s.toggleTheme);
+  const setSearchOpen = useWorkspace((s) => s.setSearchOpen);
 
   useEffect(() => {
     void useWorkspace.persist.rehydrate();
@@ -57,9 +48,16 @@ export function Workspace() {
       const s = useWorkspace.getState();
       const chart = s.chart;
       if (!chart) return;
+      // Alt+letter picks a drawing tool (e.code: Alt changes e.key on macOS).
+      if (e.altKey && !e.ctrlKey && !e.metaKey && SHORTCUTS[e.code]) {
+        e.preventDefault();
+        s.setActiveTool(SHORTCUTS[e.code]!);
+        return;
+      }
       if (e.key === 'Escape') {
         chart.cancelDrawing();
         s.setActiveTool(null);
+        s.setReplayPick(null);
       } else if ((e.key === 'Delete' || e.key === 'Backspace') && chart.selectedDrawing()) {
         e.preventDefault();
         chart.deleteDrawing(chart.selectedDrawing()!);
@@ -72,6 +70,7 @@ export function Workspace() {
   useAlertStream();
   const alertDraft = useWorkspace((s) => s.alertDraft);
   const setAlertDraft = useWorkspace((s) => s.setAlertDraft);
+  const replayPicking = useWorkspace((s) => s.replayPick !== null);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -105,29 +104,38 @@ export function Workspace() {
           ))}
         </div>
         <span className="mx-2 h-5 w-px bg-border" aria-hidden />
-        <div role="group" aria-label="Chart type" className="flex">
-          {KINDS.map(({ kind, label }) => (
-            <Button
-              key={kind}
-              variant="ghost"
-              aria-pressed={kind === seriesKind}
-              className={kind === seriesKind ? 'bg-surface-raised text-fg' : ''}
-              onClick={() => setSeriesKind(kind)}
-            >
-              {label}
-            </Button>
-          ))}
-        </div>
+        <ChartTypeMenu />
         <span className="mx-2 h-5 w-px bg-border" aria-hidden />
         <IndicatorsMenu />
         <LayoutGridMenu />
+        <Button
+          variant="ghost"
+          onClick={() => useWorkspace.getState().setSearchOpen(true, 'compare')}
+        >
+          Compare
+        </Button>
+        <Button
+          variant="ghost"
+          aria-pressed={replayPicking}
+          onClick={() => {
+            const s = useWorkspace.getState();
+            s.setReplayPick(s.replayPick ? null : s.activeChart);
+          }}
+        >
+          Replay
+        </Button>
         <Button variant="ghost" onClick={() => setAlertDraft({ ticker })} aria-label="Create alert">
           Alert
         </Button>
         <div className="ml-auto flex items-center gap-2">
           <LayoutMenu />
-          <Button variant="ghost" onClick={toggleTheme}>
-            {theme === 'dark' ? 'Light' : 'Dark'} theme
+          <Button
+            variant="ghost"
+            onClick={toggleTheme}
+            aria-label={`${theme === 'dark' ? 'Light' : 'Dark'} theme`}
+            title={`${theme === 'dark' ? 'Light' : 'Dark'} theme`}
+          >
+            <span aria-hidden>{theme === 'dark' ? '☀' : '☾'}</span>
           </Button>
           <AccountMenu />
         </div>
@@ -152,6 +160,20 @@ export function Workspace() {
     </div>
   );
 }
+
+/** Alt+key drawing shortcuts (shown in tool tooltips). */
+export const SHORTCUTS: Record<string, ToolId> = {
+  KeyT: 'trend-line',
+  KeyH: 'horizontal-line',
+  KeyJ: 'horizontal-ray',
+  KeyV: 'vertical-line',
+  KeyC: 'cross-line',
+  KeyF: 'fib-retracement',
+  KeyR: 'rectangle',
+  KeyP: 'parallel-channel',
+  KeyL: 'long-position',
+  KeyS: 'short-position',
+};
 
 const GRID_CLASS: Record<string, string> = {
   '1': 'grid-cols-1 grid-rows-1',

@@ -6,6 +6,7 @@ import {
   HistogramSeries,
   LineSeries,
   LineStyle,
+  PriceScaleMode,
   createChart,
   type IChartApi,
   type IPaneApi,
@@ -29,7 +30,9 @@ import type {
   Unsubscribe,
 } from './types';
 import { planStudyUpdate, type StudySnapshot } from './study-plan';
+import { paneContentElement } from '@tradingview/lwc-toolkit/dom/pane-element';
 import { DrawingLayer } from './drawings/lwc-layer';
+import { ProfileLayer, type ProfileData } from './profile-layer';
 import type { DrawingEvent, DrawingPatch, DrawingStyle, Drawing, ToolId } from './drawings/model';
 
 type AnySeries = ISeriesApi<SeriesType>;
@@ -60,6 +63,8 @@ export class LwcChart implements ChartCore {
   private generation = 0;
   private destroyed = false;
   private readonly drawings: DrawingLayer;
+  private readonly profile: ProfileLayer;
+  private readonly compares = new Map<string, { series: AnySeries; bars: Bar[] }>();
   private priceLineSpecs: readonly PriceLineSpec[] = [];
   /** >0 while the chart moves itself (data loads, sync setters): don't report those. */
   private programmatic = 0;
@@ -86,6 +91,8 @@ export class LwcChart implements ChartCore {
     this.drawings = new DrawingLayer(this.layerColors());
     this.drawings.setDisplayedBars(() => this.transformed());
     this.series.attachPrimitive(this.drawings);
+    this.profile = new ProfileLayer(this.profileColors());
+    this.series.attachPrimitive(this.profile);
   }
 
   setSeriesKind(kind: SeriesKind): void {
@@ -94,11 +101,13 @@ export class LwcChart implements ChartCore {
       throw new Error('heikinAshi transform not provided');
     // The drawing layer lives on the price series: move it, or it dies with the old one.
     this.series.detachPrimitive(this.drawings);
+    this.series.detachPrimitive(this.profile);
     this.chart.removeSeries(this.series);
     this.kind = kind;
     this.series = this.createSeries();
     this.series.setData(this.toData(this.bars));
     this.series.attachPrimitive(this.drawings);
+    this.series.attachPrimitive(this.profile);
     this.priceLines = []; // they died with the old series
     this.setPriceLines(this.priceLineSpecs);
   }
@@ -156,6 +165,98 @@ export class LwcChart implements ChartCore {
     this.applyTheme();
     this.series.applyOptions(this.seriesColors());
     this.drawings.setColors(this.layerColors());
+    this.profile.set(null, this.profileColors());
+  }
+
+  setVolumeProfile(profile: ProfileData | null): void {
+    if (!this.destroyed) this.profile.set(profile);
+  }
+
+  visibleBarRange(): { from: number; to: number } | null {
+    const r = this.chart.timeScale().getVisibleLogicalRange();
+    const n = this.bars.length;
+    if (!r || n === 0) return null;
+    const from = Math.max(0, Math.floor(r.from));
+    const to = Math.min(n - 1, Math.ceil(r.to));
+    return from > to ? null : { from, to };
+  }
+
+  onVisibleBarsChange(callback: () => void): Unsubscribe {
+    const ts = this.chart.timeScale();
+    ts.subscribeVisibleLogicalRangeChange(callback);
+    return () => ts.unsubscribeVisibleLogicalRangeChange(callback);
+  }
+
+  timeAtClient(clientX: number, clientY: number): number | null {
+    const el = paneContentElement(this.series.getPane());
+    if (!el || this.bars.length === 0) return null;
+    const r = el.getBoundingClientRect();
+    const x = clientX - r.left;
+    const y = clientY - r.top;
+    if (x < 0 || y < 0 || x > this.chart.timeScale().width() || y > r.height) return null;
+    const logical = this.chart.timeScale().coordinateToLogical(x);
+    if (logical === null) return null;
+    const i = Math.min(this.bars.length - 1, Math.max(0, Math.round(logical)));
+    return this.bars[i]!.time;
+  }
+
+  setCompare(id: string, bars: readonly Bar[], color: string): void {
+    if (this.destroyed) return;
+    let entry = this.compares.get(id);
+    if (!entry) {
+      const series = this.chart.addSeries(LineSeries, {
+        color,
+        lineWidth: 2,
+        priceLineVisible: false,
+        lastValueVisible: true,
+        crosshairMarkerVisible: false,
+      }) as AnySeries;
+      entry = { series, bars: [] };
+      this.compares.set(id, entry);
+      this.updateScaleMode();
+    }
+    entry.series.applyOptions({ color });
+    entry.bars = [...bars];
+    this.quietly(() => entry.series.setData(entry.bars.map(lineOf)));
+  }
+
+  prependCompare(id: string, bars: readonly Bar[]): void {
+    const entry = this.compares.get(id);
+    if (!entry) return;
+    const first = entry.bars[0]?.time ?? Infinity;
+    const older = bars.filter((b) => b.time < first);
+    if (older.length === 0) return;
+    entry.bars = [...older, ...entry.bars];
+    this.quietly(() => entry.series.setData(entry.bars.map(lineOf)));
+  }
+
+  updateCompare(id: string, bar: Bar): void {
+    const entry = this.compares.get(id);
+    const last = entry?.bars.at(-1);
+    if (!entry || (last && bar.time < last.time)) return;
+    if (last && bar.time === last.time) entry.bars[entry.bars.length - 1] = bar;
+    else entry.bars.push(bar);
+    entry.series.update(lineOf(bar));
+  }
+
+  removeCompare(id: string): void {
+    const entry = this.compares.get(id);
+    if (!entry || this.destroyed) return;
+    this.chart.removeSeries(entry.series);
+    this.compares.delete(id);
+    this.updateScaleMode();
+  }
+
+  /** Percent scale while comparing (all series start at 0% at the left edge). */
+  private updateScaleMode(): void {
+    this.chart.priceScale('right').applyOptions({
+      mode: this.compares.size > 0 ? PriceScaleMode.Percentage : PriceScaleMode.Normal,
+    });
+  }
+
+  private profileColors() {
+    const t = this.theme;
+    return { inside: t.profileInside, outside: t.profileOutside, poc: t.profilePoc };
   }
 
   setDrawingTool(tool: ToolId | null): void {
@@ -508,4 +609,8 @@ function sameShape(a: StudySpec, b: StudySpec): boolean {
     a.lines.every((l, i) => l.id === b.lines[i]?.id && l.kind === b.lines[i]?.kind) &&
     levels(a) === levels(b)
   );
+}
+
+function lineOf(b: Bar) {
+  return { time: b.time as UTCTimestamp, value: b.close };
 }

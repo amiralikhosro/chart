@@ -32,7 +32,7 @@ export function useStudies(opts: {
     if (!chart || !engine || !palette) return;
     const active = studies.flatMap((inst) => {
       const def = INDICATOR_BY_ID.get(inst.type);
-      return def && supports(def, interval) ? [{ inst, def }] : [];
+      return def && !def.profile && supports(def, interval) ? [{ inst, def }] : [];
     });
     // Keyed by instance uid: two SMAs are two studies.
     for (const uid of shown.current) {

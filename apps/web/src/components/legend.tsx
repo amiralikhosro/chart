@@ -1,10 +1,10 @@
-import type { Bar } from '@repo/types';
-import type { Interval } from '@repo/types';
-import type { StudyInstance } from '@/lib/store';
+import type { Bar, Interval } from '@repo/types';
+import { useWorkspace, type StudyInstance } from '@/lib/store';
 import { StudyChips } from './study-chips';
 import { formatPct, formatPrice, formatVolume, symbolOf } from '@/lib/format';
 
 interface Props {
+  compare: string[];
   studies: StudyInstance[];
   ticker: string;
   interval: string;
@@ -14,7 +14,7 @@ interface Props {
   prev: Bar | undefined;
 }
 
-export function Legend({ studies, ticker, interval, name, precision, bar, prev }: Props) {
+export function Legend({ compare, studies, ticker, interval, name, precision, bar, prev }: Props) {
   const ref = prev?.close ?? bar?.open;
   const change = bar && ref ? ((bar.close - ref) / ref) * 100 : null;
   const tone = change == null ? 'text-fg-muted' : change >= 0 ? 'text-up' : 'text-down';
@@ -47,7 +47,35 @@ export function Legend({ studies, ticker, interval, name, precision, bar, prev }
           </span>
         </span>
       )}
+      {compare.length > 0 && <CompareChips compare={compare} />}
       <StudyChips studies={studies} interval={interval as Interval} />
     </div>
+  );
+}
+
+function CompareChips({ compare }: { compare: string[] }) {
+  const removeCompare = useWorkspace((s) => s.removeCompare);
+  return (
+    <ul
+      className="pointer-events-auto flex basis-full flex-wrap gap-1 font-sans"
+      aria-label="Compared symbols"
+    >
+      {compare.map((t) => (
+        <li
+          key={t}
+          className="flex items-center gap-1 rounded border border-border bg-surface/80 px-1.5 py-0.5 text-fg-muted"
+        >
+          vs {symbolOf(t)}
+          <button
+            type="button"
+            aria-label={`Stop comparing ${symbolOf(t)}`}
+            onClick={() => removeCompare(t)}
+            className="hover:text-down"
+          >
+            ×
+          </button>
+        </li>
+      ))}
+    </ul>
   );
 }

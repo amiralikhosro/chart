@@ -47,8 +47,9 @@ export function DrawingToolbar() {
       <span className="my-1 h-px w-6 bg-border" aria-hidden />
       {TOOL_GROUPS.map(({ group, label }) => {
         const tools = TOOLS.filter((t) => t.group === group);
-        const current = lastInGroup[group] ?? tools[0]!.id;
         const active = tools.some((t) => t.id === activeTool);
+        // Show the active tool (also when picked by a shortcut), else the last one used here.
+        const current = active ? activeTool! : (lastInGroup[group] ?? tools[0]!.id);
         return (
           <div key={group} className="relative flex">
             <button

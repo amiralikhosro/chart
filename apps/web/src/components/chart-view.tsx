@@ -16,6 +16,8 @@ import { useSymbol } from '@/lib/use-symbol';
 import { useAlertList } from '@/lib/use-alerts';
 import { DrawingProperties } from './drawing-properties';
 import { Legend } from './legend';
+import { ReplayControls } from './replay-controls';
+import { INDICATOR_BY_ID, resolveParams, toColumns } from '@/lib/indicators';
 
 /** Reads resolved token values so the canvas matches the CSS theme. */
 function themeFromCss(el: HTMLElement): { theme: ChartTheme; palette: Palette } {
@@ -35,6 +37,9 @@ function themeFromCss(el: HTMLElement): { theme: ChartTheme; palette: Palette } 
       labelBg: v('--color-surface-raised'),
       labelText: v('--color-fg'),
       anchorFill: v('--color-bg'),
+      profileInside: v('--color-accent', 0.28),
+      profileOutside: v('--color-fg-muted', 0.16),
+      profilePoc: v('--color-study-2', 0.85),
     },
     palette: {
       study: [1, 2, 3, 4, 5, 6].map((i) => v(`--color-study-${i}`)),
@@ -69,6 +74,12 @@ export function ChartView({ id }: { id: string }) {
   const interval = state?.interval ?? '1h';
   const seriesKind = state?.seriesKind ?? 'candles';
   const studies = useMemo(() => state?.studies ?? [], [state?.studies]);
+  const compare = useMemo(() => state?.compare ?? [], [state?.compare]);
+  const replayPick = useWorkspace((s) => s.replayPick === id);
+  /** Bar replay: the history being replayed and how far into it we are. */
+  const [replay, setReplay] = useState<{ bars: Bar[]; cursor: number } | null>(null);
+  /** The feed's current bars (for replay start and the volume profile). */
+  const barsRef = useRef<readonly Bar[]>([]);
   const drawingsForTicker = useWorkspace((s) => s.drawings[ticker]);
   const tickerRef = useRef(ticker);
   tickerRef.current = ticker;
@@ -184,12 +195,15 @@ export function ChartView({ id }: { id: string }) {
 
   // One feed per chart + ticker + interval. The wrapper mirrors the bars for studies/legend.
   useEffect(() => {
-    if (!chart) return;
+    // Replay owns the chart's data; a fresh feed starts when it ends (Fable #19).
+    if (!chart || replay) return;
     const rt = getRealtime();
     let all: Bar[] = [];
     const publish = () => {
+      barsRef.current = all;
       setLast(all.length ? { bar: all.at(-1)!, prev: all.at(-2) } : null);
       studyRef.current.onBars(all);
+      profileRef.current();
     };
     const sink = {
       setBars: (bars: readonly Bar[]) => {
@@ -227,7 +241,122 @@ export function ChartView({ id }: { id: string }) {
     );
     void feed.start();
     return () => feed.dispose();
-  }, [chart, ticker, interval]);
+    // Only replay on/off matters here, not each step (deliberate dependency).
+  }, [chart, ticker, interval, replay === null]);
+
+  // Compared symbols: one feed each, same interval, drawn as lines on a percent scale.
+  useEffect(() => {
+    if (!chart || !palette || replay) return;
+    const rt = getRealtime();
+    const feeds = compare.map((t, i) => {
+      const color = palette.study[(i + 2) % palette.study.length]!;
+      const feed = new ChartFeed(
+        {
+          setBars: (bars) => chart.setCompare(t, bars, color),
+          prependBars: (bars) => chart.prependCompare(t, bars),
+          updateBar: (bar) => chart.updateCompare(t, bar),
+          fitContent: () => {},
+          onNearStart: (cb) => chart.onNearStart(cb),
+        },
+        {
+          fetchBars,
+          subscribe: (tk, iv, cb) => rt.subscribe(tk, iv, cb),
+          onReconnect: (cb) => rt.onReconnect(cb),
+        },
+        t,
+        interval,
+      );
+      void feed.start();
+      return feed;
+    });
+    return () => {
+      feeds.forEach((f) => f.dispose());
+      compare.forEach((t) => chart.removeCompare(t));
+    };
+    // Only replay on/off matters here, not each step (deliberate dependency).
+  }, [chart, palette, compare, interval, replay === null]);
+
+  // Volume profile of the visible bars (computed in WASM), once per frame at most.
+  const profileInst = studies.find((x) => INDICATOR_BY_ID.get(x.type)?.profile);
+  const profileRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    if (!chart || !engine) return;
+    if (!profileInst) {
+      chart.setVolumeProfile(null);
+      profileRef.current = () => {};
+      return;
+    }
+    const def = INDICATOR_BY_ID.get(profileInst.type)!;
+    const { rows, valueArea } = resolveParams(def, profileInst.params);
+    let frame: number | null = null;
+    const compute = () => {
+      frame = null;
+      const range = chart.visibleBarRange();
+      const bars = barsRef.current;
+      if (!range || bars.length === 0) return chart.setVolumeProfile(null);
+      const c = toColumns(bars.slice(range.from, range.to + 1));
+      // [low, high, poc, valueAreaLow, valueAreaHigh, ...rows]
+      const flat = engine.volume_profile(c.high, c.low, c.volume, rows!, valueArea! / 100);
+      chart.setVolumeProfile({
+        low: flat[0]!,
+        high: flat[1]!,
+        poc: flat[2]!,
+        valueAreaLow: flat[3]!,
+        valueAreaHigh: flat[4]!,
+        rows: flat.subarray(5),
+      });
+    };
+    const schedule = () => {
+      frame ??= requestAnimationFrame(compute);
+    };
+    profileRef.current = schedule;
+    schedule();
+    const off = chart.onVisibleBarsChange(schedule);
+    return () => {
+      off();
+      if (frame !== null) cancelAnimationFrame(frame);
+      profileRef.current = () => {};
+    };
+  }, [chart, engine, profileInst]);
+
+  // Bar replay: pick the start bar with a click (own pointer events: the chart library
+  // drops a press that follows another within its double-click window).
+  const pickFrom = useRef<{ x: number; y: number } | null>(null);
+  const onPickDown = (e: React.PointerEvent) => {
+    pickFrom.current = replayPick ? { x: e.clientX, y: e.clientY } : null;
+  };
+  const onPickUp = (e: React.PointerEvent) => {
+    const from = pickFrom.current;
+    pickFrom.current = null;
+    if (!chart || !replayPick || !from || Math.hypot(e.clientX - from.x, e.clientY - from.y) > 4)
+      return;
+    const time = chart.timeAtClient(e.clientX, e.clientY);
+    if (time === null) return;
+    const bars = [...barsRef.current];
+    const cursor = bars.findIndex((b) => b.time >= time);
+    useWorkspace.getState().setReplayPick(null);
+    if (cursor > 0) setReplay({ bars, cursor });
+  };
+
+  const replayShown = useRef(-1);
+  useEffect(() => {
+    if (!chart) return;
+    if (!replay) {
+      replayShown.current = -1;
+      return;
+    }
+    const shown = replay.bars.slice(0, replay.cursor + 1);
+    // One step forward appends a bar (the chart animates it); jumps replace the data.
+    if (replay.cursor === replayShown.current + 1 && replayShown.current >= 0)
+      chart.updateBar(shown.at(-1)!);
+    else chart.setBars(shown);
+    replayShown.current = replay.cursor;
+    // Studies and the profile follow the replayed prefix (planner: step = append, back = full).
+    barsRef.current = shown;
+    setLast({ bar: shown.at(-1)!, prev: shown.at(-2) });
+    studyRef.current.onBars(shown);
+    profileRef.current();
+  }, [chart, replay]);
 
   useEffect(() => {
     chart?.setSeriesKind(seriesKind);
@@ -257,11 +386,33 @@ export function ChartView({ id }: { id: string }) {
       data-chart-id={id}
       data-active={isActive}
       // Capture: activate before a drawing tool or the chart handles the press.
-      onPointerDownCapture={() => useWorkspace.getState().setActiveChart(id)}
+      onPointerDownCapture={(e) => {
+        useWorkspace.getState().setActiveChart(id);
+        onPickDown(e);
+      }}
+      onPointerUpCapture={onPickUp}
     >
       <div ref={containerRef} className="h-full w-full" data-testid="chart" />
       {isActive && <DrawingProperties />}
+      {replayPick && (
+        <p className="pointer-events-none absolute left-1/2 top-12 z-20 -translate-x-1/2 rounded-md bg-surface px-3 py-1.5 text-sm shadow-lg">
+          Click a bar to start replay from there · Esc to cancel
+        </p>
+      )}
+      {replay && (
+        <ReplayControls
+          cursor={replay.cursor}
+          total={replay.bars.length}
+          onStep={(n) =>
+            setReplay((r) =>
+              r ? { ...r, cursor: Math.min(r.bars.length - 1, Math.max(1, r.cursor + n)) } : r,
+            )
+          }
+          onExit={() => setReplay(null)}
+        />
+      )}
       <Legend
+        compare={compare}
         studies={studies}
         ticker={ticker}
         interval={interval}
