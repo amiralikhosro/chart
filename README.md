@@ -1,0 +1,51 @@
+# Charting Platform
+
+TradingView-class charting platform. Plan: [`docs/PLAN.md`](docs/PLAN.md).
+
+## Prerequisites
+
+Node 24+, pnpm 12, Docker, Rust stable (`rustup`) with `wasm32-unknown-unknown`, `wasm-pack`.
+
+## Quick start
+
+```bash
+cp .env.example .env          # then set BETTER_AUTH_SECRET (openssl rand -base64 32)
+pnpm install
+pnpm infra:up                 # Postgres + TimescaleDB, Redis
+pnpm --filter @repo/api db:migrate
+pnpm wasm                     # build Rust indicator engine → packages/engine-wasm/pkg
+pnpm dev                      # web :3000, api :4000
+cargo run -p gateway          # realtime gateway :4100
+```
+
+## Layout
+
+| Path                   | What                                                        |
+| ---------------------- | ----------------------------------------------------------- |
+| `apps/web`             | Next.js workspace UI                                        |
+| `apps/api`             | Fastify API: auth (Better Auth), health, app data (Drizzle) |
+| `packages/types`       | Shared zod schemas (Bar, SymbolInfo, Interval…)             |
+| `packages/ui`          | Design tokens (Tailwind v4 `@theme`) + components           |
+| `packages/chart-core`  | `ChartCore` renderer interface + Lightweight Charts adapter |
+| `packages/engine-wasm` | wasm-pack output of `crates/engine-wasm`                    |
+| `crates/engine-core`   | Streaming indicators (Rust), shared by browser and servers  |
+| `crates/engine-wasm`   | WASM bindings                                               |
+| `services/gateway`     | Rust WebSocket gateway                                      |
+| `infra/`               | docker-compose, Postgres/Timescale init SQL                 |
+
+## Commands
+
+|                                                             |                                               |
+| ----------------------------------------------------------- | --------------------------------------------- |
+| `pnpm lint` / `pnpm typecheck` / `pnpm test` / `pnpm build` | all JS packages via Turborepo                 |
+| `pnpm --filter @repo/web e2e`                               | Playwright smoke test                         |
+| `pnpm rust:check`                                           | cargo fmt + clippy + test                     |
+| `pnpm --filter @repo/api db:generate`                       | new Drizzle migration from `src/db/schema.ts` |
+
+## Ports
+
+web 3000 · api 4000 · gateway 4100 · postgres 5432 · redis 6379
+
+## Third-party notices
+
+Charts are rendered with [Lightweight Charts™](https://github.com/tradingview/lightweight-charts) (Apache-2.0, © TradingView, Inc.). Its attribution logo stays enabled to satisfy the license notice.

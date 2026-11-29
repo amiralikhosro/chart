@@ -1,0 +1,38 @@
+/*
+ * Design tokens (Tailwind v4 @theme). Placeholder palette until the brand is chosen —
+ * keep every color here so a rebrand is a one-file change.
+ * Dark is the default theme for a trading workspace; light via [data-theme="light"].
+ */
+@theme {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', 'Cascadia Mono', monospace;
+
+  --color-bg: oklch(0.17 0.01 260);
+  --color-surface: oklch(0.21 0.012 260);
+  --color-surface-raised: oklch(0.25 0.014 260);
+  --color-border: oklch(0.32 0.014 260);
+  --color-fg: oklch(0.93 0.01 260);
+  --color-fg-muted: oklch(0.7 0.015 260);
+  --color-accent: oklch(0.68 0.16 250);
+  --color-accent-fg: oklch(0.98 0 0);
+
+  /* Market semantics — never use accent for up/down. */
+  --color-up: oklch(0.72 0.17 160);
+  --color-down: oklch(0.65 0.21 25);
+  --color-neutral: oklch(0.7 0.015 260);
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+}
+
+[data-theme='light'] {
+  --color-bg: oklch(0.99 0 0);
+  --color-surface: oklch(0.97 0.004 260);
+  --color-surface-raised: oklch(1 0 0);
+  --color-border: oklch(0.9 0.006 260);
+  --color-fg: oklch(0.2 0.01 260);
+  --color-fg-muted: oklch(0.48 0.015 260);
+  --color-up: oklch(0.6 0.16 160);
+  --color-down: oklch(0.56 0.21 25);
+}

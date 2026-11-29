@@ -3,6 +3,7 @@
 Master plan: `docs/PLAN.md` — read it before starting any workstream. Skills map: `docs/SKILLS.md`.
 
 ## Ground rules
+
 - Original brand only: never use TradingView's name, logo, colors, icons or copy in the product. Our script language is our own DSL, not "Pine".
 - Keep the Lightweight Charts Apache-2.0 license/NOTICE attribution. Never use TradingView's licensed Advanced Charts library.
 - App code talks to `packages/chart-core` (`ChartCore` interface), never to lightweight-charts directly — the renderer will be swapped later.
@@ -11,5 +12,13 @@ Master plan: `docs/PLAN.md` — read it before starting any workstream. Skills m
 - Stack: pnpm + Turborepo, Next.js App Router, TypeScript strict, Tailwind, Zustand, TanStack Query; Rust (tokio/axum) services; Postgres + TimescaleDB + Redis.
 
 ## Agents and skills
+
 - Specialist agents are in `.claude/agents/` (agency-agents, roster in `docs/agency-agents.txt`). Use the matching agent per workstream (table in PLAN.md §10).
 - Load the relevant project skill before working in its area (see `docs/SKILLS.md`), e.g. `lightweight-charts` / `lightweight-charts-plugin-authoring` before chart or drawing-tool work.
+
+## Commands
+
+See README.md. Verify changes with `pnpm lint typecheck test` (turbo), `pnpm rust:check`, and `pnpm --filter @repo/web e2e` for UI changes. Rust binaries live in `~/.cargo/bin` (add to PATH).
+
+- Market-data DDL lives in `infra/postgres/init.sql` (TimescaleDB); app tables are Drizzle (`apps/api/src/db/schema.ts`) — never mix them.
+- Chart colors must be resolved to rgba before reaching the renderer (`apps/web/src/lib/css-color.ts`); tokens are oklch.

@@ -1,0 +1,15 @@
+@import 'tailwindcss';
+@import '@repo/ui/tokens.css';
+@source '../../../../packages/ui/src';
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  background: var(--color-bg);
+  color: var(--color-fg);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}

@@ -1,0 +1,7 @@
+pnpm-lock.yaml
+.claude/
+**/pkg/
+**/.next/
+**/dist/
+target/
+**/next-env.d.ts

@@ -1,0 +1,16 @@
+{
+  "name": "@repo/engine-wasm",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "wasm-pack output of crates/engine-wasm",
+  "exports": {
+    ".": "./pkg/engine.js"
+  },
+  "files": [
+    "pkg"
+  ],
+  "scripts": {
+    "build": "wasm-pack build ../../crates/engine-wasm --release --target web --out-dir ../../packages/engine-wasm/pkg --out-name engine"
+  }
+}
