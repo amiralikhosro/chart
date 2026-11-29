@@ -38,6 +38,15 @@ export interface TimeRange {
   to: number;
 }
 
+export interface MarkerSpec {
+  /** UNIX seconds of a bar in the series. */
+  time: number;
+  position: 'aboveBar' | 'belowBar' | 'inBar';
+  shape: 'arrowUp' | 'arrowDown' | 'circle' | 'square';
+  color: string;
+  text?: string;
+}
+
 export interface PriceLineSpec {
   id: string;
   price: number;
@@ -132,6 +141,8 @@ export interface ChartCore {
   prependCompare(id: string, bars: readonly Bar[]): void;
   updateCompare(id: string, bar: Bar): void;
   removeCompare(id: string): void;
+  /** Markers on the price series (e.g. strategy entries/exits). Replaces all. */
+  setMarkers(markers: readonly MarkerSpec[]): void;
   /** Labeled horizontal price lines on the price axis (e.g. alert levels). Replaces all. */
   setPriceLines(lines: readonly PriceLineSpec[]): void;
   destroy(): void;

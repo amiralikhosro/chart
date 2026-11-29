@@ -4,6 +4,9 @@ import { NEW_SCRIPT } from './script-library';
 
 interface ScriptEditorState {
   open: boolean;
+  /** Bottom panel tab. */
+  tab: 'editor' | 'tester';
+  setTab: (tab: 'editor' | 'tester') => void;
   source: string;
   name: string;
   /** Account script this draft was opened from / saved as. */
@@ -30,6 +33,8 @@ export const useScriptEditor = create<ScriptEditorState>()(
   persist(
     (set) => ({
       open: false,
+      tab: 'editor',
+      setTab: (tab) => set({ tab, open: true }),
       source: NEW_SCRIPT,
       name: 'My script',
       savedId: null,
@@ -47,8 +52,9 @@ export const useScriptEditor = create<ScriptEditorState>()(
                 visibility: draft.visibility ?? 'private',
                 attachedUid: draft.attachedUid === undefined ? null : draft.attachedUid,
                 revision: s.revision + 1,
+                tab: 'editor',
               }
-            : { open: true },
+            : { open: true, tab: 'editor' },
         ),
       setOpen: (open) => set({ open }),
       setSource: (source) => set({ source }),
@@ -58,8 +64,9 @@ export const useScriptEditor = create<ScriptEditorState>()(
       name: 'script-editor:v1',
       storage: createJSONStorage(() => localStorage),
       skipHydration: true,
-      partialize: ({ open, source, name, savedId, visibility, attachedUid }) => ({
+      partialize: ({ open, tab, source, name, savedId, visibility, attachedUid }) => ({
         open,
+        tab,
         source,
         name,
         savedId,

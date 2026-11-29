@@ -16,6 +16,7 @@ export type {
   ChartCore,
   ChartOptions,
   ChartTheme,
+  MarkerSpec,
   PriceLineSpec,
   SeriesKind,
   StudyLine,

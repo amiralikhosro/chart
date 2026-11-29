@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import type { ChartCore } from '@repo/chart-core';
+import type { ChartCore, MarkerSpec } from '@repo/chart-core';
 import type { Bar, Interval } from '@repo/types';
 import type { Engine } from './engine';
 import {
@@ -13,7 +13,7 @@ import {
   type Palette,
 } from './indicators';
 import type { StudyInstance } from './store';
-import { runScript } from './scripts';
+import { runScript, type Backtest } from './scripts';
 import { useScriptResults } from './script-results';
 
 /**
@@ -32,6 +32,8 @@ export function useStudies(opts: {
   const barsRef = useRef<readonly Bar[]>([]);
   const frame = useRef<number | null>(null);
   const shown = useRef(new Set<string>());
+  /** Strategy trade markers per study, merged onto the price series. */
+  const markers = useRef(new Map<string, MarkerSpec[]>());
   const latest = useRef(opts);
   latest.current = opts;
 
@@ -51,6 +53,9 @@ export function useStudies(opts: {
         shown.current.delete(uid);
         useScriptResults.getState().drop(uid);
       }
+    }
+    for (const uid of markers.current.keys()) {
+      if (!active.some((a) => a.inst.uid === uid)) markers.current.delete(uid);
     }
     const bars = barsRef.current;
     if (bars.length === 0) return;
@@ -77,6 +82,8 @@ export function useStudies(opts: {
           backtest: res.backtest,
           times: res.backtest ? cols.time : null,
         });
+        if (res.backtest) markers.current.set(inst.uid, tradeMarkers(res.backtest, palette));
+        else markers.current.delete(inst.uid);
         if (res.spec.lines.length === 0) {
           if (shown.current.delete(inst.uid)) chart.removeStudy(inst.uid);
           continue;
@@ -102,6 +109,7 @@ export function useStudies(opts: {
       });
       shown.current.add(inst.uid);
     }
+    chart.setMarkers([...markers.current.values()].flat());
   };
 
   const schedule = () => {
@@ -137,4 +145,29 @@ export function useStudies(opts: {
 function rotate<T>(list: readonly T[], by: number): T[] {
   const k = by % list.length;
   return [...list.slice(k), ...list.slice(0, k)];
+}
+
+/** Entries as arrows (long below / short above the bar), exits as dots with the P&L. */
+function tradeMarkers(bt: Backtest, palette: Palette): MarkerSpec[] {
+  const out: MarkerSpec[] = [];
+  for (const t of bt.trades) {
+    const long = t.direction === 'long';
+    out.push({
+      time: t.entryTime,
+      position: long ? 'belowBar' : 'aboveBar',
+      shape: long ? 'arrowUp' : 'arrowDown',
+      color: long ? palette.up : palette.down,
+      text: t.id,
+    });
+    if (t.exitTime !== null) {
+      out.push({
+        time: t.exitTime,
+        position: long ? 'aboveBar' : 'belowBar',
+        shape: 'circle',
+        color: t.pnl >= 0 ? palette.up : palette.down,
+        text: `${t.pnlPercent >= 0 ? '+' : ''}${t.pnlPercent.toFixed(1)}%`,
+      });
+    }
+  }
+  return out;
 }

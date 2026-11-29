@@ -14,6 +14,7 @@ import { scriptsApi } from '@/lib/scripts-api';
 import { useWorkspace } from '@/lib/store';
 import { useToasts } from '@/lib/toasts';
 import { ScriptLibrary } from './script-library-dialog';
+import { StrategyTester } from './strategy-tester';
 
 /** Bottom panel: ChartScript editor with live diagnostics, library, save/publish, add to chart. */
 export function ScriptEditor() {
@@ -23,8 +24,19 @@ export function ScriptEditor() {
   const [diagnostics, setDiagnostics] = useState<Diagnostic[]>([]);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [saving, setSaving] = useState(false);
-  const { source, name, savedId, visibility, attachedUid, revision, setSource, patch, setOpen } =
-    useScriptEditor();
+  const {
+    source,
+    name,
+    savedId,
+    visibility,
+    attachedUid,
+    revision,
+    setSource,
+    patch,
+    setOpen,
+    tab,
+    setTab,
+  } = useScriptEditor();
   const studies = useWorkspace((s) => s.studies);
   const attached = attachedUid !== null && studies.some((x) => x.uid === attachedUid);
   const { data: session } = authClient.useSession();
@@ -70,6 +82,7 @@ export function ScriptEditor() {
     const ws = useWorkspace.getState();
     if (attached) ws.updateStudySource(attachedUid!, source);
     else patch({ attachedUid: ws.addStudy('script', {}, source) });
+    if (/^\s*strategy\s+"/m.test(source)) setTab('tester');
   };
 
   const save = async () => {
@@ -99,7 +112,38 @@ export function ScriptEditor() {
       aria-label="Script editor"
       className="flex h-full min-h-0 flex-col border-t border-border bg-surface"
     >
-      <div className="flex items-center gap-1.5 border-b border-border px-2 py-1">
+      <div
+        role="tablist"
+        aria-label="Panel"
+        className="flex items-center gap-1 border-b border-border px-2"
+      >
+        {(['editor', 'tester'] as const).map((t) => (
+          <button
+            key={t}
+            type="button"
+            role="tab"
+            aria-selected={tab === t}
+            onClick={() => setTab(t)}
+            className={`px-2 py-1.5 text-xs font-semibold uppercase tracking-wide ${
+              tab === t ? 'border-b-2 border-accent text-fg' : 'text-fg-muted hover:text-fg'
+            }`}
+          >
+            {t === 'editor' ? 'Script editor' : 'Strategy tester'}
+          </button>
+        ))}
+        <button
+          type="button"
+          className={`${btn} ml-auto`}
+          aria-label="Close panel"
+          onClick={() => setOpen(false)}
+        >
+          ✕
+        </button>
+      </div>
+      {tab === 'tester' && <StrategyTester />}
+      <div
+        className={`flex items-center gap-1.5 border-b border-border px-2 py-1 ${tab === 'tester' ? 'hidden' : ''}`}
+      >
         <input
           aria-label="Script name"
           value={name}
@@ -147,16 +191,10 @@ export function ScriptEditor() {
               ? `${errors.length} error${errors.length > 1 ? 's' : ''}`
               : 'No errors'}
         </span>
-        <button
-          type="button"
-          className={btn}
-          aria-label="Close editor"
-          onClick={() => setOpen(false)}
-        >
-          ✕
-        </button>
       </div>
-      <div className="grid min-h-0 flex-1 grid-cols-[1fr_18rem]">
+      <div
+        className={`grid min-h-0 flex-1 grid-cols-[1fr_18rem] ${tab === 'tester' ? 'hidden' : ''}`}
+      >
         <div ref={host} className="min-h-0 overflow-hidden" />
         <ul
           aria-label="Problems"

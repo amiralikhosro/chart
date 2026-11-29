@@ -493,3 +493,36 @@ test('scripts: write with live diagnostics, add to chart, open from the library'
 
   expect(errors).toEqual([]);
 });
+
+test('strategy tester: a library strategy trades, reports metrics and the equity curve', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  await mockBackend(page);
+  await page.route('**/v1/scripts/public**', (r) => r.fulfill({ json: { scripts: [] } }));
+  await page.goto('/');
+  await expect(page.getByTestId('legend')).toContainText('BTCUSDT · 1h');
+
+  await page.getByRole('button', { name: 'Script', exact: true }).click();
+  await page.getByRole('button', { name: 'Open…' }).click();
+  await page.getByRole('textbox', { name: 'Search scripts' }).fill('MA Cross');
+  // Open in the editor, then add from there: strategies switch the panel to the tester.
+  await page.getByRole('button', { name: /^MA Cross strategy/ }).click();
+  await page.getByRole('button', { name: 'Add to chart' }).click();
+  await expect(page.getByRole('tab', { name: 'Strategy tester' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+
+  const metrics = page.getByTestId('strategy-metrics');
+  await expect(metrics).toContainText('Net profit');
+  await expect(metrics).toContainText('Closed trades');
+  await expect
+    .poll(() => page.getByRole('table', { name: 'Trades' }).locator('tbody tr').count())
+    .toBeGreaterThan(0);
+  await expect(page.getByRole('img', { name: /^Equity from/ })).toBeVisible();
+
+  expect(errors).toEqual([]);
+});

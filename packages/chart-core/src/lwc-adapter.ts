@@ -8,6 +8,8 @@ import {
   LineStyle,
   PriceScaleMode,
   createChart,
+  createSeriesMarkers,
+  type ISeriesMarkersPluginApi,
   type IChartApi,
   type IPaneApi,
   type IPriceLine,
@@ -23,6 +25,7 @@ import type {
   ChartCore,
   ChartOptions,
   ChartTheme,
+  MarkerSpec,
   PriceLineSpec,
   SeriesKind,
   StudySpec,
@@ -66,6 +69,8 @@ export class LwcChart implements ChartCore {
   private readonly profile: ProfileLayer;
   private readonly compares = new Map<string, { series: AnySeries; bars: Bar[] }>();
   private priceLineSpecs: readonly PriceLineSpec[] = [];
+  private markerSpecs: readonly MarkerSpec[] = [];
+  private markers: ISeriesMarkersPluginApi<Time> | null = null;
   /** >0 while the chart moves itself (data loads, sync setters): don't report those. */
   private programmatic = 0;
   private priceLines: IPriceLine[] = [];
@@ -102,6 +107,7 @@ export class LwcChart implements ChartCore {
     // The drawing layer lives on the price series: move it, or it dies with the old one.
     this.series.detachPrimitive(this.drawings);
     this.series.detachPrimitive(this.profile);
+    this.markers?.detach();
     this.chart.removeSeries(this.series);
     this.kind = kind;
     this.series = this.createSeries();
@@ -110,13 +116,24 @@ export class LwcChart implements ChartCore {
     this.series.attachPrimitive(this.profile);
     this.priceLines = []; // they died with the old series
     this.setPriceLines(this.priceLineSpecs);
+    this.markers = null;
+    this.setMarkers(this.markerSpecs);
   }
 
   setBars(bars: readonly Bar[]): void {
     this.generation++;
     this.bars = [...bars];
     this.reindex();
-    this.quietly(() => this.series.setData(this.toData(this.bars)));
+    this.quietly(() => {
+      // The time scale is the union of every series' times: study data from the previous
+      // history (another interval/symbol) would widen it until the studies recompute, and
+      // a fitContent now would leave the chart zoomed out. Studies redraw next frame.
+      for (const state of this.studies.values()) {
+        for (const s of state.series.values()) s.setData([]);
+        state.rendered = null;
+      }
+      this.series.setData(this.toData(this.bars));
+    });
     this.drawings.setBars(this.bars);
   }
 
@@ -358,6 +375,20 @@ export class LwcChart implements ChartCore {
       else hi = mid - 1;
     }
     return b[lo];
+  }
+
+  setMarkers(markers: readonly MarkerSpec[]): void {
+    if (this.destroyed) return;
+    this.markerSpecs = markers;
+    const data = [...markers]
+      .sort((a, b) => a.time - b.time)
+      .map((m) => ({ ...m, time: m.time as UTCTimestamp }));
+    if (!this.markers) {
+      if (data.length === 0) return;
+      this.markers = createSeriesMarkers(this.series, data);
+    } else {
+      this.markers.setMarkers(data);
+    }
   }
 
   setPriceLines(lines: readonly PriceLineSpec[]): void {
