@@ -46,6 +46,11 @@ const ALL_COLUMNS: Column[] = [
       <Link href={symbolPath(r.ticker)} className="font-mono font-semibold hover:text-accent">
         {r.base}
         <span className="font-normal text-fg-muted">/USDT</span>
+        {r.market === 'perp' && (
+          <span className="ml-1.5 rounded bg-accent/15 px-1 font-sans text-[10px] font-medium text-accent">
+            PERP
+          </span>
+        )}
         <span className="ml-1.5 rounded bg-surface-raised px-1 font-sans text-[10px] font-normal text-fg-muted">
           {r.exchange}
         </span>
@@ -143,6 +148,21 @@ const ALL_COLUMNS: Column[] = [
   },
 ];
 
+ALL_COLUMNS.push({
+  key: 'funding',
+  label: 'Funding',
+  sort: 'funding',
+  align: 'right',
+  cell: (r) =>
+    r.fundingRate == null ? (
+      <span className="text-fg-muted">—</span>
+    ) : (
+      <span className={r.fundingRate > 0 ? 'text-up' : r.fundingRate < 0 ? 'text-down' : ''}>
+        {(r.fundingRate * 100).toFixed(4)}%
+      </span>
+    ),
+});
+
 const COLUMN_LABEL = Object.fromEntries(ALL_COLUMNS.map((c) => [c.key, c.label])) as Record<
   ScreenerColumn,
   string
@@ -206,7 +226,10 @@ export function Screener() {
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
   const prefColumns = useScreenerPrefs((s) => s.columns);
-  const visible = mounted ? prefColumns : DEFAULT_COLUMNS;
+  const chosen = mounted ? prefColumns : DEFAULT_COLUMNS;
+  // Funding only means something for perpetuals: shown whenever the screen is perps-only.
+  const visible =
+    params.market === 'perp' && !chosen.includes('funding') ? [...chosen, 'funding'] : chosen;
   const COLUMNS = ALL_COLUMNS.filter((c) => visible.includes(c.key));
   const exchanges = useQuery({
     queryKey: ['exchanges'],
@@ -242,8 +265,13 @@ export function Screener() {
       <div className="flex flex-wrap items-baseline gap-3">
         <h1 className="text-xl font-semibold">Crypto screener</h1>
         <p className="text-sm text-fg-muted">
-          {data ? `${total} pairs` : 'Loading…'} · USDT spot · {params.exchange ?? 'all exchanges'}{' '}
-          · updates every 5s
+          {data ? `${total} pairs` : 'Loading…'} ·{' '}
+          {params.market === 'perp'
+            ? 'USDT perpetuals'
+            : params.market === 'spot'
+              ? 'USDT spot'
+              : 'USDT spot & perpetuals'}{' '}
+          · {params.exchange ?? 'all exchanges'} · updates every 5s
         </p>
         {mounted && (
           <div className="ml-auto self-center">
@@ -306,6 +334,18 @@ export function Screener() {
                 {x.id} ({x.symbols})
               </option>
             ))}
+          </select>
+          <select
+            aria-label="Market"
+            value={params.market ?? ''}
+            onChange={(e) =>
+              set({ market: (e.target.value || undefined) as ScreenerQuery['market'] })
+            }
+            className="h-7 rounded-md border border-border bg-bg px-1 text-sm"
+          >
+            <option value="">Spot + perpetuals</option>
+            <option value="spot">Spot</option>
+            <option value="perp">Perpetuals</option>
           </select>
           <select
             aria-label="Minimum relative volume"

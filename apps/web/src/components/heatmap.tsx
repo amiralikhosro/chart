@@ -50,6 +50,8 @@ export function Heatmap() {
   const [metric, setMetric] = useState<Metric>('changePct');
   // One exchange at a time: the same coin on several venues would appear several times.
   const [exchange, setExchange] = useState('BINANCE');
+  // Spot or perpetuals: mixing both would show each coin twice.
+  const [market, setMarket] = useState<'spot' | 'perp'>('spot');
   const exchanges = useQuery({
     queryKey: ['exchanges'],
     queryFn: ({ signal }) => fetchExchanges(signal),
@@ -60,9 +62,9 @@ export function Heatmap() {
   const { scale, label } = METRICS.find((m) => m.key === metric)!;
 
   const { data, isError } = useQuery({
-    queryKey: ['heatmap', count, exchange],
+    queryKey: ['heatmap', count, exchange, market],
     queryFn: ({ signal }) =>
-      fetchScreener({ sort: 'volume', dir: 'desc', limit: count, exchange }, signal),
+      fetchScreener({ sort: 'volume', dir: 'desc', limit: count, exchange, market }, signal),
     refetchInterval: 10_000,
     placeholderData: keepPreviousData,
   });
@@ -125,6 +127,15 @@ export function Heatmap() {
               {x.id}
             </option>
           ))}
+        </select>
+        <select
+          aria-label="Market"
+          value={market}
+          onChange={(e) => setMarket(e.target.value as 'spot' | 'perp')}
+          className="h-7 rounded-md border border-border bg-bg px-1 text-sm"
+        >
+          <option value="spot">Spot</option>
+          <option value="perp">Perpetuals</option>
         </select>
         <Legend scale={scale} />
       </div>

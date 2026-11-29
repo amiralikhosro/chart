@@ -374,6 +374,8 @@ test('more drawing tools: pitchfork, brush, callout text, drawing list and hide-
   await mockBackend(page);
   await page.goto('/');
   await expect(page.getByTestId('realtime-status')).toContainText('Live');
+  // Bars must be on the chart before clicks can be placed on them.
+  await expect(page.getByTestId('legend')).toContainText(/O\s*\d/);
   const stored = () =>
     page.evaluate(
       () =>

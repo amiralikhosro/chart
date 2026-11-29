@@ -137,6 +137,8 @@ export function createMarketRepo(sql: Sql, depthSource = createDepthSource()): M
           base: String(r.base),
           pricePrecision: Number(r.price_precision),
           rank: num(r.volume_rank),
+          market: r.perp ? 'perp' : 'spot',
+          fundingRate: num(r.funding_rate),
           price: Number(r.price),
           changePct: Number(r.change_pct),
           changeWeekPct: num(r.change_week),
@@ -155,8 +157,9 @@ export function createMarketRepo(sql: Sql, depthSource = createDepthSource()): M
     },
 
     async depth(ticker) {
-      const [s] = await sql<{ exchange: string; base: string; quote: string }[]>`
-        SELECT exchange, base, quote FROM market.symbols WHERE ticker = ${ticker} AND tier IS NOT NULL`;
+      const [s] = await sql<{ exchange: string; base: string; quote: string; perp: boolean }[]>`
+        SELECT exchange, base, quote, asset_class = 'futures' AS perp
+        FROM market.symbols WHERE ticker = ${ticker} AND tier IS NOT NULL`;
       return s ? ((await depthSource({ ticker, ...s })) ?? null) : null;
     },
 
@@ -172,6 +175,8 @@ export function createMarketRepo(sql: Sql, depthSource = createDepthSource()): M
       // Period subqueries are constants from PERIOD_SQL; the ticker is a parameter.
       const [r] = await sql.unsafe<Record<string, unknown>[]>(
         `SELECT s.ticker, s.name, s.exchange, s.base, s.quote, s.price_precision, s.tier, s.volume_rank,
+                s.asset_class = 'futures' AS perp, st.funding_rate,
+                extract(epoch FROM st.next_funding_at)::bigint AS next_funding,
                 st.price, st.change_pct_24h, st.high_24h, st.low_24h, st.volume_24h, st.quote_volume_24h,
                 extract(epoch FROM st.updated_at)::bigint AS updated_at,
                 coalesce(st.price, (SELECT close FROM market.bars_1d WHERE symbol_id = s.id ORDER BY ts DESC LIMIT 1)) AS last,
@@ -199,6 +204,11 @@ export function createMarketRepo(sql: Sql, depthSource = createDepthSource()): M
         quote: String(r.quote),
         pricePrecision: Number(r.price_precision),
         tracked: r.tier != null,
+        market: r.perp ? 'perp' : 'spot',
+        funding:
+          r.funding_rate == null
+            ? null
+            : { rate: Number(r.funding_rate), nextTime: num(r.next_funding) },
         rank: num(r.volume_rank),
         stats:
           r.price == null

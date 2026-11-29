@@ -13,6 +13,7 @@ const SORT_SQL: Record<ScreenerSort, string> = {
   volume: 'quote_volume',
   relVolume: 'rel_volume',
   range: 'range_pct',
+  funding: 'funding_rate',
 };
 
 /** Close of the last daily bar that had closed `period` ago (open + 1 day <= now - period). */
@@ -54,6 +55,9 @@ export function screenerSql(q: ScreenerQuery): { text: string; params: (string |
     where.push(`(s.ticker ILIKE ${pattern} OR s.name ILIKE ${pattern})`);
   }
   if (q.exchange) where.push(`s.exchange = ${p(q.exchange)}`);
+  // A closed set → literal SQL.
+  if (q.market === 'perp') where.push(`s.asset_class = 'futures'`);
+  if (q.market === 'spot') where.push(`s.asset_class <> 'futures'`);
   if (q.minPrice !== undefined) where.push(`st.price >= ${p(q.minPrice)}`);
   if (q.maxPrice !== undefined) where.push(`st.price <= ${p(q.maxPrice)}`);
   if (q.minChange !== undefined) where.push(`st.change_pct_24h >= ${p(q.minChange)}`);
@@ -65,6 +69,7 @@ export function screenerSql(q: ScreenerQuery): { text: string; params: (string |
   const text = `
     WITH rows AS (
       SELECT s.ticker, s.exchange, s.name, s.base, s.price_precision, s.volume_rank,
+             s.asset_class = 'futures' AS perp, st.funding_rate,
              st.price, st.change_pct_24h AS change_pct, st.high_24h AS high, st.low_24h AS low,
              st.volume_24h AS volume, st.quote_volume_24h AS quote_volume,
              extract(epoch FROM st.updated_at)::bigint AS updated_at,

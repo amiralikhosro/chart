@@ -5,6 +5,8 @@ export interface DepthSymbol {
   exchange: string;
   base: string;
   quote: string;
+  /** Perpetual swap (`asset_class = 'futures'`): the venue's derivatives book. */
+  perp?: boolean;
 }
 
 type Level = [number, number];
@@ -26,6 +28,28 @@ export function depthRequest(
   const base = s.base.toUpperCase();
   const quote = s.quote.toUpperCase();
   const body = (b: unknown) => b as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+  if (s.perp) {
+    switch (s.exchange) {
+      case 'BINANCE':
+        return {
+          url: `https://fapi.binance.com/fapi/v1/depth?symbol=${base}${quote}&limit=${LEVELS}`,
+          read: (b) => [levels(body(b).bids), levels(body(b).asks)],
+        };
+      case 'BYBIT':
+        return {
+          url: `https://api.bybit.com/v5/market/orderbook?category=linear&symbol=${base}${quote}&limit=${LEVELS}`,
+          read: (b) => [levels(body(b).result?.b), levels(body(b).result?.a)],
+        };
+      case 'OKX':
+        // Swap books are in contracts; good enough for the ladder's shape and prices.
+        return {
+          url: `https://www.okx.com/api/v5/market/books?instId=${base}-${quote}-SWAP&sz=${LEVELS}`,
+          read: (b) => [levels(body(b).data?.[0]?.bids), levels(body(b).data?.[0]?.asks)],
+        };
+      default:
+        return null;
+    }
+  }
   switch (s.exchange) {
     case 'BINANCE':
       return {

@@ -27,6 +27,14 @@ describe('screenerSql', () => {
     expect(params).toEqual([2, 5, 0]);
   });
 
+  it('filters spot vs perpetual with literal SQL', () => {
+    const perp = screenerSql(q({ market: 'perp' }));
+    expect(perp.text).toContain("AND s.asset_class = 'futures'");
+    expect(perp.params).toEqual([100, 0]);
+    expect(screenerSql(q({ market: 'spot' })).text).toContain("s.asset_class <> 'futures'");
+    expect(screenerSql(q()).text).not.toContain('AND s.asset_class');
+  });
+
   it('escapes LIKE wildcards in the search', () => {
     expect(screenerSql(q({ q: '50%_' })).params[0]).toBe('%50\\%\\_%');
   });

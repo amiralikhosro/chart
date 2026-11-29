@@ -151,6 +151,11 @@ export function SymbolSearch() {
             >
               <span className="w-28 font-mono font-semibold">{symbolOf(s.ticker)}</span>
               <span className="flex-1 truncate text-fg-muted">{s.name}</span>
+              {s.assetClass === 'futures' && (
+                <span className="rounded bg-accent/15 px-1.5 py-0.5 text-[10px] font-medium text-accent">
+                  PERP
+                </span>
+              )}
               <span className="rounded bg-surface-raised px-1.5 py-0.5 text-[10px] font-medium text-fg-muted">
                 {s.exchange}
               </span>

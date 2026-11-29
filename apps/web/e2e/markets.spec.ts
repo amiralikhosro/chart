@@ -12,6 +12,8 @@ function row(base: string, i: number, changePct: number) {
     base,
     pricePrecision: 2,
     rank: i + 1,
+    market: 'spot' as 'spot' | 'perp',
+    fundingRate: null as number | null,
     price: 100 + i,
     changePct,
     changeWeekPct: changePct * 2,
@@ -29,6 +31,12 @@ function row(base: string, i: number, changePct: number) {
 }
 
 const ROWS = [row('BTC', 0, 1.5), row('ETH', 1, -2.25), row('SOL', 2, 0), row('DOGE', 3, 12)];
+const PERP = {
+  ...row('BTC', 0, 1.6),
+  ticker: 'BINANCE:BTCUSDT.P',
+  market: 'perp' as 'spot' | 'perp',
+  fundingRate: 0.0001,
+};
 
 async function mockScreener(page: Page) {
   const requests: URLSearchParams[] = [];
@@ -47,6 +55,7 @@ async function mockScreener(page: Page) {
     const q = new URL(r.request().url()).searchParams;
     requests.push(q);
     let rows = ROWS.filter((x) => x.ticker.includes((q.get('q') ?? '').toUpperCase()));
+    if (q.get('market') === 'perp') rows = [PERP];
     if (q.get('exchange')) rows = rows.filter((x) => x.exchange === q.get('exchange'));
     if (q.get('minChange')) rows = rows.filter((x) => x.changePct >= Number(q.get('minChange')));
     if (q.get('sort') === 'change') {
@@ -101,6 +110,16 @@ test('screener: sortable live table, presets and search kept in the URL', async 
   await page.reload();
   await expect(page.getByRole('searchbox', { name: 'Search symbols' })).toHaveValue('eth');
   await expect(bodyRows(page)).toHaveCount(1);
+
+  // Perpetuals: their own market, with a PERP badge and funding.
+  await page.getByRole('combobox', { name: 'Market' }).selectOption('perp');
+  await expect(page).toHaveURL(/market=perp/);
+  await expect(bodyRows(page)).toHaveCount(1);
+  await expect(bodyRows(page).first()).toContainText('PERP');
+  await expect(page.getByRole('columnheader', { name: /Funding/ })).toBeVisible();
+  await expect(bodyRows(page).first()).toContainText('0.0100%');
+  await page.getByRole('combobox', { name: 'Market' }).selectOption('');
+  await expect(page).not.toHaveURL(/market=/);
 
   // Exchange filter (LBank has none of the mocked rows).
   await page.getByRole('combobox', { name: 'Exchange' }).selectOption('LBANK');

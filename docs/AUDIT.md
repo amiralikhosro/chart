@@ -25,13 +25,13 @@ Updated with every gap-closing batch. Last audit: 2026-11-29.
 
 ## Markets & data
 
-| Area                                                 | Status | Notes                                                    |
-| ---------------------------------------------------- | ------ | -------------------------------------------------------- |
-| Crypto CEX                                           | ✅     | Binance, LBank, Bybit, OKX (public APIs, live + history) |
-| Crypto DEX                                           | ❌     | Candidate: GeckoTerminal public API                      |
-| Stocks/ETFs/indices/futures/forex/bonds/options      | 🔒     | Need a licensed vendor (Polygon/Databento/Twelve Data…)  |
-| Fundamentals, calendars, news, corporate actions     | 🔒     | Vendor-dependent                                         |
-| Heatmaps, symbol pages, symbol search, exchange list | ✅     | Crypto heatmap per exchange; SSR symbol pages + sitemap  |
+| Area                                                 | Status | Notes                                                                                                                                            |
+| ---------------------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Crypto CEX                                           | ✅     | Spot on Binance, LBank, Bybit, OKX; USDT perpetuals on Binance, Bybit, OKX (`.P`, funding rates); live + history. LBank perps: no public candles |
+| Crypto DEX                                           | ❌     | Candidate: GeckoTerminal public API                                                                                                              |
+| Stocks/ETFs/indices/futures/forex/bonds/options      | 🔒     | Need a licensed vendor (Polygon/Databento/Twelve Data…)                                                                                          |
+| Fundamentals, calendars, news, corporate actions     | 🔒     | Vendor-dependent                                                                                                                                 |
+| Heatmaps, symbol pages, symbol search, exchange list | ✅     | Crypto heatmap per exchange; SSR symbol pages + sitemap                                                                                          |
 
 ## Screeners, watchlists, alerts
 

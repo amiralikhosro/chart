@@ -2,6 +2,10 @@
 //! the tradable USDT universe, 24h statistics, kline history (paged forward from a start
 //! time) and live 1m + 1D klines over a WebSocket.
 //!
+//! Perpetual swaps (USDT-margined) are venues of their own on the same exchange: tickers get
+//! a `.P` suffix (`BINANCE:BTCUSDT.P`), symbols are stored with `asset_class = 'futures'`,
+//! and funding rates are polled alongside the 24h stats.
+//!
 //! Venue quirks worth knowing:
 //! - `LBank`'s daily bars and stream timestamps are in UTC+8 (its trading day); its stream
 //!   has no "closed" flag, so closes are inferred when the next bar starts (see live.rs).
@@ -22,6 +26,12 @@ pub enum Venue {
     Lbank,
     Bybit,
     Okx,
+    /// Binance USDⓈ-M perpetuals.
+    BinancePerp,
+    /// Bybit linear (USDT) perpetuals.
+    BybitPerp,
+    /// OKX USDT-margined swaps.
+    OkxPerp,
 }
 
 /// A parsed stream message.
@@ -40,7 +50,22 @@ pub enum WsMsg {
     Other,
 }
 
-pub const ALL: [Venue; 4] = [Venue::Binance, Venue::Lbank, Venue::Bybit, Venue::Okx];
+pub const ALL: [Venue; 7] = [
+    Venue::Binance,
+    Venue::Lbank,
+    Venue::Bybit,
+    Venue::Okx,
+    Venue::BinancePerp,
+    Venue::BybitPerp,
+    Venue::OkxPerp,
+];
+
+/// One perpetual's funding: rate per interval (0.0001 = 0.01%) and the next funding time.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Funding {
+    pub rate: f64,
+    pub next_ms: Option<i64>,
+}
 
 fn num(v: &Value) -> Option<f64> {
     match v {
@@ -83,10 +108,10 @@ fn now_ms() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
-fn meta(base: &str, native: String, precision: u8) -> SymbolMeta {
+fn meta(base: &str, native: String, precision: u8, suffix: &str) -> SymbolMeta {
     let base = base.to_uppercase();
     SymbolMeta {
-        symbol: format!("{base}{QUOTE}"),
+        symbol: format!("{base}{QUOTE}{suffix}"),
         native,
         base,
         quote: QUOTE.into(),
@@ -101,18 +126,60 @@ impl Venue {
             "lbank" => Self::Lbank,
             "bybit" => Self::Bybit,
             "okx" => Self::Okx,
+            "binance-perp" | "binance_perp" => Self::BinancePerp,
+            "bybit-perp" | "bybit_perp" => Self::BybitPerp,
+            "okx-perp" | "okx_perp" => Self::OkxPerp,
             _ => return None,
         })
     }
 
-    /// Exchange prefix of tickers (`LBANK:BTCUSDT`).
+    /// Exchange prefix of tickers (`LBANK:BTCUSDT`); perps share their exchange's.
     pub fn exchange(self) -> &'static str {
         match self {
-            Self::Binance => "BINANCE",
+            Self::Binance | Self::BinancePerp => "BINANCE",
             Self::Lbank => "LBANK",
-            Self::Bybit => "BYBIT",
-            Self::Okx => "OKX",
+            Self::Bybit | Self::BybitPerp => "BYBIT",
+            Self::Okx | Self::OkxPerp => "OKX",
         }
+    }
+
+    /// Settings/log key: `BINANCE`, `BINANCE_PERP` (env `INGEST_MAX_SYMBOLS_BINANCE_PERP`).
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::BinancePerp => "BINANCE_PERP",
+            Self::BybitPerp => "BYBIT_PERP",
+            Self::OkxPerp => "OKX_PERP",
+            other => other.exchange(),
+        }
+    }
+
+    pub fn is_perp(self) -> bool {
+        matches!(self, Self::BinancePerp | Self::BybitPerp | Self::OkxPerp)
+    }
+
+    /// The spot venue on the same exchange (itself for spot venues).
+    fn spot(self) -> Self {
+        match self {
+            Self::BinancePerp => Self::Binance,
+            Self::BybitPerp => Self::Bybit,
+            Self::OkxPerp => Self::Okx,
+            other => other,
+        }
+    }
+
+    /// Our symbol suffix: perps are `BTCUSDT.P`.
+    pub fn suffix(self) -> &'static str {
+        if self.is_perp() { ".P" } else { "" }
+    }
+
+    /// `market.symbols.asset_class` of the venue's symbols.
+    pub fn asset_class(self) -> &'static str {
+        if self.is_perp() { "futures" } else { "crypto" }
+    }
+
+    /// Bybit's `category` parameter.
+    fn bybit_category(self) -> &'static str {
+        if self.is_perp() { "linear" } else { "spot" }
     }
 
     /// Session timezone: where the venue's daily bars start.
@@ -128,9 +195,10 @@ impl Venue {
         let env = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.to_owned());
         match self {
             Self::Binance => env("BINANCE_REST_URL", "https://data-api.binance.vision"),
+            Self::BinancePerp => env("BINANCE_FUTURES_REST_URL", "https://fapi.binance.com"),
             Self::Lbank => env("LBANK_REST_URL", "https://api.lbkex.com"),
-            Self::Bybit => env("BYBIT_REST_URL", "https://api.bybit.com"),
-            Self::Okx => env("OKX_REST_URL", "https://www.okx.com"),
+            Self::Bybit | Self::BybitPerp => env("BYBIT_REST_URL", "https://api.bybit.com"),
+            Self::Okx | Self::OkxPerp => env("OKX_REST_URL", "https://www.okx.com"),
         }
     }
 
@@ -138,20 +206,28 @@ impl Venue {
         let env = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.to_owned());
         match self {
             Self::Binance => env("BINANCE_WS_URL", "wss://data-stream.binance.vision"),
+            // Futures market streams live under `/market` (the bare host accepts the
+            // connection but sends nothing).
+            Self::BinancePerp => env("BINANCE_FUTURES_WS_URL", "wss://fstream.binance.com/market"),
             Self::Lbank => env("LBANK_WS_URL", "wss://www.lbkex.net/ws/V2/"),
             Self::Bybit => env("BYBIT_WS_URL", "wss://stream.bybit.com/v5/public/spot"),
-            Self::Okx => env("OKX_WS_URL", "wss://ws.okx.com/ws/v5/business"),
+            Self::BybitPerp => env(
+                "BYBIT_LINEAR_WS_URL",
+                "wss://stream.bybit.com/v5/public/linear",
+            ),
+            Self::Okx | Self::OkxPerp => env("OKX_WS_URL", "wss://ws.okx.com/ws/v5/business"),
         }
     }
 
     /// Request spacing that keeps backfill inside the venue's public rate limits
     /// (Binance is paced by its request-weight header instead).
     pub fn pace(self) -> std::time::Duration {
-        std::time::Duration::from_millis(match self {
-            Self::Binance => 0,
+        std::time::Duration::from_millis(match self.spot() {
             Self::Lbank => 80, // 200 requests / 10 s
             Self::Bybit => 60, // 600 requests / 5 s per IP, kept well below
-            Self::Okx => 120,  // history candles: 20 requests / 2 s
+            // History candles: 20 requests / 2 s per IP, shared by OKX spot and swaps.
+            Self::Okx => 250,
+            _ => 0, // Binance: paced by its request-weight header
         })
     }
 
@@ -166,17 +242,21 @@ impl Venue {
 
     /// Symbols per WebSocket connection.
     pub fn group_size(self) -> usize {
-        match self {
-            Self::Binance | Self::Okx => 100,
+        match self.spot() {
             Self::Lbank | Self::Bybit => 50,
+            _ => 100,
         }
     }
 
     // ------------------------------------------------------------------ REST
 
     pub async fn universe(self, rest: &Rest) -> Result<Vec<SymbolMeta>> {
+        let sfx = self.suffix();
         Ok(match self {
             Self::Binance => rest.universe().await?,
+            Self::BinancePerp => binance_perps(&serde_json::from_str(
+                &rest.get("/fapi/v1/exchangeInfo").await?,
+            )?)?,
             Self::Lbank => {
                 let v: Value = serde_json::from_str(&rest.get("/v2/accuracy.do").await?)?;
                 v["data"]
@@ -187,15 +267,18 @@ impl Venue {
                         let native = p["symbol"].as_str()?;
                         let base = native.strip_suffix("_usdt")?;
                         let prec = int(&p["priceAccuracy"]).and_then(|x| u8::try_from(x).ok())?;
-                        Some(meta(base, native.to_owned(), prec))
+                        Some(meta(base, native.to_owned(), prec, sfx))
                     })
                     .filter(|m| universe::eligible_base(&m.base))
                     .collect()
             }
-            Self::Bybit => {
+            Self::Bybit | Self::BybitPerp => {
                 let v: Value = serde_json::from_str(
                     &rest
-                        .get("/v5/market/instruments-info?category=spot&limit=1000")
+                        .get(&format!(
+                            "/v5/market/instruments-info?category={}&limit=1000",
+                            self.bybit_category()
+                        ))
                         .await?,
                 )?;
                 v["result"]["list"]
@@ -203,12 +286,14 @@ impl Venue {
                     .context("bybit instruments")?
                     .iter()
                     .filter(|i| i["status"] == "Trading" && i["quoteCoin"] == QUOTE)
+                    .filter(|i| !self.is_perp() || i["contractType"] == "LinearPerpetual")
                     .filter_map(|i| {
                         let tick = i["priceFilter"]["tickSize"].as_str().unwrap_or("0.01");
                         Some(meta(
                             i["baseCoin"].as_str()?,
                             i["symbol"].as_str()?.to_owned(),
                             precision_from_tick(tick),
+                            sfx,
                         ))
                     })
                     .filter(|m| universe::eligible_base(&m.base))
@@ -229,22 +314,34 @@ impl Venue {
                             i["baseCcy"].as_str()?,
                             i["instId"].as_str()?.to_owned(),
                             precision_from_tick(tick),
+                            sfx,
                         ))
                     })
                     .filter(|m| universe::eligible_base(&m.base))
                     .collect()
             }
+            Self::OkxPerp => okx_swaps(&serde_json::from_str(
+                &rest.get("/api/v5/public/instruments?instType=SWAP").await?,
+            )?)?,
         })
     }
 
     /// 24h statistics keyed by our symbol (`BTCUSDT`).
     pub async fn tickers(self, rest: &Rest) -> Result<Vec<(String, Stats)>> {
-        if self == Self::Binance {
-            return rest.tickers_24h().await;
+        match self {
+            Self::Binance => return rest.tickers_24h().await,
+            Self::BinancePerp => {
+                // Same row shape as spot's /api/v3/ticker/24hr.
+                let rows = universe::parse_tickers(&rest.get("/fapi/v1/ticker/24hr").await?)?;
+                return Ok(rows.into_iter().map(|(s, st)| (s + ".P", st)).collect());
+            }
+            _ => {}
         }
         let (path, list) = match self {
             Self::Lbank => ("/v2/ticker/24hr.do?symbol=all", "/data"),
             Self::Bybit => ("/v5/market/tickers?category=spot", "/result/list"),
+            Self::BybitPerp => ("/v5/market/tickers?category=linear", "/result/list"),
+            Self::OkxPerp => ("/api/v5/market/tickers?instType=SWAP", "/data"),
             _ => ("/api/v5/market/tickers?instType=SPOT", "/data"),
         };
         let v: Value = serde_json::from_str(&rest.get(path).await?)?;
@@ -274,8 +371,8 @@ impl Venue {
                     },
                 ))
             }
-            Self::Bybit => Some((
-                r["symbol"].as_str()?.to_owned(),
+            Self::Bybit | Self::BybitPerp => Some((
+                format!("{}{}", r["symbol"].as_str()?, self.suffix()),
                 Stats {
                     price: num(&r["lastPrice"])?,
                     open: num(&r["prevPrice24h"])?,
@@ -296,8 +393,57 @@ impl Venue {
                     quote_volume: num(&r["volCcy24h"])?,
                 },
             )),
-            Self::Binance => None,
+            Self::OkxPerp => {
+                // Swaps: vol24h is in contracts and volCcy24h in the base coin.
+                let inst = r["instId"].as_str()?.strip_suffix("-SWAP")?;
+                let price = num(&r["last"])?;
+                let base_vol = num(&r["volCcy24h"])?;
+                Some((
+                    format!("{}.P", inst.replace('-', "")),
+                    Stats {
+                        price,
+                        open: num(&r["open24h"])?,
+                        high: num(&r["high24h"])?,
+                        low: num(&r["low24h"])?,
+                        volume: base_vol,
+                        quote_volume: base_vol * price,
+                    },
+                ))
+            }
+            Self::Binance | Self::BinancePerp => None,
         }
+    }
+
+    /// Funding rates of every perpetual, keyed by our symbol (`BTCUSDT.P`). Spot venues have
+    /// none; OKX publishes funding per instrument only, so it is left out here.
+    pub async fn funding(self, rest: &Rest) -> Result<Vec<(String, Funding)>> {
+        let (path, list) = match self {
+            Self::BinancePerp => ("/fapi/v1/premiumIndex", ""),
+            Self::BybitPerp => ("/v5/market/tickers?category=linear", "/result/list"),
+            _ => return Ok(Vec::new()),
+        };
+        let v: Value = serde_json::from_str(&rest.get(path).await?)?;
+        let rows = if list.is_empty() {
+            v.as_array()
+        } else {
+            v.pointer(list).and_then(Value::as_array)
+        }
+        .context("funding")?;
+        Ok(rows.iter().filter_map(|r| self.funding_row(r)).collect())
+    }
+
+    fn funding_row(self, r: &Value) -> Option<(String, Funding)> {
+        let (rate, next) = match self {
+            Self::BinancePerp => (&r["lastFundingRate"], &r["nextFundingTime"]),
+            _ => (&r["fundingRate"], &r["nextFundingTime"]),
+        };
+        Some((
+            format!("{}.P", r["symbol"].as_str()?),
+            Funding {
+                rate: num(rate)?,
+                next_ms: int(next).filter(|&t| t > 0),
+            },
+        ))
     }
 
     /// One page of history from `start_ms` on, oldest first, and where the next page
@@ -316,6 +462,18 @@ impl Venue {
                 let bars = rest
                     .klines(native, table.binance_interval(), start_ms)
                     .await?;
+                let next = (bars.len() == 1000)
+                    .then(|| bars.last().map_or(start_ms, |b| b.time * 1000 + step));
+                Ok((bars, next))
+            }
+            Self::BinancePerp => {
+                let body = rest
+                    .get(&format!(
+                        "/fapi/v1/klines?symbol={native}&interval={}&startTime={start_ms}&limit=1000",
+                        table.binance_interval()
+                    ))
+                    .await?;
+                let bars = binance::parse_rest_klines(&body)?;
                 let next = (bars.len() == 1000)
                     .then(|| bars.last().map_or(start_ms, |b| b.time * 1000 + step));
                 Ok((bars, next))
@@ -343,12 +501,13 @@ impl Venue {
                     .then(|| bars.last().map_or(start_ms, |b| b.time * 1000 + step));
                 Ok((bars, next))
             }
-            Self::Bybit => {
+            Self::Bybit | Self::BybitPerp => {
                 let end = start_ms + 1000 * step - 1;
                 let iv = if minute { "1" } else { "D" };
+                let cat = self.bybit_category();
                 let body = rest
                     .get(&format!(
-                        "/v5/market/kline?category=spot&symbol={native}&interval={iv}&start={start_ms}&end={end}&limit=1000"
+                        "/v5/market/kline?category={cat}&symbol={native}&interval={iv}&start={start_ms}&end={end}&limit=1000"
                     ))
                     .await?;
                 let v: Value = serde_json::from_str(&body)?;
@@ -365,7 +524,7 @@ impl Venue {
                 bars.reverse();
                 Ok((bars, (end < now_ms()).then_some(end + 1)))
             }
-            Self::Okx => {
+            Self::Okx | Self::OkxPerp => {
                 let end = start_ms + 100 * step;
                 let bar = if minute { "1m" } else { "1Dutc" };
                 let body = rest
@@ -375,7 +534,8 @@ impl Venue {
                 if v["code"] != "0" {
                     bail!("okx candles: {}", v["msg"]);
                 }
-                let mut bars = rows(&v["data"], okx_bar)?;
+                let perp = self.is_perp();
+                let mut bars = rows(&v["data"], |r| okx_bar(r, perp))?;
                 bars.retain(|b| b.time * 1000 >= start_ms);
                 bars.reverse();
                 Ok((bars, (end < now_ms()).then_some(end)))
@@ -388,15 +548,16 @@ impl Venue {
     /// URL to connect to (Binance subscribes through the URL itself).
     pub fn ws_url(self, natives: &[String]) -> String {
         match self {
-            Self::Binance => binance::stream_url(&self.ws_base(), &binance::kline_streams(natives)),
+            Self::Binance | Self::BinancePerp => {
+                binance::stream_url(&self.ws_base(), &binance::kline_streams(natives))
+            }
             _ => self.ws_base(),
         }
     }
 
     /// Subscription messages to send after connecting.
     pub fn subscribe_messages(self, natives: &[String]) -> Vec<String> {
-        match self {
-            Self::Binance => Vec::new(),
+        match self.spot() {
             Self::Lbank => natives
                 .iter()
                 .flat_map(|p| {
@@ -425,20 +586,21 @@ impl Venue {
                     format!(r#"{{"op":"subscribe","args":[{}]}}"#, args.join(","))
                 })
                 .collect(),
+            _ => Vec::new(), // Binance subscribes through the URL
         }
     }
 
     /// Client keepalive to send every ~20 s, if the venue wants one.
     pub fn heartbeat(self) -> Option<&'static str> {
-        match self {
+        match self.spot() {
             Self::Bybit => Some(r#"{"op":"ping"}"#),
             Self::Okx => Some("ping"),
-            Self::Binance | Self::Lbank => None,
+            _ => None,
         }
     }
 
     pub fn parse_ws(self, text: &str) -> WsMsg {
-        if self == Self::Binance {
+        if self.spot() == Self::Binance {
             return binance::parse_ws(text).map_or(WsMsg::Other, |k| WsMsg::Kline {
                 native: k.symbol,
                 interval: k.interval,
@@ -453,7 +615,7 @@ impl Venue {
     }
 
     fn parse_value(self, v: &Value) -> Option<WsMsg> {
-        match self {
+        match self.spot() {
             Self::Lbank => {
                 if v["action"] == "ping" {
                     let id = v["ping"].as_str().unwrap_or_default();
@@ -521,23 +683,67 @@ impl Venue {
                 Some(WsMsg::Kline {
                     native: v["arg"]["instId"].as_str()?.to_owned(),
                     interval,
-                    bar: okx_bar(row)?,
+                    bar: okx_bar(row, self.is_perp())?,
                     closed: row[8] == "1",
                 })
             }
-            Self::Binance => None,
+            _ => None,
         }
     }
 }
 
-fn okx_bar(r: &Value) -> Option<Bar> {
+/// USDT-margined perpetuals from Binance's futures `exchangeInfo`.
+fn binance_perps(v: &Value) -> Result<Vec<SymbolMeta>> {
+    Ok(v["symbols"]
+        .as_array()
+        .context("binance futures exchangeInfo")?
+        .iter()
+        .filter(|s| {
+            s["contractType"] == "PERPETUAL" && s["status"] == "TRADING" && s["quoteAsset"] == QUOTE
+        })
+        .filter_map(|s| {
+            let tick = s["filters"]
+                .as_array()?
+                .iter()
+                .find(|f| f["filterType"] == "PRICE_FILTER")?["tickSize"]
+                .as_str()?;
+            Some(meta(
+                s["baseAsset"].as_str()?,
+                s["symbol"].as_str()?.to_owned(),
+                precision_from_tick(tick),
+                ".P",
+            ))
+        })
+        .filter(|m| universe::eligible_base(&m.base))
+        .collect())
+}
+
+/// Live USDT-settled linear swaps from OKX's instruments list (`BTC-USDT-SWAP`).
+fn okx_swaps(v: &Value) -> Result<Vec<SymbolMeta>> {
+    Ok(v["data"]
+        .as_array()
+        .context("okx swaps")?
+        .iter()
+        .filter(|i| i["state"] == "live" && i["settleCcy"] == QUOTE && i["ctType"] == "linear")
+        .filter_map(|i| {
+            let inst = i["instId"].as_str()?;
+            let base = inst.strip_suffix("-USDT-SWAP")?;
+            let tick = i["tickSz"].as_str().unwrap_or("0.01");
+            Some(meta(base, inst.to_owned(), precision_from_tick(tick), ".P"))
+        })
+        .filter(|m| universe::eligible_base(&m.base))
+        .collect())
+}
+
+/// OKX candle row. Swap volume (index 5) is in contracts; index 6 is the base coin.
+fn okx_bar(r: &Value, perp: bool) -> Option<Bar> {
     Some(Bar {
         time: int(&r[0])? / 1000,
         open: num(&r[1])?,
         high: num(&r[2])?,
         low: num(&r[3])?,
         close: num(&r[4])?,
-        volume: num(&r[5])?,
+        volume: num(&r[if perp { 6 } else { 5 }])?,
     })
 }
 
@@ -624,6 +830,100 @@ mod tests {
         assert_eq!(by[0].matches("kline.").count(), 10);
         assert_eq!(Venue::Lbank.subscribe_messages(&natives[..1]).len(), 2);
         assert_eq!(Venue::Okx.subscribe_messages(&natives).len(), 1);
+    }
+
+    #[test]
+    fn perpetuals_get_their_own_symbols_volumes_and_funding() {
+        assert_eq!(Venue::parse("okx-perp"), Some(Venue::OkxPerp));
+        assert_eq!(Venue::BinancePerp.exchange(), "BINANCE");
+        assert_eq!(Venue::BinancePerp.key(), "BINANCE_PERP");
+        assert_eq!(Venue::BybitPerp.asset_class(), "futures");
+        assert_eq!(Venue::Bybit.asset_class(), "crypto");
+
+        let info = serde_json::json!({"symbols": [
+            {"symbol":"BTCUSDT","contractType":"PERPETUAL","status":"TRADING","quoteAsset":"USDT","baseAsset":"BTC",
+             "filters":[{"filterType":"PRICE_FILTER","tickSize":"0.10"}]},
+            {"symbol":"BTCUSDT_261225","contractType":"CURRENT_QUARTER","status":"TRADING","quoteAsset":"USDT","baseAsset":"BTC",
+             "filters":[{"filterType":"PRICE_FILTER","tickSize":"0.10"}]},
+            {"symbol":"USDCUSDT","contractType":"PERPETUAL","status":"TRADING","quoteAsset":"USDT","baseAsset":"USDC",
+             "filters":[{"filterType":"PRICE_FILTER","tickSize":"0.0001"}]}
+        ]});
+        let metas = binance_perps(&info).unwrap();
+        assert_eq!(metas.len(), 1, "quarterlies and stablecoins are skipped");
+        assert_eq!(
+            (
+                metas[0].symbol.as_str(),
+                metas[0].native.as_str(),
+                metas[0].precision
+            ),
+            ("BTCUSDT.P", "BTCUSDT", 1)
+        );
+
+        let swaps = serde_json::json!({"data": [
+            {"instId":"ETH-USDT-SWAP","state":"live","settleCcy":"USDT","ctType":"linear","tickSz":"0.01"},
+            {"instId":"BTC-USD-SWAP","state":"live","settleCcy":"BTC","ctType":"inverse","tickSz":"0.1"}
+        ]});
+        let metas = okx_swaps(&swaps).unwrap();
+        assert_eq!(metas.len(), 1);
+        assert_eq!(
+            (metas[0].symbol.as_str(), metas[0].base.as_str()),
+            ("ETHUSDT.P", "ETH")
+        );
+
+        // OKX swaps: volCcy24h is the base coin, so quote volume is derived from the price.
+        let t = serde_json::json!({"instId":"SOL-USDT-SWAP","last":"70","open24h":"60","high24h":"71","low24h":"59","vol24h":"1000","volCcy24h":"10"});
+        let (sym, st) = Venue::OkxPerp.ticker_row(&t).unwrap();
+        assert_eq!(sym, "SOLUSDT.P");
+        assert!((st.quote_volume - 700.0).abs() < 1e-9);
+        let by = serde_json::json!({"symbol":"BTCUSDT","lastPrice":"1","prevPrice24h":"1","highPrice24h":"1","lowPrice24h":"1","volume24h":"1","turnover24h":"1","fundingRate":"0.0001","nextFundingTime":"1795996800000"});
+        assert_eq!(Venue::BybitPerp.ticker_row(&by).unwrap().0, "BTCUSDT.P");
+        assert_eq!(
+            Venue::BybitPerp.funding_row(&by),
+            Some((
+                "BTCUSDT.P".into(),
+                Funding {
+                    rate: 0.0001,
+                    next_ms: Some(1_795_996_800_000)
+                }
+            ))
+        );
+        let bn = serde_json::json!({"symbol":"ETHUSDT","lastFundingRate":"-0.00002","nextFundingTime":0});
+        assert_eq!(
+            Venue::BinancePerp.funding_row(&bn),
+            Some((
+                "ETHUSDT.P".into(),
+                Funding {
+                    rate: -0.00002,
+                    next_ms: None
+                }
+            ))
+        );
+
+        // Swap candles: index 5 is contracts, 6 the base coin.
+        let row = serde_json::json!([
+            "1795958820000",
+            "1",
+            "2",
+            "0.5",
+            "1.5",
+            "7712",
+            "77.12",
+            "1",
+            "1"
+        ]);
+        assert!((okx_bar(&row, true).unwrap().volume - 77.12).abs() < 1e-9);
+        assert!((okx_bar(&row, false).unwrap().volume - 7712.0).abs() < 1e-9);
+        assert_eq!(
+            Venue::BybitPerp
+                .subscribe_messages(&["BTCUSDT".into()])
+                .len(),
+            1
+        );
+        assert!(
+            Venue::BinancePerp
+                .ws_url(&["BTCUSDT".into()])
+                .contains("btcusdt@kline_1m")
+        );
     }
 
     #[test]

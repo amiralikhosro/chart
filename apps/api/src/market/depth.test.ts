@@ -26,6 +26,18 @@ describe('depth', () => {
     expect(asks).toEqual([[101, 1.5]]);
   });
 
+  it('uses the derivatives book for perpetuals', () => {
+    const perp = (exchange: string) => ({
+      ...sym(exchange),
+      ticker: `${exchange}:BTCUSDT.P`,
+      perp: true,
+    });
+    expect(depthRequest(perp('BINANCE'))!.url).toContain('fapi.binance.com/fapi/v1/depth');
+    expect(depthRequest(perp('BYBIT'))!.url).toContain('category=linear');
+    expect(depthRequest(perp('OKX'))!.url).toContain('instId=BTC-USDT-SWAP');
+    expect(depthRequest(perp('LBANK'))).toBeNull();
+  });
+
   it('shares one venue request per symbol per second', async () => {
     const fetchJson = vi.fn(async () => ({ bids: [['1', '1']], asks: [['2', '1']] }));
     const depth = createDepthSource(fetchJson);

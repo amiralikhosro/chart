@@ -48,36 +48,51 @@ pub async fn upsert_symbol(
     tier: Tier,
     rank: i32,
     timezone: &str,
+    asset_class: &str,
 ) -> Result<i32> {
     let id = sqlx::query_scalar(
-        "INSERT INTO market.symbols (ticker, exchange, base, quote, name, price_precision, tier, volume_rank, timezone)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        "INSERT INTO market.symbols (ticker, exchange, base, quote, name, price_precision, tier, volume_rank, timezone, asset_class)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
          ON CONFLICT (ticker) DO UPDATE
            SET name = EXCLUDED.name, price_precision = EXCLUDED.price_precision,
-               tier = EXCLUDED.tier, volume_rank = EXCLUDED.volume_rank, timezone = EXCLUDED.timezone
+               tier = EXCLUDED.tier, volume_rank = EXCLUDED.volume_rank, timezone = EXCLUDED.timezone,
+               asset_class = EXCLUDED.asset_class
          RETURNING id",
     )
     .bind(format!("{exchange}:{}", meta.symbol))
     .bind(exchange)
     .bind(&meta.base)
     .bind(&meta.quote)
-    .bind(format!("{} / {}", meta.base, meta.quote))
+    .bind(if asset_class == "futures" {
+        format!("{} / {} perpetual", meta.base, meta.quote)
+    } else {
+        format!("{} / {}", meta.base, meta.quote)
+    })
     .bind(i16::from(meta.precision))
     .bind(tier.as_str())
     .bind(rank)
     .bind(timezone)
+    .bind(asset_class)
     .fetch_one(pool)
     .await?;
     Ok(id)
 }
 
 /// Symbols of `exchange` not in `tracked` stop being tracked (and leave the screener).
-pub async fn untrack_others(pool: &PgPool, exchange: &str, tracked: &[i32]) -> Result<u64> {
+/// Untracks the venue's symbols that are no longer selected. Spot and perpetuals of one
+/// exchange are separate universes (`asset_class`), so neither untracks the other.
+pub async fn untrack_others(
+    pool: &PgPool,
+    exchange: &str,
+    asset_class: &str,
+    tracked: &[i32],
+) -> Result<u64> {
     let r = sqlx::query(
         "UPDATE market.symbols SET tier = NULL, volume_rank = NULL
-         WHERE exchange = $1 AND tier IS NOT NULL AND id <> ALL($2)",
+         WHERE exchange = $1 AND asset_class = $2 AND tier IS NOT NULL AND id <> ALL($3)",
     )
     .bind(exchange)
+    .bind(asset_class)
     .bind(tracked)
     .execute(pool)
     .await?;
@@ -110,6 +125,27 @@ pub async fn upsert_stats(pool: &PgPool, rows: &[(i32, Stats)]) -> Result<()> {
     .bind(col(|s| s.volume))
     .bind(col(|s| s.quote_volume))
     .bind(col(Stats::change_pct))
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Funding of perpetuals onto their stats rows (written first by [`upsert_stats`]).
+pub async fn update_funding(pool: &PgPool, rows: &[(i32, crate::venue::Funding)]) -> Result<()> {
+    if rows.is_empty() {
+        return Ok(());
+    }
+    sqlx::query(
+        "UPDATE market.symbol_stats s
+         SET funding_rate = u.r,
+             next_funding_at = CASE WHEN u.n IS NULL THEN NULL
+                                    ELSE to_timestamp(u.n::double precision / 1000) END
+         FROM UNNEST($1::int[], $2::float8[], $3::bigint[]) AS u(id, r, n)
+         WHERE s.symbol_id = u.id",
+    )
+    .bind(rows.iter().map(|(id, _)| *id).collect::<Vec<_>>())
+    .bind(rows.iter().map(|(_, f)| f.rate).collect::<Vec<_>>())
+    .bind(rows.iter().map(|(_, f)| f.next_ms).collect::<Vec<_>>())
     .execute(pool)
     .await?;
     Ok(())

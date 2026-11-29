@@ -77,10 +77,11 @@ export function Watchlist() {
                   t === ticker ? 'bg-surface-raised' : ''
                 }`}
               >
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <span className="shrink-0 font-medium">{symbolOf(t)}</span>
-                  <span className="min-w-0 truncate rounded bg-bg px-1 text-[9px] font-medium uppercase text-fg-muted">
+                <span className="flex min-w-0 flex-col leading-tight">
+                  <span className="truncate font-medium">{symbolOf(t).replace(/\.P$/, '')}</span>
+                  <span className="truncate text-[10px] text-fg-muted">
                     {exchangeOf(t)}
+                    {t.endsWith('.P') && <span className="ml-1 text-accent">PERP</span>}
                   </span>
                 </span>
                 <span className="w-24 text-right font-mono tabular-nums" data-testid={`last-${t}`}>

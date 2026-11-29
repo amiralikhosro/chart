@@ -106,11 +106,27 @@ impl PolledStats {
                         .filter_map(|(sym, s)| self.ids.get(&sym).map(|&id| (id, s)))
                         .collect();
                     if let Err(e) = store::upsert_stats(&self.pool, &rows).await {
-                        tracing::error!(venue = self.venue.exchange(), error = %e, "stats upsert failed");
+                        tracing::error!(venue = self.venue.key(), error = %e, "stats upsert failed");
                     }
                 }
                 Err(e) => {
-                    tracing::warn!(venue = self.venue.exchange(), error = %e, "ticker poll failed");
+                    tracing::warn!(venue = self.venue.key(), error = %e, "ticker poll failed");
+                }
+            }
+            if self.venue.is_perp() {
+                match self.venue.funding(&self.rest).await {
+                    Ok(rows) => {
+                        let rows: Vec<_> = rows
+                            .into_iter()
+                            .filter_map(|(sym, f)| self.ids.get(&sym).map(|&id| (id, f)))
+                            .collect();
+                        if let Err(e) = store::update_funding(&self.pool, &rows).await {
+                            tracing::error!(venue = self.venue.key(), error = %e, "funding update failed");
+                        }
+                    }
+                    Err(e) => {
+                        tracing::warn!(venue = self.venue.key(), error = %e, "funding poll failed");
+                    }
                 }
             }
         }

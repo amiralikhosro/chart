@@ -16,6 +16,7 @@ export const SCREENER_COLUMNS = [
   'range',
   'volume',
   'relVolume',
+  'funding',
 ] as const;
 export type ScreenerColumn = (typeof SCREENER_COLUMNS)[number];
 

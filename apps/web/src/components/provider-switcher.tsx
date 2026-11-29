@@ -16,11 +16,17 @@ export function ProviderSwitcher() {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const symbol = symbolOf(ticker);
+  // Spot and perpetual of the same pair belong together (`BTCUSDT`, `BTCUSDT.P`).
+  const pair = symbol.replace(/\.P$/, '');
 
   const listings = useQuery({
-    queryKey: ['listings', symbol],
-    queryFn: ({ signal }) => searchSymbols(symbol, signal, undefined, 50),
-    select: (rows) => rows.filter((s) => symbolOf(s.ticker) === symbol),
+    queryKey: ['listings', pair],
+    queryFn: ({ signal }) => searchSymbols(pair, signal, undefined, 50),
+    select: (rows) =>
+      rows
+        .filter((s) => symbolOf(s.ticker).replace(/\.P$/, '') === pair)
+        // Spot first, then perpetuals; exchanges in search order within each.
+        .sort((a, b) => Number(a.assetClass === 'futures') - Number(b.assetClass === 'futures')),
     staleTime: 300_000,
   });
   const tickers = listings.data?.map((s) => s.ticker) ?? [];
@@ -44,17 +50,19 @@ export function ProviderSwitcher() {
   }, [open]);
 
   const others = tickers.length - 1;
+  const perp = symbol.endsWith('.P');
   return (
     <div ref={root} className="relative mr-2">
       <button
         type="button"
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={`Provider ${exchangeOf(ticker)}${others > 0 ? `, ${others} more` : ''}`}
+        aria-label={`Provider ${exchangeOf(ticker)}${perp ? ' perpetual' : ''}${others > 0 ? `, ${others} more` : ''}`}
         onClick={() => setOpen((o) => !o)}
         className="flex h-7 items-center gap-1 rounded-md border border-border px-2 text-[11px] font-medium text-fg-muted hover:bg-surface-raised hover:text-fg"
       >
         {exchangeOf(ticker)}
+        {perp && <span className="text-accent">PERP</span>}
         {/* Fixed slot: the count arrives after load and must not shift the header. */}
         <span
           className={`w-6 rounded text-center font-mono text-[10px] ${others > 0 ? 'bg-surface-raised' : ''}`}
@@ -66,10 +74,10 @@ export function ProviderSwitcher() {
       {open && (
         <div
           role="menu"
-          aria-label={`${symbol} providers`}
+          aria-label={`${pair} providers`}
           className="absolute left-0 top-8 z-40 w-72 overflow-hidden rounded-lg border border-border bg-surface py-1 shadow-2xl"
         >
-          <p className="px-3 py-1 text-[11px] uppercase tracking-wide text-fg-muted">{symbol} on</p>
+          <p className="px-3 py-1 text-[11px] uppercase tracking-wide text-fg-muted">{pair} on</p>
           {listings.isPending && <p className="px-3 py-2 text-sm text-fg-muted">Loading…</p>}
           {listings.data?.map((s) => {
             const q = quotes.data?.find((x) => x.ticker === s.ticker);
@@ -92,7 +100,12 @@ export function ProviderSwitcher() {
                 <span className="w-4 text-center" aria-hidden>
                   {current ? '✓' : ''}
                 </span>
-                <span className="flex-1 font-medium">{s.exchange}</span>
+                <span className="flex-1 font-medium">
+                  {s.exchange}
+                  {s.assetClass === 'futures' && (
+                    <span className="ml-1.5 text-[10px] font-medium text-accent">PERP</span>
+                  )}
+                </span>
                 <span className="font-mono tabular-nums text-fg">
                   {q ? formatPrice(q.price, s.pricePrecision) : '—'}
                 </span>

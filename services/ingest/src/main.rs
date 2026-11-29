@@ -45,16 +45,19 @@ async fn main() -> Result<()> {
         .await
         .context("connect redis")?;
 
-    let venues: Vec<Venue> = env("INGEST_VENUES", "binance,lbank,bybit,okx")
-        .split(',')
-        .filter_map(|v| {
-            let parsed = Venue::parse(v);
-            if parsed.is_none() && !v.trim().is_empty() {
-                tracing::warn!(venue = v, "unknown venue ignored");
-            }
-            parsed
-        })
-        .collect();
+    let venues: Vec<Venue> = env(
+        "INGEST_VENUES",
+        "binance,lbank,bybit,okx,binance-perp,bybit-perp,okx-perp",
+    )
+    .split(',')
+    .filter_map(|v| {
+        let parsed = Venue::parse(v);
+        if parsed.is_none() && !v.trim().is_empty() {
+            tracing::warn!(venue = v, "unknown venue ignored");
+        }
+        parsed
+    })
+    .collect();
     let days_top = env_num("BACKFILL_1M_DAYS", 30);
     let days_standard = env_num("BACKFILL_1M_DAYS_STANDARD", 7);
     let day_days = env_num("BACKFILL_1D_DAYS", 1500);
@@ -73,9 +76,9 @@ async fn main() -> Result<()> {
         )
         .await
         {
-            Ok(n) => tracing::info!(venue = venue.exchange(), tracked = n, "venue started"),
+            Ok(n) => tracing::info!(venue = venue.key(), tracked = n, "venue started"),
             Err(e) => {
-                tracing::error!(venue = venue.exchange(), error = %e, "venue failed to start");
+                tracing::error!(venue = venue.key(), error = %e, "venue failed to start");
             }
         }
     }
@@ -85,6 +88,47 @@ async fn main() -> Result<()> {
         _ = tokio::signal::ctrl_c() => tracing::info!("shutting down"),
     }
     Ok(())
+}
+
+/// The venue's tracked symbols with tiers: an `INGEST_SYMBOLS` pin (Binance spot only), else
+/// the top by volume, sized by `INGEST_MAX_SYMBOLS[_<VENUE>]` / `INGEST_TOP[_<VENUE>]`.
+async fn select_universe(
+    venue: Venue,
+    rest: &Rest,
+    tickers: &[(String, universe::Stats)],
+) -> Result<Vec<(ingest::binance::SymbolMeta, Tier)>> {
+    let (max_default, top_default) = venue.default_sizes();
+    let size = |key: &str, d: usize| {
+        let venue_key = format!("{key}_{}", venue.key());
+        let fallback = if venue == Venue::Binance {
+            env_num(key, i64::try_from(d).unwrap_or(0))
+        } else {
+            i64::try_from(d).unwrap_or(0)
+        };
+        usize::try_from(env_num(&venue_key, fallback)).unwrap_or(d)
+    };
+    let (max, top) = (
+        size("INGEST_MAX_SYMBOLS", max_default),
+        size("INGEST_TOP", top_default),
+    );
+    Ok(match std::env::var("INGEST_SYMBOLS") {
+        // An explicit list pins Binance's symbols (all top tier).
+        Ok(list) if venue == Venue::Binance && !list.trim().is_empty() => {
+            let symbols: Vec<String> = list
+                .split(',')
+                .map(|s| s.trim().to_uppercase())
+                .filter(|s| !s.is_empty())
+                .collect();
+            let metas = rest.exchange_info(&symbols).await.context("exchangeInfo")?;
+            universe::select(metas, tickers, usize::MAX, usize::MAX)
+        }
+        _ => universe::select(
+            venue.universe(rest).await.context("universe")?,
+            tickers,
+            max,
+            top,
+        ),
+    })
 }
 
 /// Registers a venue's universe and spawns its stream groups and stats feed.
@@ -101,44 +145,22 @@ async fn start_venue(
     let exchange = venue.exchange();
     let rest = Arc::new(Rest::new(&venue.rest_base())?.paced(venue.pace()));
     let tickers = venue.tickers(&rest).await.context("tickers")?;
-    let (max_default, top_default) = venue.default_sizes();
-    let size = |key: &str, d: usize| {
-        let venue_key = format!("{key}_{exchange}");
-        let fallback = if venue == Venue::Binance {
-            env_num(key, i64::try_from(d).unwrap_or(0))
-        } else {
-            i64::try_from(d).unwrap_or(0)
-        };
-        usize::try_from(env_num(&venue_key, fallback)).unwrap_or(d)
-    };
-    let (max, top) = (
-        size("INGEST_MAX_SYMBOLS", max_default),
-        size("INGEST_TOP", top_default),
-    );
-    let selected = match std::env::var("INGEST_SYMBOLS") {
-        // An explicit list pins Binance's symbols (all top tier).
-        Ok(list) if venue == Venue::Binance && !list.trim().is_empty() => {
-            let symbols: Vec<String> = list
-                .split(',')
-                .map(|s| s.trim().to_uppercase())
-                .filter(|s| !s.is_empty())
-                .collect();
-            let metas = rest.exchange_info(&symbols).await.context("exchangeInfo")?;
-            universe::select(metas, &tickers, usize::MAX, usize::MAX)
-        }
-        _ => universe::select(
-            venue.universe(&rest).await.context("universe")?,
-            &tickers,
-            max,
-            top,
-        ),
-    };
+    let selected = select_universe(venue, &rest, &tickers).await?;
 
     let mut instruments = Vec::with_capacity(selected.len());
     let mut ids = HashMap::new();
     for (rank, (meta, tier)) in selected.iter().enumerate() {
         let rank = i32::try_from(rank + 1).unwrap_or(i32::MAX);
-        let id = store::upsert_symbol(pool, exchange, meta, *tier, rank, venue.timezone()).await?;
+        let id = store::upsert_symbol(
+            pool,
+            exchange,
+            meta,
+            *tier,
+            rank,
+            venue.timezone(),
+            venue.asset_class(),
+        )
+        .await?;
         ids.insert(meta.symbol.clone(), id);
         instruments.push(Instrument {
             id,
@@ -154,21 +176,21 @@ async fn start_venue(
         });
     }
     let tracked: Vec<i32> = ids.values().copied().collect();
-    let dropped = store::untrack_others(pool, exchange, &tracked).await?;
+    let dropped = store::untrack_others(pool, exchange, venue.asset_class(), &tracked).await?;
     let snapshot: Vec<_> = tickers
         .iter()
         .filter_map(|(sym, s)| ids.get(sym).map(|&id| (id, *s)))
         .collect();
     store::upsert_stats(pool, &snapshot).await?;
     if dropped > 0 {
-        tracing::info!(venue = exchange, dropped, "symbols left the universe");
+        tracing::info!(venue = venue.key(), dropped, "symbols left the universe");
     }
 
     for (n, chunk) in instruments.chunks(venue.group_size()).enumerate() {
         let (backfiller, done) =
             Backfiller::new(rest.clone(), pool.clone(), chunk.to_vec(), day_days);
         let group = Group::new(
-            format!("{}-{n}", exchange.to_lowercase()),
+            format!("{}-{n}", venue.key().to_lowercase()),
             venue,
             pool.clone(),
             redis.clone(),

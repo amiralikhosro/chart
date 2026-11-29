@@ -58,6 +58,17 @@ export default async function SymbolPage({ params }: Props) {
     ['52-week low', price(o.low52w, d)],
     ['All-time high*', price(o.allTimeHigh, d)],
     ['Volume rank', o.rank ? `#${o.rank}` : '—'],
+    ...(o.funding
+      ? ([
+          ['Funding rate', `${(o.funding.rate * 100).toFixed(4)}%`],
+          [
+            'Next funding',
+            o.funding.nextTime
+              ? new Date(o.funding.nextTime * 1000).toISOString().slice(11, 16) + ' UTC'
+              : '—',
+          ],
+        ] as [string, string][])
+      : []),
   ];
 
   return (

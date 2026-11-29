@@ -53,6 +53,7 @@ export const ScreenerSort = z.enum([
   'volume',
   'relVolume',
   'range',
+  'funding',
 ]);
 export type ScreenerSort = z.infer<typeof ScreenerSort>;
 
@@ -73,6 +74,8 @@ export const ScreenerQuery = z.object({
   maxChange: optNum,
   /** Minimum 24h quote volume (USDT). */
   minVolume: optNum,
+  /** Spot pairs or perpetual swaps; both when omitted. */
+  market: z.enum(['spot', 'perp']).optional(),
   /** Minimum relative volume (24h vs the 30-day daily average). */
   minRelVolume: optNum,
   sort: ScreenerSort.default('volume'),
@@ -90,6 +93,9 @@ export const ScreenerRow = z.object({
   pricePrecision: z.number().int(),
   /** Rank by 24h quote volume when ingest last started (1 = most traded). */
   rank: z.number().int().nullable(),
+  market: z.enum(['spot', 'perp']),
+  /** Perpetuals: the current funding rate per interval (0.0001 = 0.01%), when known. */
+  fundingRate: z.number().nullable(),
   price: z.number(),
   changePct: z.number(),
   /** Change vs the daily close 7 / 30 days ago, percent; null without that history. */
@@ -137,6 +143,9 @@ export const SymbolOverview = z.object({
   quote: z.string(),
   pricePrecision: z.number().int(),
   tracked: z.boolean(),
+  market: z.enum(['spot', 'perp']),
+  /** Perpetuals: funding rate per interval and the next funding time (UNIX s), when known. */
+  funding: z.object({ rate: z.number(), nextTime: z.number().int().nullable() }).nullable(),
   rank: z.number().int().nullable(),
   /** Live 24h stats; null before ingest has written any. */
   stats: ScreenerRow.pick({
