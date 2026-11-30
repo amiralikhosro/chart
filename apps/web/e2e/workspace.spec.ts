@@ -60,6 +60,12 @@ async function mockBackend(page: Page, opts: { session?: object | null } = {}) {
   const barRequests: URL[] = [];
   // Better Auth asks for the session on load; signed out by default.
   await page.route('**/api/auth/get-session**', (r) => r.fulfill({ json: opts.session ?? null }));
+  // Account settings (signed in only): none saved yet; saves echo back.
+  await page.route('**/v1/settings', (r) =>
+    r.request().method() === 'PUT'
+      ? r.fulfill({ json: { ...r.request().postDataJSON(), updatedAt: new Date(0).toISOString() } })
+      : r.fulfill({ json: { settings: null, updatedAt: null } }),
+  );
   // Alerts (signed in only): an empty list and an idle event stream.
   await page.route('**/v1/alerts/stream', (r) =>
     r.fulfill({

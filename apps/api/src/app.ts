@@ -17,6 +17,8 @@ import type { AlertStream } from './alerts/stream';
 import type { MarketRepo } from './market/repo';
 import { paperRoutes, type PaperDeps } from './routes/paper';
 import { pushRoutes } from './routes/push';
+import { settingsRoutes } from './routes/settings';
+import type { SettingsRepo } from './settings/repo';
 import type { PushRepo } from './push/repo';
 
 export interface AppDeps {
@@ -27,6 +29,7 @@ export interface AppDeps {
   market?: MarketRepo;
   layouts?: { repo: LayoutRepo; getUserId: GetUserId };
   scripts?: { repo: ScriptRepo; getUserId: GetUserId };
+  settings?: { repo: SettingsRepo; getUserId: GetUserId };
   alerts?: {
     repo: AlertRepo;
     stream: AlertStream;
@@ -70,6 +73,7 @@ export async function buildApp(deps: AppDeps) {
   if (deps.market) marketRoutes(app, deps.market);
   if (deps.layouts) layoutRoutes(app, deps.layouts.repo, deps.layouts.getUserId);
   if (deps.scripts) scriptRoutes(app, deps.scripts.repo, deps.scripts.getUserId);
+  if (deps.settings) settingsRoutes(app, deps.settings.repo, deps.settings.getUserId);
   if (deps.alerts) alertRoutes(app, { ...deps.alerts, webOrigin: webOrigins });
   if (deps.paper) paperRoutes(app, { ...deps.paper, webOrigin: webOrigins });
   if (deps.push) pushRoutes(app, deps.push);

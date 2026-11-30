@@ -14,6 +14,7 @@ import { createUserStream } from './lib/user-stream';
 import { toHeaders } from './lib/headers';
 import { checkScriptAlert } from './lib/script-check';
 import { createPushRepo } from './push/repo';
+import { createSettingsRepo } from './settings/repo';
 
 const env = loadEnv();
 const { sql, db } = createDb(env.DATABASE_URL);
@@ -31,6 +32,7 @@ const app = await buildApp({
   market: createMarketRepo(sql),
   layouts: { repo: createLayoutRepo(db), getUserId },
   scripts: { repo: createScriptRepo(db), getUserId },
+  settings: { repo: createSettingsRepo(db), getUserId },
   alerts: {
     repo: createAlertRepo(db),
     stream: createAlertStream(subscriber),

@@ -177,7 +177,7 @@ export interface WorkspaceState {
   /** Drawings per ticker (shared by every chart and interval of that symbol). */
   drawings: Record<string, Drawing[]>;
   drawingStyle: DrawingStyle;
-  /** Custom colors picked for drawings, newest first (all drawings; per device). */
+  /** Custom colors picked for drawings, newest first (all drawings; account setting). */
   savedColors: string[];
   addSavedColor: (color: string) => void;
   /** Saved tool customizations (Fib presets…) by tool id, and the one new drawings use. */
@@ -197,7 +197,7 @@ export interface WorkspaceState {
   ) => void;
   /** Make a preset (or null: none) what new drawings of the tool start with. */
   setDefaultToolPreset: (tool: ToolId, id: string | null) => void;
-  /** Starred drawing tools for the favorites toolbar (per device). */
+  /** Starred drawing tools for the favorites toolbar (account setting). */
   favoriteTools: ToolId[];
   toggleFavoriteTool: (tool: ToolId) => void;
   /** Drag offset of the floating drawing-properties bar from its default spot. */
@@ -207,13 +207,13 @@ export interface WorkspaceState {
   favoritesBarOffset: { x: number; y: number };
   setFavoritesBarOffset: (offset: { x: number; y: number }) => void;
   magnet: boolean;
-  /** Time zone of chart axes and the clock ('local' or an IANA zone); per device. */
+  /** Time zone of chart axes and the clock ('local' or an IANA zone); account setting. */
   timeZone: string;
   setTimeZone: (zone: string) => void;
-  /** Chart grid lines (all charts; per device). */
+  /** Chart grid lines (all charts; account setting). */
   gridLines: { vert: boolean; horz: boolean };
   setGridLines: (gridLines: { vert: boolean; horz: boolean }) => void;
-  /** User overrides of the price series' look (all charts; per device). */
+  /** User overrides of the price series' look (all charts; account setting). */
   seriesStyle: SeriesStyle;
   setSeriesStyle: (style: SeriesStyle) => void;
   /** Series (candle) settings dialog open (not persisted). */
@@ -234,6 +234,11 @@ export interface WorkspaceState {
   layoutRevision: number;
   /** The account layout being edited (signed in), or null for the local workspace. */
   layout: { id: string; name: string; version: number } | null;
+  /**
+   * The workspace was changed while signed out: on the next sign-in it is saved to the
+   * account (as its first layout, or as a new one) instead of being replaced.
+   */
+  guestEdits: boolean;
   saveStatus: 'idle' | 'saving' | 'saved' | 'error' | 'conflict';
   /** Open "create alert" dialog (not persisted). */
   alertDraft: {
@@ -381,9 +386,7 @@ export const useWorkspace = create<WorkspaceState>()(
           toolPresets: {
             ...s.toolPresets,
             [tool]: (s.toolPresets[tool] ?? []).map((p) =>
-              p.id === id
-                ? { id: p.id, name: p.name, ...presetPatch(preset) }
-                : p,
+              p.id === id ? { id: p.id, name: p.name, ...presetPatch(preset) } : p,
             ),
           },
         })),
@@ -433,6 +436,7 @@ export const useWorkspace = create<WorkspaceState>()(
       hydrated: false,
       layoutRevision: 0,
       layout: null,
+      guestEdits: false,
       saveStatus: 'idle',
       alertDraft: null,
       setAlertDraft: (alertDraft) => set({ alertDraft }),
@@ -746,12 +750,13 @@ export const useWorkspace = create<WorkspaceState>()(
         magnet: s.magnet,
         magnetMode: s.magnetMode,
         layout: s.layout,
+        guestEdits: s.guestEdits,
       }),
     },
   ),
 );
 
-/** The account-saved part of the workspace (theme stays per device). */
+/** The account-saved part of the workspace (preferences sync separately: user-settings.ts). */
 export function layoutStateOf(s: WorkspaceState): LayoutState {
   return {
     version: 2,

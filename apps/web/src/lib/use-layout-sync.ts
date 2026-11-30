@@ -3,10 +3,11 @@
 import { useEffect } from 'react';
 import { authClient } from './auth-client';
 import { layoutSync } from './layout-sync';
+import { settingsSync } from './settings-sync';
 import { useWorkspace } from './store';
 
 /**
- * Feeds the resolved session user to the layout controller. Only the user id matters:
+ * Feeds the resolved session user to the layout and settings controllers. Only the user id matters:
  * session refetches (focus, polling) must not reload the layout over unsaved edits.
  */
 export function useLayoutSync() {
@@ -15,8 +16,13 @@ export function useLayoutSync() {
   const userId = session?.user.id ?? null;
   const resolved = hydrated && (!isPending || userId !== null);
 
-  useEffect(() => layoutSync.start(), []);
   useEffect(() => {
-    if (resolved) void layoutSync.setUser(userId);
+    layoutSync.start();
+    settingsSync.start();
+  }, []);
+  useEffect(() => {
+    if (!resolved) return;
+    void layoutSync.setUser(userId);
+    void settingsSync.setUser(userId);
   }, [resolved, userId]);
 }

@@ -55,7 +55,7 @@ describe('layoutSync', () => {
     vi.useFakeTimers();
     Object.values(api).forEach((f) => f.mockReset());
     useWorkspace.getState().applyLayout(DEFAULT_LAYOUT_STATE);
-    useWorkspace.setState({ layout: null, saveStatus: 'idle' });
+    useWorkspace.setState({ layout: null, saveStatus: 'idle', guestEdits: false });
     layoutSync.start();
   });
   afterEach(() => vi.useRealTimers());
@@ -174,5 +174,41 @@ describe('layoutSync', () => {
     api.get.mockResolvedValue(layout(B, { interval: '2h' }));
     await layoutSync.setUser(`user-${++user}`);
     expect(useWorkspace.getState()).toMatchObject({ interval: '2h', layout: { id: B } });
+  });
+
+  it('keeps a chart built while signed out as a new account layout and opens it', async () => {
+    await layoutSync.setUser(null);
+    useWorkspace.getState().setInterval('15m');
+    expect(useWorkspace.getState().guestEdits).toBe(true);
+    const kept = { ...layout(B, { interval: '15m' }), name: 'Before sign-in' };
+    api.create.mockResolvedValue(asJsonb(kept));
+    await signIn(layout(A, { interval: '4h' }));
+    expect(api.create).toHaveBeenCalledWith(
+      expect.stringMatching(/^Before sign-in/),
+      withInterval('15m'),
+    );
+    expect(api.get).not.toHaveBeenCalled();
+    expect(useWorkspace.getState()).toMatchObject({
+      interval: '15m',
+      layout: { id: B },
+      guestEdits: false,
+    });
+  });
+
+  it('without edits while signed out, sign-in opens the account layout (nothing imported)', async () => {
+    await signIn(layout(A));
+    await layoutSync.setUser(null); // sign-out resets the workspace: not a guest edit
+    expect(useWorkspace.getState().guestEdits).toBe(false);
+    await signIn(layout(A, { interval: '4h' }));
+    expect(api.create).not.toHaveBeenCalled();
+    expect(useWorkspace.getState().interval).toBe('4h');
+  });
+
+  it('at the layout limit the signed-out chart stays on screen instead of being replaced', async () => {
+    await layoutSync.setUser(null);
+    useWorkspace.getState().setInterval('15m');
+    api.create.mockRejectedValue(new LayoutHttpError(409, 'limit'));
+    await signIn(layout(A, { interval: '4h' }));
+    expect(useWorkspace.getState()).toMatchObject({ interval: '15m', layout: null });
   });
 });

@@ -71,6 +71,13 @@
       "when": 1795979156194,
       "tag": "0009_script_fire_bar",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796066693456,
+      "tag": "0010_user_settings",
+      "breakpoints": true
     }
   ]
 }

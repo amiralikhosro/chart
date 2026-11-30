@@ -91,6 +91,15 @@ export const verification = pgTable(
   (t) => [index('verification_identifier_idx').on(t.identifier)],
 );
 
+/** Account-wide preferences (theme, time zone, drawing templates...), validated by @repo/types UserSettings. */
+export const userSettings = pgTable('user_settings', {
+  userId: text('user_id')
+    .primaryKey()
+    .references(() => user.id, { onDelete: 'cascade' }),
+  settings: jsonb('settings').notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
 /** Saved chart layouts (workspace state as JSON, validated by @repo/types LayoutState). */
 export const layout = pgTable(
   'layout',
