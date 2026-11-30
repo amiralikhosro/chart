@@ -2,7 +2,8 @@ import type { Px, Rect } from './geometry';
 import type { ProfileData } from '../profile-layer';
 import type { BoxAxes } from './box-handles';
 import { clipLine } from './geometry';
-import type { Drawing, DrawingPoint, DrawingStyle, ToolId } from './model';
+import type { Drawing, DrawingOptions, DrawingPoint, DrawingStyle, ToolId } from './model';
+import { chartFont } from '../font';
 
 export type ToolGroup =
   | 'lines'
@@ -33,6 +34,11 @@ export interface DrawContext {
   colors: { up: string; down: string; text: string; labelBg: string };
   /** Volume profile of the bars between two times (fixed range tools), when available. */
   profile?(from: number, to: number): ProfileData | null;
+  /**
+   * True while this drawing is selected or being placed. Position tools use it to keep
+   * R:R / sizing labels off until the user focuses the drawing.
+   */
+  focused?: boolean;
 }
 
 export interface HitContext {
@@ -40,7 +46,7 @@ export interface HitContext {
   p: Px;
   rect: Rect;
   tol: number;
-  drawing: Pick<Drawing, 'text' | 'options'>;
+  drawing: Pick<Drawing, 'text' | 'options'> & { style?: DrawingStyle };
   data: DrawingPoint[];
   priceToY(price: number): number | null;
   profile?(from: number, to: number): ProfileData | null;
@@ -60,6 +66,13 @@ export interface ToolDef {
   constrain?(points: DrawingPoint[], anchor: number): DrawingPoint[];
   /** Drawn by dragging (press, move, release); `clicks` is then ignored. */
   freehand?: boolean;
+  /**
+   * Any number of points (`clicks` is the minimum): a click adds a vertex; double-click or
+   * Enter finishes. Capped at `maxPoints`.
+   */
+  open?: { maxPoints: number };
+  /** Holding Shift while placing/dragging a point locks it horizontal to its neighbour. */
+  shiftLock?: boolean;
   /** The drawing carries editable text, starting with this. */
   defaultText?: string;
   /** Per-point drag handles (default true). */
@@ -74,7 +87,7 @@ export interface ToolDef {
 // ---------------------------------------------------------------- drawing helpers
 
 export function stroke(ctx: CanvasRenderingContext2D, style: DrawingStyle) {
-  ctx.strokeStyle = style.color;
+  ctx.strokeStyle = styleColor(style);
   ctx.lineWidth = style.width;
   ctx.lineCap = 'butt';
   const w = style.width;
@@ -106,7 +119,7 @@ export function label(
   const { ctx } = c;
   ctx.save();
   ctx.setLineDash([]);
-  ctx.font = '11px ui-sans-serif, system-ui, sans-serif';
+  ctx.font = chartFont(12);
   ctx.textAlign = align;
   ctx.textBaseline = 'middle';
   if (bg) {
@@ -117,7 +130,7 @@ export function label(
     ctx.fillStyle = c.colors.text;
     ctx.fillText(text, align === 'left' ? x + 4 : align === 'right' ? x - 4 : x, y);
   } else {
-    ctx.fillStyle = c.style.color;
+    ctx.fillStyle = styleColor(c.style);
     ctx.fillText(text, x, y);
   }
   ctx.restore();
@@ -137,6 +150,26 @@ export function withAlpha(color: string, alpha: number): string {
     return `rgba(${r}, ${g}, ${b}, ${alpha})`;
   }
   return color;
+}
+
+/** Line color with the drawing's opacity applied (absent opacity = fully opaque). */
+export function styleColor(style: DrawingStyle): string {
+  const a = style.opacity;
+  return a == null || a >= 1 ? style.color : withAlpha(style.color, a);
+}
+
+/**
+ * Color of a drawing's text: `textColor` (else `fallback`, else the line color) at
+ * `textOpacity`, which follows the line opacity until it is set on its own.
+ */
+export function textColorOf(
+  style: DrawingStyle,
+  options: DrawingOptions | undefined,
+  fallback: string = style.color,
+): string {
+  const color = options?.textColor ?? fallback;
+  const a = options?.textOpacity ?? style.opacity;
+  return a == null || a >= 1 ? color : withAlpha(color, Math.max(0, a));
 }
 
 export const pct = (from: number, to: number) => (from === 0 ? 0 : ((to - from) / from) * 100);
@@ -181,15 +214,127 @@ export function labelsOn(c: WithOptions): boolean {
   return c.drawing.options?.showLabels !== false;
 }
 
+/**
+ * Prices inside labels are on unless the drawing turned them off; drawings from before
+ * `showPrices` existed follow `showLabels`.
+ */
+export function pricesOn(c: WithOptions): boolean {
+  const o = c.drawing.options;
+  return (o?.showPrices ?? o?.showLabels) !== false;
+}
+
+/**
+ * Point prices on the price scale, independent of the prices drawn on the chart. Unset
+ * (older drawings) follows `pricesOn`, so turning prices off there still hides both.
+ */
+export function axisPricesOn(c: WithOptions): boolean {
+  return c.drawing.options?.showAxisPrices ?? pricesOn(c);
+}
+
+/** A Fib level as label text: the ratio (0.618), or a percentage (61.8%) when asked for. */
+export function levelText(c: WithOptions, value: number): string {
+  return c.drawing.options?.levelsAsPercent ? `${+(value * 100).toFixed(2)}%` : String(value);
+}
+
+/** The Fib trend line (the dotted line between the points) is on unless turned off. */
+export function trendLineOn(c: WithOptions): boolean {
+  return c.drawing.options?.showTrendLine !== false;
+}
+
+/** Position size from the risk inputs; null until an account size or a quantity is set. */
+export interface PositionSizing {
+  quantity: number;
+  riskAmount: number;
+  rewardAmount: number;
+  /** Risk as % of the account; null without an account size. */
+  riskOfAccount: number | null;
+}
+
+export const DEFAULT_RISK_PERCENT = 1;
+
+export function positionSizing(
+  entry: number,
+  target: number,
+  stop: number,
+  o: { accountSize?: number; riskPercent?: number; quantity?: number } | undefined,
+): PositionSizing | null {
+  const account = o?.accountSize && o.accountSize > 0 ? o.accountSize : null;
+  const fixed = o?.quantity && o.quantity > 0 ? o.quantity : null;
+  const dist = Math.abs(entry - stop);
+  if ((!account && !fixed) || dist === 0) return null;
+  const quantity = fixed ?? (account! * (o?.riskPercent ?? DEFAULT_RISK_PERCENT)) / 100 / dist;
+  const riskAmount = quantity * dist;
+  return {
+    quantity,
+    riskAmount,
+    rewardAmount: quantity * Math.abs(target - entry),
+    riskOfAccount: account ? (riskAmount / account) * 100 : null,
+  };
+}
+
+/** Money / quantity text for position labels (no currency: the quote asset varies). */
+export function formatAmount(n: number, digits = 2): string {
+  return n.toLocaleString('en-US', { maximumFractionDigits: digits });
+}
+
+/** Screen sides a Fib tool's levels are extended to (never by default). */
+export function extendSides(c: WithOptions): { left: boolean; right: boolean } {
+  const o = c.drawing.options;
+  return { left: o?.extendLeft === true, right: o?.extendRight === true };
+}
+
+/** A Fib/Gann level as drawn: its ratio, line color and whether its band is filled. */
+export interface DrawnLevel {
+  value: number;
+  color?: string | undefined;
+  fill: boolean;
+}
+
+/**
+ * The bands of a Fib background: each filled level paints the band between itself and the
+ * next lower enabled level (by value, whatever order the levels are listed in), in its own
+ * color. Pure so every Fib tool shares one rule.
+ */
+export function levelBands<T extends DrawnLevel>(levels: readonly T[]): { from: T; to: T }[] {
+  const sorted = [...levels].sort((a, b) => a.value - b.value);
+  const out: { from: T; to: T }[] = [];
+  for (let i = 1; i < sorted.length; i++) {
+    if (sorted[i]!.fill) out.push({ from: sorted[i - 1]!, to: sorted[i]! });
+  }
+  return out;
+}
+
+/** Fill of a Fib band: the upper level's color at the drawing's opacity (10% by default). */
+export function bandFill(c: WithOptions & { style: DrawingStyle }, level: DrawnLevel): string {
+  return withAlpha(level.color ?? c.style.color, c.drawing.options?.fillOpacity ?? 0.1);
+}
+
+/**
+ * Fib background: horizontal bands between levels that turned their background on. Draw it
+ * before the lines.
+ */
+export function fillLevelBands(
+  c: DrawContext,
+  rows: readonly (DrawnLevel & { y: number })[],
+  left: number,
+  right: number,
+) {
+  if (right <= left) return;
+  for (const { from, to } of levelBands(rows)) {
+    c.ctx.fillStyle = bandFill(c, to);
+    c.ctx.fillRect(left, Math.min(from.y, to.y), right - left, Math.abs(to.y - from.y));
+  }
+}
+
 /** The enabled levels of a Fib/Gann tool: the drawing's own, else the tool's defaults. */
-export function levelsOf(
-  c: WithOptions,
-  defaults: readonly number[],
-): { value: number; color?: string }[] {
-  const own = c.drawing.options?.levels;
-  return own
-    ? own.filter((l) => l.enabled && Number.isFinite(l.value))
-    : defaults.map((value) => ({ value }));
+export function levelsOf(c: WithOptions, defaults: readonly number[]): DrawnLevel[] {
+  const o = c.drawing.options;
+  const fill = o?.showFill === true;
+  return o?.levels
+    ? o.levels
+        .filter((l) => l.enabled && Number.isFinite(l.value))
+        .map((l) => ({ value: l.value, color: l.color, fill: l.fill ?? fill }))
+    : defaults.map((value) => ({ value, fill }));
 }
 
 /**
@@ -219,8 +364,8 @@ export function textStyle(
   const px = Math.min(48, Math.max(8, c.drawing.options?.fontSize ?? size));
   return {
     size: px,
-    font: `${px}px ui-sans-serif, system-ui, sans-serif`,
-    color: c.drawing.options?.textColor ?? c.style.color,
+    font: chartFont(px),
+    color: textColorOf(c.style, c.drawing.options),
   };
 }
 

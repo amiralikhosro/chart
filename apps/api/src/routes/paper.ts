@@ -15,7 +15,7 @@ export interface PaperDeps {
   getUserId: GetUserId;
   /** Latest price of a symbol with live data, null when it has none. */
   lastPrice: (ticker: string) => Promise<number | null>;
-  webOrigin: string;
+  webOrigin: string | string[];
 }
 
 /**

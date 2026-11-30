@@ -52,7 +52,7 @@ export function OrderBook() {
         type="button"
         onClick={() => pick(price)}
         title="Use as limit price"
-        className="relative grid w-full grid-cols-3 px-3 py-[1px] text-right font-mono text-[11px] tabular-nums hover:bg-surface-raised"
+        className="relative grid w-full grid-cols-3 px-3 py-[1px] text-right font-mono text-2xs tabular-nums hover:bg-surface-raised"
       >
         <span
           aria-hidden
@@ -70,7 +70,7 @@ export function OrderBook() {
 
   return (
     <section aria-label="Order book" className="flex min-h-0 flex-1 flex-col text-xs">
-      <div className="grid grid-cols-3 px-3 py-1 text-right text-[11px] text-fg-muted">
+      <div className="grid grid-cols-3 px-3 py-1 text-right text-2xs text-fg-muted">
         <span className="text-left">Price</span>
         <span>Size</span>
         <span>Total</span>
@@ -79,7 +79,7 @@ export function OrderBook() {
         {asks.map((a, i) => row('ask', a, askCum[i]!))}
       </ul>
       <div
-        className="flex justify-between border-y border-border px-3 py-1 font-mono text-[11px]"
+        className="flex justify-between border-y border-border px-3 py-1 font-mono text-2xs"
         data-testid="spread"
       >
         <span className="text-fg-muted">Spread</span>
@@ -90,7 +90,7 @@ export function OrderBook() {
         </span>
       </div>
       <ul aria-label="Bids">{bids.map((b, i) => row('bid', b, bidCum[i]!))}</ul>
-      <p className="mt-auto px-3 py-1 text-[10px] text-fg-muted">
+      <p className="mt-auto px-3 py-1 text-2xs text-fg-muted">
         Click a price to place a limit order there.
       </p>
     </section>

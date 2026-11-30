@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use ingest::backfill::Backfiller;
@@ -60,35 +61,69 @@ async fn main() -> Result<()> {
     .collect();
     let days_top = env_num("BACKFILL_1M_DAYS", 30);
     let days_standard = env_num("BACKFILL_1M_DAYS_STANDARD", 7);
-    let day_days = env_num("BACKFILL_1D_DAYS", 1500);
-    let mut tasks = tokio::task::JoinSet::new();
+    // ~Jan 2020 → now: daily/weekly/monthly history (1W/1M are derived from 1D).
+    let day_days = env_num("BACKFILL_1D_DAYS", 2600);
+    // Bases that always get top-tier 1m depth (≥1 month) even when volume-ranked standard.
+    let deep_bases: std::collections::HashSet<String> =
+        env("BACKFILL_DEEP_BASES", "BTC,AAVE,XLM,GOLD,UGOLD")
+            .split(',')
+            .map(|s| s.trim().to_uppercase())
+            .filter(|s| !s.is_empty())
+            .collect();
+    let mut supervisors = tokio::task::JoinSet::new();
 
+    // Each venue runs under its own supervisor: geo/proxy failures retry with backoff so
+    // bringing HTTPS_PROXY (or a v2ray node) online does not require restarting ingest.
     for venue in venues {
-        // One venue failing to start (network, API change) must not stop the others.
-        match start_venue(
-            venue,
-            &pool,
-            &redis,
-            &mut tasks,
-            days_top,
-            days_standard,
-            day_days,
-        )
-        .await
-        {
-            Ok(n) => tracing::info!(venue = venue.key(), tracked = n, "venue started"),
-            Err(e) => {
-                tracing::error!(
-                    venue = venue.key(),
-                    error = format!("{e:#}"),
-                    "venue failed to start"
-                );
+        let pool = pool.clone();
+        let redis = redis.clone();
+        let deep_bases = deep_bases.clone();
+        supervisors.spawn(async move {
+            let mut backoff = Duration::from_secs(5);
+            loop {
+                let mut tasks = tokio::task::JoinSet::new();
+                match start_venue(
+                    venue,
+                    &pool,
+                    &redis,
+                    &mut tasks,
+                    days_top,
+                    days_standard,
+                    day_days,
+                    &deep_bases,
+                )
+                .await
+                {
+                    Ok(n) => {
+                        tracing::info!(venue = venue.key(), tracked = n, "venue started");
+                        backoff = Duration::from_secs(5);
+                        // Drive stream/stats tasks; if any exit, restart the whole venue.
+                        if tasks.join_next().await.is_some() {
+                            tracing::error!(
+                                venue = venue.key(),
+                                "a stream task exited; restarting venue"
+                            );
+                            tasks.abort_all();
+                            while tasks.join_next().await.is_some() {}
+                        }
+                    }
+                    Err(e) => {
+                        tracing::error!(
+                            venue = venue.key(),
+                            error = format!("{e:#}"),
+                            retry_secs = backoff.as_secs(),
+                            "venue failed to start"
+                        );
+                        tokio::time::sleep(backoff).await;
+                        backoff = (backoff * 2).min(Duration::from_secs(120));
+                    }
+                }
             }
-        }
+        });
     }
 
     tokio::select! {
-        _ = tasks.join_next() => tracing::error!("a stream task exited"),
+        _ = supervisors.join_next() => tracing::error!("a venue supervisor exited"),
         _ = tokio::signal::ctrl_c() => tracing::info!("shutting down"),
     }
     Ok(())
@@ -140,6 +175,12 @@ async fn select_universe(
     })
 }
 
+/// Base asset of a venue symbol (`BTCUSDT` / `GOLDUSDT.P` → `BTC` / `GOLD`).
+fn base_of(symbol: &str) -> &str {
+    let s = symbol.strip_suffix(".P").unwrap_or(symbol);
+    s.strip_suffix(universe::QUOTE).unwrap_or(s)
+}
+
 /// Registers a venue's universe and spawns its stream groups and stats feed.
 #[allow(clippy::too_many_arguments)]
 async fn start_venue(
@@ -150,6 +191,7 @@ async fn start_venue(
     days_top: i64,
     days_standard: i64,
     day_days: i64,
+    deep_bases: &std::collections::HashSet<String>,
 ) -> Result<usize> {
     let exchange = venue.exchange();
     let rest = Arc::new(Rest::new(&venue.rest_base())?.paced(venue.pace()));
@@ -180,14 +222,17 @@ async fn start_venue(
         )
         .await?;
         ids.insert(meta.symbol.clone(), id);
+        let deep = deep_bases.contains(base_of(&meta.symbol));
         instruments.push(Instrument {
-            trades: index < trade_limit,
+            // Deep bases (BTC/gold/…) always follow trades so their 1s charts fill.
+            trades: venue.trade_streams() && (index < trade_limit || deep),
             id,
             ticker: format!("{exchange}:{}", meta.symbol),
             symbol: meta.symbol.clone(),
             native: meta.native.clone(),
             venue,
-            minute_days: if *tier == Tier::Top {
+            // Deep bases (BTC/AAVE/XLM/gold) always get ≥1 month of 1m, spot and perp.
+            minute_days: if *tier == Tier::Top || deep {
                 days_top
             } else {
                 days_standard
@@ -264,6 +309,14 @@ fn deal(instruments: &[Instrument], size: usize) -> Vec<Vec<Instrument>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn base_of_strips_quote_and_perp_suffix() {
+        assert_eq!(base_of("BTCUSDT"), "BTC");
+        assert_eq!(base_of("GOLDUSDT.P"), "GOLD");
+        assert_eq!(base_of("AAVEUSDT.P"), "AAVE");
+        assert_eq!(base_of("UGOLDUSDT"), "UGOLD");
+    }
 
     #[test]
     fn groups_mix_liquid_and_quiet_symbols() {

@@ -1,22 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import type { IChartApi } from 'lightweight-charts';
-import { SCALE, suspendInteraction } from './interaction';
+import { Holds } from './interaction';
 
-function fakeChart() {
-  const calls: unknown[] = [];
-  return { calls, chart: { applyOptions: (o: unknown) => calls.push(o) } as unknown as IChartApi };
-}
-
-describe('suspendInteraction', () => {
-  it('restores full scaling only when the last overlapping gesture ends', () => {
-    const { calls, chart } = fakeChart();
-    const a = suspendInteraction(chart);
-    const b = suspendInteraction(chart);
-    expect(calls).toHaveLength(1);
+describe('Holds', () => {
+  it('stays active until the last overlapping hold is released', () => {
+    const h = new Holds();
+    const a = h.hold();
+    const b = h.hold();
+    expect(h.active).toBe(true);
     a();
     a(); // idempotent
-    expect(calls).toHaveLength(1);
+    expect(h.active).toBe(true);
     b();
-    expect(calls.at(-1)).toMatchObject({ handleScale: SCALE });
+    expect(h.active).toBe(false);
   });
 });

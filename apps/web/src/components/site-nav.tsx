@@ -21,7 +21,7 @@ export function SiteNav({ className = '' }: { className?: string }) {
             key={href}
             href={href}
             aria-current={current ? 'page' : undefined}
-            className={`rounded-md px-2 py-1 text-sm ${
+            className={`rounded-md px-2.5 py-1.5 text-sm transition-colors duration-[var(--duration-ui)] ease-[var(--ease-out)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
               current
                 ? 'bg-surface-raised text-fg'
                 : 'text-fg-muted hover:bg-surface-raised hover:text-fg'

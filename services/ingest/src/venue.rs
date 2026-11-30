@@ -612,7 +612,10 @@ impl Venue {
     /// klines already push every 250 ms; OKX trades live on another endpoint than its
     /// candles (a second connection) and its candles push about every second.
     pub fn trade_streams(self) -> bool {
-        matches!(self, Self::Binance | Self::Bybit | Self::BybitPerp)
+        matches!(
+            self,
+            Self::Binance | Self::Bybit | Self::BybitPerp | Self::LbankPerp
+        )
     }
 
     /// URL to connect to (Binance subscribes through the URL itself). `trades`: symbols
@@ -635,6 +638,16 @@ impl Venue {
             out.extend(trades.chunks(10).map(|c| {
                 let args: Vec<String> = c.iter().map(|s| format!("\"publicTrade.{s}\"")).collect();
                 format!(r#"{{"op":"subscribe","args":[{}]}}"#, args.join(","))
+            }));
+        }
+        if self == Self::LbankPerp {
+            // One trade topic per message, ≤10 pairs (more is answered with `{}`).
+            out.extend(trades.chunks(10).map(|c| {
+                let pairs = c.iter().map(|s| format!("\"{s}\"")).collect::<Vec<_>>().join(",");
+                format!(
+                    r#"{{"op":"sub","ts":{},"tid":"trade","tps":[{{"t":"trade","ch":"linear","p":{{"pairs":[{pairs}]}}}}]}}"#,
+                    now_ms()
+                )
             }));
         }
         out
@@ -915,13 +928,41 @@ async fn lbank_perp_klines(
     Ok((bars, (end < now_ms()).then_some(end)))
 }
 
-/// An `LBank` V3 stream message: server pings and 1m/1d klines.
+/// Live `LBank` perp trades arrive within ~50 ms; anything older is the subscribe replay.
+const LBANK_TRADE_MAX_AGE_MS: i64 = 3_000;
+
+/// An `LBank` V3 stream message: server pings, trades and 1m/1d klines.
 fn lbank_perp_ws(v: &Value) -> Option<WsMsg> {
     if v["op"] == "ping" {
         return Some(WsMsg::Reply(format!(
             r#"{{"op":"pong","ts":{}}}"#,
             v["ts"].as_i64().unwrap_or_else(now_ms)
         )));
+    }
+    if v["tps"]["t"] == "trade" {
+        let d = &v["data"];
+        // Subscribing replays the last trades (up to minutes old): they are already in the
+        // klines, and would double-count volume and open stale 1s bars.
+        let fresh = now_ms() - LBANK_TRADE_MAX_AGE_MS;
+        let trades: Vec<Trade> = d["x"]
+            .as_array()?
+            .iter()
+            .filter_map(|t| {
+                Some(Trade {
+                    price: num(&t["p"])?,
+                    qty: num(&t["z"])?,
+                    time_ms: int(&t["t"])?,
+                })
+            })
+            .filter(|t| t.time_ms >= fresh)
+            .collect();
+        if trades.is_empty() {
+            return None;
+        }
+        return Some(WsMsg::Trades {
+            native: d["s"].as_str()?.to_owned(),
+            trades,
+        });
     }
     if v["tps"]["t"] != "kline" {
         return None;
@@ -1178,6 +1219,37 @@ mod tests {
                 .ws_url(&["BTCUSDT".into()], &[])
                 .contains("btcusdt@kline_1m")
         );
+    }
+
+    #[test]
+    fn lbank_perp_trades_are_subscribed_and_parsed() {
+        assert!(Venue::LbankPerp.trade_streams());
+        let msgs = Venue::LbankPerp.subscribe_messages(&["GOLDUSDT".into()], &["GOLDUSDT".into()]);
+        assert!(
+            msgs.iter()
+                .any(|m| m.contains(r#""t":"trade","ch":"linear","p":{"pairs":["GOLDUSDT"]}"#))
+        );
+        let msg = |t: i64| {
+            format!(
+                r#"{{"tps":{{"ch":"linear","t":"trade","p":{{"pairs":["GOLDUSDT"]}}}},"data":{{"s":"GOLDUSDT","t":1,"x":[{{"i":"a","d":"s","p":"3649.7","z":"0.01","v":"36.4","t":"{t}"}}]}}}}"#
+            )
+        };
+        let now = now_ms();
+        match Venue::LbankPerp.parse_ws(&msg(now)) {
+            WsMsg::Trades { native, trades } => {
+                assert_eq!(native, "GOLDUSDT");
+                assert_eq!(trades.len(), 1);
+                assert!(
+                    (trades[0].price - 3649.7).abs() < 1e-9 && (trades[0].qty - 0.01).abs() < 1e-9
+                );
+            }
+            _ => panic!("expected trades"),
+        }
+        // The replay sent on subscribe is dropped.
+        assert!(matches!(
+            Venue::LbankPerp.parse_ws(&msg(now - 60_000)),
+            WsMsg::Other
+        ));
     }
 
     #[test]

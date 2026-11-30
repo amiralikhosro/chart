@@ -1,10 +1,4 @@
-import type { CanvasRenderingTarget2D } from 'fancy-canvas';
-import type {
-  IPrimitivePaneRenderer,
-  IPrimitivePaneView,
-  PrimitivePaneViewZOrder,
-} from 'lightweight-charts';
-import { PluginBase } from '@tradingview/lwc-toolkit/plugin-base';
+import type { ChartApi, PaneApi, Primitive } from './engine/types';
 
 export interface ProfileData {
   low: number;
@@ -29,40 +23,37 @@ const MAX_WIDTH = 0.28;
 
 /**
  * Visible-range volume profile drawn behind the bars along the right edge. Binning lives
- * in the engine (Rust); this primitive only maps rows to pixels via the price series.
+ * in the engine (Rust); this primitive only maps rows to pixels via the price pane.
  */
-export class ProfileLayer extends PluginBase {
+export class ProfileLayer implements Primitive {
   private data: ProfileData | null = null;
   private colors: ProfileColors;
-  private readonly views: IPrimitivePaneView[];
+  private chart: ChartApi | null = null;
+  private pane: PaneApi | null = null;
 
   constructor(colors: ProfileColors) {
-    super();
     this.colors = colors;
-    const renderer: IPrimitivePaneRenderer = {
-      draw: () => {},
-      drawBackground: (t) => this.draw(t),
-    };
-    this.views = [{ zOrder: (): PrimitivePaneViewZOrder => 'bottom', renderer: () => renderer }];
+  }
+
+  attached(chart: ChartApi, pane: PaneApi): void {
+    this.chart = chart;
+    this.pane = pane;
+  }
+
+  detached(): void {
+    this.chart = null;
+    this.pane = null;
   }
 
   set(data: ProfileData | null, colors?: ProfileColors): void {
     this.data = data;
     if (colors) this.colors = colors;
-    try {
-      this.requestUpdate();
-    } catch {
-      // not attached yet
-    }
+    this.chart?.requestRedraw();
   }
 
-  paneViews(): readonly IPrimitivePaneView[] {
-    return this.views;
-  }
-
-  updateAllViews(): void {}
-
-  private draw(target: CanvasRenderingTarget2D): void {
+  drawBackground(ctx: CanvasRenderingContext2D, width: number): void {
+    const pane = this.pane;
+    if (!pane) return;
     const d = this.data;
     if (!d || d.rows.length === 0 || d.high <= d.low) return;
     const n = d.rows.length;
@@ -70,12 +61,12 @@ export class ProfileLayer extends PluginBase {
     for (let i = 0; i < n; i++) max = Math.max(max, d.rows[i]!);
     if (max <= 0) return;
     const step = (d.high - d.low) / n;
-    target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
-      const right = mediaSize.width;
-      const maxW = mediaSize.width * MAX_WIDTH;
+    {
+      const right = width;
+      const maxW = width * MAX_WIDTH;
       for (let i = 0; i < n; i++) {
-        const top = this.series.priceToCoordinate(d.low + (i + 1) * step);
-        const bottom = this.series.priceToCoordinate(d.low + i * step);
+        const top = pane.priceToY(d.low + (i + 1) * step);
+        const bottom = pane.priceToY(d.low + i * step);
         if (top === null || bottom === null) continue;
         const h = Math.max(1, Math.abs(bottom - top) - 1);
         const w = (d.rows[i]! / max) * maxW;
@@ -87,7 +78,7 @@ export class ProfileLayer extends PluginBase {
               : this.colors.outside;
         ctx.fillRect(right - w, Math.min(top, bottom), w, h);
       }
-      const pocY = this.series.priceToCoordinate(d.low + (d.poc + 0.5) * step);
+      const pocY = pane.priceToY(d.low + (d.poc + 0.5) * step);
       if (pocY !== null) {
         ctx.strokeStyle = this.colors.poc;
         ctx.lineWidth = 1;
@@ -98,6 +89,6 @@ export class ProfileLayer extends PluginBase {
         ctx.stroke();
         ctx.setLineDash([]);
       }
-    });
+    }
   }
 }

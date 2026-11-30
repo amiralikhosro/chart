@@ -33,6 +33,13 @@ module_name_repetitions = "allow"
 must_use_candidate = "allow"
 cast_precision_loss = "allow"
 
+# `cargo run` (pnpm ingest/gateway/alerts/broker) uses the dev profile: optimize the
+# dependencies (serde_json, tokio, redis, sqlx, TLS, WebSocket) so a local stack doesn't
+# burn whole cores in unoptimized library code, while our own crates stay quick to
+# rebuild and debuggable.
+[profile.dev.package."*"]
+opt-level = 2
+
 [profile.release]
 lto = true
 codegen-units = 1

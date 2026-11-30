@@ -25,7 +25,7 @@ const subscriber = new Redis(env.REDIS_URL, { maxRetriesPerRequest: null });
 const redis = new Redis(env.REDIS_URL, { lazyConnect: true, maxRetriesPerRequest: 1 });
 
 const app = await buildApp({
-  webOrigin: env.WEB_ORIGIN,
+  webOrigin: env.webOrigins,
   logger: true,
   auth,
   market: createMarketRepo(sql),

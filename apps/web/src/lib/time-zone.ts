@@ -1,4 +1,4 @@
-import { intervalSeconds, type Interval } from '@repo/types';
+import { intervalMonths, intervalSeconds, type Interval } from '@repo/types';
 
 /** Zones offered for the chart clock and time axis ('local' = the browser's own). */
 export const TIME_ZONES: { id: string; label: string }[] = [
@@ -39,19 +39,24 @@ export function utcOffsetLabel(zone: string, at = new Date()): string {
 export function intervalKind(
   interval: Interval,
 ): 'minutes' | 'hours' | 'days' | 'weeks' | 'months' {
-  if (interval.endsWith('m')) return 'minutes';
+  // 1s shares the minutes drawing-visibility bucket (no separate 'seconds' kind yet).
+  if (interval === '1s' || interval.endsWith('m')) return 'minutes';
   if (interval.endsWith('h')) return 'hours';
-  if (interval === '1D') return 'days';
+  if (interval.endsWith('D')) return 'days';
   if (interval === '1W') return 'weeks';
   return 'months';
 }
 
-/** When a bar that opened at `barTime` closes (UNIX s): months are calendar months (UTC). */
+/**
+ * When a bar that opened at `barTime` closes (UNIX s): months are calendar months (UTC),
+ * 1M/3M/6M/12M alike (a bar opens on the first day of its month group).
+ */
 export function barCloseTime(interval: Interval): (barTime: number) => number {
   const step = intervalSeconds(interval);
   if (step !== null) return (t) => t + step;
+  const months = intervalMonths(interval) ?? 1;
   return (t) => {
     const d = new Date(t * 1000);
-    return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1) / 1000;
+    return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + months, 1) / 1000;
   };
 }

@@ -6,11 +6,8 @@ import { useShallow } from 'zustand/react/shallow';
 import { Button } from '@repo/ui';
 import type { Interval } from '@repo/types';
 import { exchangeOf, symbolOf } from '@/lib/format';
-import { DrawingSettings } from './drawing-settings';
-import { SeriesSettings } from './series-settings';
 import { SHORTCUTS } from '@/lib/shortcuts';
 import { useDocumentTitle } from '@/lib/use-document-title';
-import { ShortcutsDialog } from './shortcuts-dialog';
 import { cloneDrawing, copyDrawing, pasteDrawing, stepDrawingHistory } from '@/lib/drawing-actions';
 import { ChartContextMenu } from './chart-context-menu';
 import { ProviderSwitcher } from './provider-switcher';
@@ -18,19 +15,19 @@ import { useWorkspace } from '@/lib/store';
 import { useLayoutSync } from '@/lib/use-layout-sync';
 import { layoutSync } from '@/lib/layout-sync';
 import { useScriptEditor } from '@/lib/script-editor-state';
-import { ScriptEditor } from './script-editor';
 import { useAlertStream } from '@/lib/use-alerts';
 import { usePaperStream } from '@/lib/use-paper';
-import { AlertDialog } from './alert-dialog';
 import { SidePanel } from './side-panel';
 import { Toasts } from './toasts';
 import { AccountMenu } from './account-menu';
+import { IntervalMenu } from './interval-menu';
 import { ChartTypeMenu } from './chart-type-menu';
 import { ScaleMenu } from './scale-menu';
 import { SnapshotButton } from './snapshot-button';
 import { DrawingToolbar } from './drawing-toolbar';
 import { LayoutGridMenu } from './layout-grid-menu';
 import { LayoutMenu } from './layout-menu';
+import { SecondTimeframeMenu } from './second-timeframe-menu';
 import { IndicatorsMenu } from './indicators-menu';
 import { StatusBar } from './status-bar';
 import { SiteNav } from './site-nav';
@@ -39,8 +36,34 @@ import { ToolIcon } from './tool-icons';
 
 // Canvas charts are browser-only.
 const ChartView = dynamic(() => import('./chart-view').then((m) => m.ChartView), { ssr: false });
+// Panels and dialogs that render only once opened load on demand: the script editor
+// alone brings CodeMirror, which no chart-only visit needs.
+const ScriptEditor = dynamic(() => import('./script-editor').then((m) => m.ScriptEditor), {
+  ssr: false,
+});
+const DrawingSettings = dynamic(
+  () => import('./drawing-settings').then((m) => m.DrawingSettings),
+  { ssr: false },
+);
+const SeriesSettings = dynamic(() => import('./series-settings').then((m) => m.SeriesSettings), {
+  ssr: false,
+});
+const ShortcutsDialog = dynamic(
+  () => import('./shortcuts-dialog').then((m) => m.ShortcutsDialog),
+  { ssr: false },
+);
+const AlertDialog = dynamic(() => import('./alert-dialog').then((m) => m.AlertDialog), {
+  ssr: false,
+});
 
-const INTERVALS: Interval[] = ['1m', '5m', '15m', '1h', '2h', '4h', '1D', '1W', '1M'];
+// Quick buttons; the full set (2m…12M) is in IntervalMenu.
+const INTERVALS: Interval[] = ['1s', '1m', '5m', '15m', '30m', '1h', '2h', '4h', '1D', '1W', '1M'];
+
+/** Tab title with the live price: a leaf, so price ticks don't re-render the workspace. */
+function DocumentTitle({ ticker }: { ticker: string }) {
+  useDocumentTitle(ticker);
+  return null;
+}
 
 export function Workspace() {
   // Selectors: re-render on these fields only, not on every drag/tick in the store.
@@ -121,6 +144,11 @@ export function Workspace() {
         chart.resetView();
         return;
       }
+      if (e.key === 'Enter' && s.activeTool) {
+        // Ends an open-ended drawing in progress (path); a no-op for every other tool.
+        chart.finishDrawing();
+        return;
+      }
       if (e.key === 'Escape') {
         chart.cancelDrawing();
         s.setActiveTool(null);
@@ -133,7 +161,6 @@ export function Workspace() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
-  useDocumentTitle(ticker);
   useLayoutSync();
   useAlertStream();
   usePaperStream();
@@ -148,17 +175,18 @@ export function Workspace() {
 
   return (
     <div className="grid h-dvh grid-cols-[minmax(0,1fr)] grid-rows-[auto_1fr_auto]">
+      <DocumentTitle ticker={ticker} />
       {/* Phones: one row that scrolls sideways instead of wrapping over the chart. */}
-      <header className="flex min-w-0 flex-nowrap items-center gap-1 overflow-x-auto border-b border-border bg-surface px-2 py-1 md:flex-wrap md:overflow-visible">
+      <header className="flex min-w-0 flex-nowrap items-center gap-1 overflow-x-auto border-b border-border bg-surface px-2 py-1.5 md:flex-wrap md:overflow-visible">
         <SiteNav className="mr-1 border-r border-border pr-2" />
         <button
           type="button"
           onClick={() => setSearchOpen(true)}
-          className="flex min-w-[6rem] min-[1900px]:min-w-[9.5rem] items-center justify-between gap-2 rounded-md px-2 py-1 font-mono text-sm font-semibold hover:bg-surface-raised"
+          className="flex min-w-[6rem] xl:min-w-[9.5rem] items-center justify-between gap-2 rounded-md px-2.5 py-1.5 font-mono text-sm font-semibold tabular-nums transition-colors duration-[var(--duration-ui)] ease-[var(--ease-out)] hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent active:scale-[0.98]"
           aria-label={`Symbol ${symbolOf(ticker)} on ${exchangeOf(ticker)}, change symbol`}
         >
           {symbolOf(ticker)}
-          <kbd className="hidden rounded border border-border px-1 font-sans text-[10px] font-normal text-fg-muted min-[1900px]:inline">
+          <kbd className="hidden rounded border border-border px-1 font-sans text-2xs font-normal text-fg-muted xl:inline">
             ⌘K
           </kbd>
         </button>
@@ -170,12 +198,15 @@ export function Workspace() {
               variant="ghost"
               aria-pressed={i === interval}
               // Compact: the whole toolbar fits one row on a laptop screen.
-              className={`px-1! ${i === interval ? 'bg-surface-raised text-fg' : ''}`}
+              className={`px-2! font-mono tabular-nums ${
+                i === interval ? 'bg-surface-raised text-fg ring-1 ring-inset ring-border' : ''
+              }`}
               onClick={() => setInterval(i)}
             >
               {i}
             </Button>
           ))}
+          <IntervalMenu quick={INTERVALS} />
         </div>
         <span className="mx-2 h-5 w-px bg-border" aria-hidden />
         <ChartTypeMenu />
@@ -183,6 +214,7 @@ export function Workspace() {
         <span className="mx-2 h-5 w-px bg-border" aria-hidden />
         <IndicatorsMenu />
         <LayoutGridMenu />
+        <SecondTimeframeMenu />
         <Button
           variant="ghost"
           className="px-2!"
@@ -191,7 +223,7 @@ export function Workspace() {
           title="Compare"
         >
           <ToolIcon tool="compare" />
-          <span className="hidden min-[1900px]:inline">Compare</span>
+          <span className="hidden xl:inline">Compare</span>
         </Button>
         <Button
           variant="ghost"
@@ -205,7 +237,7 @@ export function Workspace() {
           title="Replay"
         >
           <ToolIcon tool="replay" />
-          <span className="hidden min-[1900px]:inline">Replay</span>
+          <span className="hidden xl:inline">Replay</span>
         </Button>
         <Button
           variant="ghost"
@@ -220,7 +252,7 @@ export function Workspace() {
           title="Script"
         >
           <ToolIcon tool="script" />
-          <span className="hidden min-[1900px]:inline">Script</span>
+          <span className="hidden xl:inline">Script</span>
         </Button>
         <Button
           variant="ghost"
@@ -235,7 +267,7 @@ export function Workspace() {
           title="Trade"
         >
           <ToolIcon tool="trade" />
-          <span className="hidden min-[1900px]:inline">Trade</span>
+          <span className="hidden xl:inline">Trade</span>
         </Button>
         <Button
           variant="ghost"
@@ -245,7 +277,7 @@ export function Workspace() {
           title="Create alert"
         >
           <ToolIcon tool="bell" />
-          <span className="hidden min-[1900px]:inline">Alert</span>
+          <span className="hidden xl:inline">Alert</span>
         </Button>
         <div className="ml-auto flex items-center gap-1">
           <SnapshotButton />
@@ -274,7 +306,7 @@ export function Workspace() {
           </Button>
         </div>
       </header>
-      <div className="relative grid min-h-0 grid-cols-[auto_1fr] md:grid-cols-[auto_1fr_17rem]">
+      <div className="relative grid min-h-0 grid-cols-[auto_1fr] md:grid-cols-[auto_1fr_19rem]">
         <DrawingToolbar />
         <main
           className={`grid min-h-0 min-w-0 ${editorOpen ? 'grid-rows-[1fr_minmax(14rem,38%)]' : 'grid-rows-1'}`}
@@ -289,7 +321,7 @@ export function Workspace() {
           id="side-panel"
           className={`min-h-0 flex-col ${
             panelOpen
-              ? 'absolute inset-y-0 right-0 z-30 flex w-[min(20rem,90vw)] shadow-2xl md:static md:w-auto md:shadow-none'
+              ? 'absolute inset-y-0 right-0 z-30 flex w-[min(20rem,90vw)] shadow-menu md:static md:w-auto md:shadow-none'
               : 'hidden md:flex'
           }`}
         >

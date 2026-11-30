@@ -7,12 +7,13 @@ export const DrawingRecord = z.object({
   tool: z.string().max(32),
   points: z
     .array(z.object({ time: z.number().finite(), price: z.number().finite() }))
-    // Brush strokes carry up to 400 samples; every other tool at most 7 points.
+    // Brush strokes carry up to 400 samples; paths 50; every other tool at most 7 points.
     .max(400),
   style: z.object({
     color: z.string().max(32),
     width: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]),
     dash: z.enum(['solid', 'dashed', 'dotted']),
+    opacity: z.number().min(0).max(1).optional(),
   }),
   text: z.string().max(500).optional(),
   /** Name and group in the Objects list. */
@@ -26,22 +27,37 @@ export const DrawingRecord = z.object({
       extendLeft: z.boolean().optional(),
       extendRight: z.boolean().optional(),
       showLabels: z.boolean().optional(),
+      showPrices: z.boolean().optional(),
+      showAxisPrices: z.boolean().optional(),
+      showFill: z.boolean().optional(),
       fontSize: z.number().min(8).max(48).optional(),
       textColor: z.string().max(32).optional(),
+      textOpacity: z.number().min(0).max(1).optional(),
       levels: z
         .array(
           z.object({
             value: z.number().finite().min(-100).max(100),
             enabled: z.boolean(),
             color: z.string().max(32).optional(),
+            fill: z.boolean().optional(),
           }),
         )
         .max(24)
         .optional(),
       logLevels: z.boolean().optional(),
+      fibReverse: z.boolean().optional(),
+      showTrendLine: z.boolean().optional(),
+      levelsAsPercent: z.boolean().optional(),
+      accountSize: z.number().finite().positive().max(1e12).optional(),
+      riskPercent: z.number().finite().positive().max(100).optional(),
+      quantity: z.number().finite().positive().max(1e12).optional(),
       profileRows: z.number().int().min(4).max(200).optional(),
       valueArea: z.number().min(10).max(100).optional(),
       profileWidth: z.number().min(5).max(100).optional(),
+      profileSide: z.enum(['left', 'right']).optional(),
+      showPoc: z.boolean().optional(),
+      showValueArea: z.boolean().optional(),
+      pocColor: z.string().max(32).optional(),
       textAlign: z.enum(['left', 'center', 'right']).optional(),
       textVAlign: z.enum(['top', 'middle', 'bottom']).optional(),
       visibleOn: z
@@ -65,6 +81,8 @@ export const StudyRecord = z.object({
     .string()
     .max(64 * 1024)
     .optional(),
+  /** Kept in the legend but not drawn on the chart. */
+  hidden: z.boolean().optional(),
 });
 
 const SeriesKind = z.enum([
@@ -130,6 +148,16 @@ export const WatchlistRecord = z.object({
 });
 export type WatchlistRecord = z.infer<typeof WatchlistRecord>;
 
+/**
+ * Second timeframe: `chart` shows the primary's symbol on another interval. Charts of the
+ * pair share a symbol; the interval is free on each.
+ */
+export const SecondaryPair = z.object({
+  chart: z.string().max(32),
+  primary: z.string().max(32),
+});
+export type SecondaryPair = z.infer<typeof SecondaryPair>;
+
 /** v2: several charts. The part of a workspace saved to an account (theme stays per device). */
 const LayoutStateV2 = z.object({
   version: z.literal(2),
@@ -137,6 +165,8 @@ const LayoutStateV2 = z.object({
   activeChart: z.string().max(32),
   grid: Grid,
   sync: SyncOptions,
+  /** The pinned second-timeframe chart, if any (layouts saved before it: none). */
+  secondary: SecondaryPair.nullable().default(null),
   /** Symbols of the active watchlist (kept for older clients). */
   watchlist: z.array(z.string().max(64)).max(500),
   /** Every watchlist; empty in layouts saved before lists existed. */
@@ -187,6 +217,7 @@ export const LayoutState = z.union([
     activeChart: 'c1',
     grid: '1',
     sync: DEFAULT_SYNC,
+    secondary: null,
     watchlist: v1.watchlist,
     watchlists: [],
     activeWatchlist: '',

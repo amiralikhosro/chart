@@ -14,6 +14,8 @@ import { useScriptEditor } from '@/lib/script-editor-state';
 import { useScriptResults } from '@/lib/script-results';
 import { inputValues, scriptLabel, type ScriptMeta } from '@/lib/scripts';
 import { useWorkspace, type StudyInstance } from '@/lib/store';
+import { ToolIcon } from './tool-icons';
+import { UiIcon } from './ui-icons';
 
 /** Active indicator instances under the legend: open settings, edit scripts, remove. */
 export function StudyChips({
@@ -25,6 +27,7 @@ export function StudyChips({
 }) {
   // Chips act on the active chart: pressing inside a chart activates it first.
   const removeStudy = useWorkspace((s) => s.removeStudy);
+  const setStudyHidden = useWorkspace((s) => s.setStudyHidden);
   const results = useScriptResults((s) => s.byUid);
   const [editing, setEditing] = useState<string | null>(null);
   if (studies.length === 0) return null;
@@ -56,20 +59,30 @@ export function StudyChips({
           <li
             key={inst.uid}
             title={error ? `Line ${error.line}: ${error.message}` : undefined}
-            className={`relative flex items-center gap-1 rounded border bg-surface/80 px-1.5 py-0.5 ${
+            className={`relative flex items-center gap-1 rounded-md border bg-surface/80 px-1.5 py-1 text-sm ${
               error
                 ? 'border-down text-down'
                 : dim
                   ? 'border-border text-fg-muted/50 line-through'
                   : 'border-border text-fg-muted'
-            }`}
+            } ${inst.hidden ? 'opacity-60' : ''}`}
           >
+            <button
+              type="button"
+              aria-label={`${inst.hidden ? 'Show' : 'Hide'} ${full}`}
+              aria-pressed={!!inst.hidden}
+              title={inst.hidden ? 'Show on chart' : 'Hide from chart'}
+              onClick={() => setStudyHidden(inst.uid, !inst.hidden)}
+              className="grid size-8 place-items-center rounded-md hover:text-fg focus-visible:outline-2 focus-visible:outline-accent [&_svg]:size-4"
+            >
+              <ToolIcon tool={inst.hidden ? 'eye-off' : 'eye'} />
+            </button>
             <button
               type="button"
               disabled={!hasSettings}
               aria-label={`Settings for ${full}`}
               onClick={() => setEditing(editing === inst.uid ? null : inst.uid)}
-              className="hover:text-fg disabled:cursor-default disabled:hover:text-inherit"
+              className="h-8 rounded-md px-1 hover:text-fg disabled:cursor-default disabled:hover:text-inherit"
             >
               {error ? `${short} — error` : short}
             </button>
@@ -85,7 +98,7 @@ export function StudyChips({
                     attachedUid: inst.uid,
                   })
                 }
-                className="text-fg-muted hover:text-fg"
+                className="grid h-8 place-items-center rounded-md px-1.5 text-fg-muted hover:text-fg"
               >
                 {'</>'}
               </button>
@@ -94,9 +107,9 @@ export function StudyChips({
               type="button"
               aria-label={`Remove ${full}`}
               onClick={() => removeStudy(inst.uid)}
-              className="text-fg-muted hover:text-down"
+              className="grid size-8 place-items-center rounded-md text-fg-muted hover:text-down"
             >
-              ×
+              <UiIcon name="close" size={14} />
             </button>
             {editing === inst.uid &&
               (isScript ? (
@@ -163,7 +176,7 @@ function ParamsForm({
       ref={formRef}
       role="dialog"
       aria-label={`${title} settings`}
-      className="fixed left-1/2 top-24 z-50 w-72 max-w-[92vw] -translate-x-1/2 rounded-lg border border-border bg-surface p-3 text-sm text-fg shadow-2xl"
+      className="fixed left-1/2 top-24 z-50 w-72 max-w-[92vw] -translate-x-1/2 rounded-lg border border-border bg-surface p-3 text-sm text-fg shadow-menu"
       onSubmit={(e) => {
         e.preventDefault();
         updateStudyParams(
@@ -186,7 +199,7 @@ function ParamsForm({
             step={p.step ?? 1}
             value={draft[p.key] ?? p.default}
             onChange={(e) => setDraft((d) => ({ ...d, [p.key]: e.target.valueAsNumber }))}
-            className="h-7 w-20 rounded border border-border bg-bg px-2 text-right font-mono outline-none focus:border-accent"
+            className="h-8 w-20 rounded border border-border bg-bg px-2 text-right font-mono outline-none focus:border-accent"
           />
         </label>
       ))}

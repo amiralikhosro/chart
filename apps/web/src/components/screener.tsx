@@ -20,6 +20,7 @@ import {
   type ScreenerColumn,
   useScreenerPrefs,
 } from '@/lib/screener-prefs';
+import { UiIcon } from './ui-icons';
 
 const PAGE = 100;
 
@@ -47,11 +48,11 @@ const ALL_COLUMNS: Column[] = [
         {r.base}
         <span className="font-normal text-fg-muted">/USDT</span>
         {r.market === 'perp' && (
-          <span className="ml-1.5 rounded bg-accent/15 px-1 font-sans text-[10px] font-medium text-accent">
+          <span className="ml-1.5 rounded bg-accent/15 px-1 font-sans text-2xs font-medium text-accent">
             PERP
           </span>
         )}
-        <span className="ml-1.5 rounded bg-surface-raised px-1 font-sans text-[10px] font-normal text-fg-muted">
+        <span className="ml-1.5 rounded bg-surface-raised px-1 font-sans text-2xs font-normal text-fg-muted">
           {r.exchange}
         </span>
       </Link>
@@ -293,7 +294,7 @@ export function Screener() {
               type="button"
               aria-pressed={i === activePreset}
               onClick={() => set({ minChange: undefined, maxChange: undefined, ...p.params })}
-              className={`h-7 rounded-md border px-2.5 text-sm ${
+              className={`h-8 rounded-md border px-2.5 text-sm ${
                 i === activePreset
                   ? 'border-accent bg-accent/15 text-fg'
                   : 'border-border text-fg-muted hover:bg-surface-raised hover:text-fg'
@@ -320,13 +321,13 @@ export function Screener() {
               if (e.target.value === '') set({ q: '' });
             }}
             onBlur={() => query.trim() !== params.q && set({ q: query.trim() })}
-            className="h-7 w-40 rounded-md border border-border bg-bg px-2 text-sm outline-none focus:border-accent"
+            className="h-8 w-40 rounded-md border border-border bg-bg px-2 text-sm outline-none focus:border-accent"
           />
           <select
             aria-label="Exchange"
             value={params.exchange ?? ''}
             onChange={(e) => set({ exchange: e.target.value || undefined })}
-            className="h-7 rounded-md border border-border bg-bg px-1 text-sm"
+            className="h-8 rounded-md border border-border bg-bg px-1 text-sm"
           >
             <option value="">All exchanges</option>
             {exchanges.data?.map((x) => (
@@ -341,7 +342,7 @@ export function Screener() {
             onChange={(e) =>
               set({ market: (e.target.value || undefined) as ScreenerQuery['market'] })
             }
-            className="h-7 rounded-md border border-border bg-bg px-1 text-sm"
+            className="h-8 rounded-md border border-border bg-bg px-1 text-sm"
           >
             <option value="">Spot + perpetuals</option>
             <option value="spot">Spot</option>
@@ -353,7 +354,7 @@ export function Screener() {
             onChange={(e) =>
               set({ minRelVolume: e.target.value ? Number(e.target.value) : undefined })
             }
-            className="h-7 rounded-md border border-border bg-bg px-1 text-sm"
+            className="h-8 rounded-md border border-border bg-bg px-1 text-sm"
           >
             {REL_VOLUME_FLOORS.map((v) => (
               <option key={v.label} value={v.value ?? ''}>
@@ -367,7 +368,7 @@ export function Screener() {
             onChange={(e) =>
               set({ minVolume: e.target.value ? Number(e.target.value) : undefined })
             }
-            className="h-7 rounded-md border border-border bg-bg px-1 text-sm"
+            className="h-8 rounded-md border border-border bg-bg px-1 text-sm"
           >
             {VOLUME_FLOORS.map((v) => (
               <option key={v.label} value={v.value ?? ''}>
@@ -412,8 +413,14 @@ export function Screener() {
                         className={`inline-flex items-center gap-1 hover:text-fg ${sorted ? 'text-fg' : ''}`}
                       >
                         {c.label}
-                        <span aria-hidden className="w-2">
-                          {sorted ? (params.dir === 'asc' ? '▲' : '▼') : ''}
+                        <span aria-hidden className="w-3">
+                          {sorted && (
+                            <UiIcon
+                              name="chevron-down"
+                              size={12}
+                              className={params.dir === 'asc' ? 'rotate-180' : ''}
+                            />
+                          )}
                         </span>
                       </button>
                     ) : (
@@ -470,7 +477,7 @@ export function Screener() {
             type="button"
             disabled={page === 0}
             onClick={() => set({ offset: (page - 1) * PAGE }, false)}
-            className="h-7 rounded-md border border-border px-2.5 hover:bg-surface-raised disabled:opacity-40"
+            className="h-8 rounded-md border border-border px-2.5 hover:bg-surface-raised disabled:opacity-40"
           >
             Previous
           </button>
@@ -478,7 +485,7 @@ export function Screener() {
             type="button"
             disabled={params.offset + PAGE >= total}
             onClick={() => set({ offset: (page + 1) * PAGE }, false)}
-            className="h-7 rounded-md border border-border px-2.5 hover:bg-surface-raised disabled:opacity-40"
+            className="h-8 rounded-md border border-border px-2.5 hover:bg-surface-raised disabled:opacity-40"
           >
             Next
           </button>
@@ -497,7 +504,7 @@ function ScreenTools({ onLoad }: { onLoad: (query: string) => void }) {
   const menu =
     'absolute right-0 z-20 mt-1 rounded-md border border-border bg-surface p-2 text-sm shadow-lg';
   const trigger =
-    'flex h-7 cursor-pointer list-none items-center rounded-md border border-border px-2.5 text-sm text-fg-muted hover:bg-surface-raised hover:text-fg';
+    'flex h-8 cursor-pointer list-none items-center rounded-md border border-border px-2.5 text-sm text-fg-muted hover:bg-surface-raised hover:text-fg';
   const close = (el: HTMLElement) => el.closest('details')?.removeAttribute('open');
 
   return (
@@ -551,9 +558,9 @@ function ScreenTools({ onLoad }: { onLoad: (query: string) => void }) {
                   type="button"
                   aria-label={`Delete screen ${s.name}`}
                   onClick={() => deleteScreen(s.name)}
-                  className="px-1.5 text-fg-muted hover:text-down"
+                  className="grid size-7 place-items-center rounded text-fg-muted hover:text-down"
                 >
-                  ×
+                  <UiIcon name="close" size={14} />
                 </button>
               </li>
             ))}
@@ -579,11 +586,11 @@ function ScreenTools({ onLoad }: { onLoad: (query: string) => void }) {
               value={name}
               maxLength={40}
               onChange={(e) => setName(e.target.value)}
-              className="h-7 min-w-0 flex-1 rounded-md border border-border bg-bg px-2 outline-none focus:border-accent"
+              className="h-8 min-w-0 flex-1 rounded-md border border-border bg-bg px-2 outline-none focus:border-accent"
             />
             <button
               type="submit"
-              className="h-7 rounded-md border border-border px-2 hover:bg-surface-raised"
+              className="h-8 rounded-md border border-border px-2 hover:bg-surface-raised"
             >
               Save
             </button>

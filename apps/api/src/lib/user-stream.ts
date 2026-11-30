@@ -41,7 +41,7 @@ const open = new Map<string, number>();
 export function serveUserEvents(
   req: FastifyRequest,
   reply: FastifyReply,
-  opts: { stream: UserStream; userId: string; event: string; webOrigin: string },
+  opts: { stream: UserStream; userId: string; event: string; webOrigin: string | string[] },
 ) {
   const key = `${opts.event}:${opts.userId}`;
   const n = open.get(key) ?? 0;
@@ -51,13 +51,17 @@ export function serveUserEvents(
       .header('retry-after', '30')
       .send({ error: 'too_many_streams', message: 'Too many open event streams' });
   }
+  const allowed = Array.isArray(opts.webOrigin) ? opts.webOrigin : [opts.webOrigin];
+  const reqOrigin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
+  const allowOrigin =
+    reqOrigin && allowed.includes(reqOrigin) ? reqOrigin : (allowed[0] ?? '');
   open.set(key, n + 1);
   reply.hijack();
   reply.raw.writeHead(200, {
     'content-type': 'text/event-stream; charset=utf-8',
     'cache-control': 'no-store',
     connection: 'keep-alive',
-    'access-control-allow-origin': opts.webOrigin,
+    'access-control-allow-origin': allowOrigin,
     'access-control-allow-credentials': 'true',
     'x-accel-buffering': 'no',
   });

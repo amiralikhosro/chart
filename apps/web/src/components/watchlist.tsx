@@ -1,77 +1,106 @@
 'use client';
 
-import { useState } from 'react';
+import { memo, useState } from 'react';
+import type { Quote } from '@repo/types';
 import { fetchQuotes } from '@/lib/api';
 import { autoPrecision, exchangeOf, formatPct, formatPrice, symbolOf } from '@/lib/format';
+import { useShallow } from 'zustand/react/shallow';
 import { useWorkspace } from '@/lib/store';
 import { useToasts } from '@/lib/toasts';
 import { useLiveQuotes } from '@/lib/use-quotes';
+import { UiIcon } from './ui-icons';
 
 export function Watchlist() {
-  const { watchlist, ticker, setTicker, removeFromWatchlist, setSearchOpen } = useWorkspace();
+  const { watchlist, ticker, setTicker, removeFromWatchlist, setSearchOpen } = useWorkspace(
+    useShallow((s) => ({ watchlist: s.watchlist, ticker: s.ticker, setTicker: s.setTicker, removeFromWatchlist: s.removeFromWatchlist, setSearchOpen: s.setSearchOpen })),
+  );
   const quote = useLiveQuotes(watchlist);
 
   return (
     <section className="flex min-h-0 flex-1 flex-col" aria-label="Watchlist">
-      <div className="flex items-center gap-1 px-3 py-1">
+      <div className="flex items-center gap-1 px-3 py-1.5">
         <WatchlistPicker />
         <button
           type="button"
           onClick={() => setSearchOpen(true, 'watchlist')}
-          className="ml-auto rounded px-1.5 text-fg-muted hover:bg-surface-raised hover:text-fg"
+          className="ml-auto grid size-8 place-items-center rounded text-fg-muted hover:bg-surface-raised hover:text-fg"
           aria-label="Add symbol"
+          title="Add symbol"
         >
-          +
+          <UiIcon name="plus" />
         </button>
       </div>
-      <div className="grid grid-cols-[1fr_auto_auto] px-3 pb-1 text-[11px] text-fg-muted">
+      <div className="grid grid-cols-[1fr_auto_auto] px-3 pb-1 text-2xs text-fg-muted">
         <span>Symbol</span>
         <span className="w-24 text-right">Last</span>
         <span className="w-16 text-right">Chg%</span>
       </div>
       <ul className="min-h-0 flex-1 overflow-y-auto">
-        {watchlist.map((t) => {
-          const q = quote(t);
-          const tone = !q ? 'text-fg-muted' : q.changePct >= 0 ? 'text-up' : 'text-down';
-          return (
-            <li key={t} className="group relative">
-              <button
-                type="button"
-                onClick={() => setTicker(t)}
-                aria-current={t === ticker}
-                className={`grid w-full grid-cols-[1fr_auto_auto] items-center px-3 py-1.5 text-left text-sm hover:bg-surface-raised ${
-                  t === ticker ? 'bg-surface-raised' : ''
-                }`}
-              >
-                <span className="flex min-w-0 flex-col leading-tight">
-                  <span className="truncate font-medium">{symbolOf(t).replace(/\.P$/, '')}</span>
-                  <span className="truncate text-[10px] text-fg-muted">
-                    {exchangeOf(t)}
-                    {t.endsWith('.P') && <span className="ml-1 text-accent">PERP</span>}
-                  </span>
-                </span>
-                <span className="w-24 text-right font-mono tabular-nums" data-testid={`last-${t}`}>
-                  {q ? formatPrice(q.price, autoPrecision(q.price)) : '—'}
-                </span>
-                <span className={`w-16 text-right font-mono tabular-nums ${tone}`}>
-                  {q ? formatPct(q.changePct) : '—'}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => removeFromWatchlist(t)}
-                aria-label={`Remove ${symbolOf(t)} on ${exchangeOf(t)}`}
-                className="absolute right-1 top-1/2 -translate-y-1/2 rounded bg-surface-raised px-1.5 text-fg-muted opacity-0 hover:text-down focus-visible:opacity-100 group-hover:opacity-100"
-              >
-                ×
-              </button>
-            </li>
-          );
-        })}
+        {watchlist.map((t) => (
+          <WatchlistRow
+            key={t}
+            ticker={t}
+            quote={quote(t)}
+            active={t === ticker}
+            onPick={setTicker}
+            onRemove={removeFromWatchlist}
+          />
+        ))}
       </ul>
     </section>
   );
 }
+
+/** One row; memoized so a quote flush only re-renders the rows whose quote changed. */
+const WatchlistRow = memo(function WatchlistRow({
+  ticker: t,
+  quote: q,
+  active,
+  onPick,
+  onRemove,
+}: {
+  ticker: string;
+  quote: Quote | undefined;
+  active: boolean;
+  onPick: (ticker: string) => void;
+  onRemove: (ticker: string) => void;
+}) {
+  const tone = !q ? 'text-fg-muted' : q.changePct >= 0 ? 'text-up' : 'text-down';
+  return (
+    <li className="group relative">
+      <button
+        type="button"
+        onClick={() => onPick(t)}
+        aria-current={active}
+        className={`grid w-full grid-cols-[1fr_auto_auto] items-center px-3 py-2 text-left text-sm hover:bg-surface-raised ${
+          active ? 'bg-surface-raised' : ''
+        }`}
+      >
+        <span className="flex min-w-0 flex-col leading-tight">
+          <span className="truncate font-medium">{symbolOf(t).replace(/\.P$/, '')}</span>
+          <span className="truncate text-2xs text-fg-muted">
+            {exchangeOf(t)}
+            {t.endsWith('.P') && <span className="ml-1 text-accent">PERP</span>}
+          </span>
+        </span>
+        <span className="w-24 text-right font-mono tabular-nums" data-testid={`last-${t}`}>
+          {q ? formatPrice(q.price, autoPrecision(q.price)) : '—'}
+        </span>
+        <span className={`w-16 text-right font-mono tabular-nums ${tone}`}>
+          {q ? formatPct(q.changePct) : '—'}
+        </span>
+      </button>
+      <button
+        type="button"
+        onClick={() => onRemove(t)}
+        aria-label={`Remove ${symbolOf(t)} on ${exchangeOf(t)}`}
+        className="absolute right-1 top-1/2 grid size-8 -translate-y-1/2 place-items-center rounded bg-surface-raised text-fg-muted opacity-0 hover:text-down focus-visible:opacity-100 group-hover:opacity-100"
+      >
+        <UiIcon name="close" size={14} />
+      </button>
+    </li>
+  );
+});
 
 type Edit = { kind: 'new' | 'rename' | 'import'; value: string } | null;
 
@@ -159,25 +188,25 @@ function WatchlistPicker() {
           value={edit.value}
           onChange={(e) => setEdit({ ...edit, value: e.target.value })}
           onKeyDown={(e) => e.key === 'Escape' && setEdit(null)}
-          className="h-7 min-w-0 flex-1 rounded-md border border-border bg-bg px-2 text-xs outline-none focus:border-accent"
+          className="h-8 min-w-0 flex-1 rounded-md border border-border bg-bg px-2 text-xs outline-none focus:border-accent"
         />
         <button
           type="submit"
-          className="rounded px-1.5 text-xs text-accent hover:bg-surface-raised"
+          className="h-8 rounded px-2 text-xs text-accent hover:bg-surface-raised"
         >
           OK
         </button>
       </form>
     );
   }
-  const small = 'rounded px-1 text-[11px] text-fg-muted hover:bg-surface-raised hover:text-fg';
+  const small = 'grid h-8 min-w-8 place-items-center rounded px-1.5 text-xs text-fg-muted hover:bg-surface-raised hover:text-fg';
   return (
     <div className="flex min-w-0 items-center gap-0.5">
       <select
         aria-label="Watchlist"
         value={active}
         onChange={(e) => ws().selectWatchlist(e.target.value)}
-        className="h-7 min-w-0 max-w-[7.5rem] truncate rounded-md border border-transparent bg-transparent px-1 text-xs font-medium hover:border-border"
+        className="h-8 min-w-0 max-w-[11rem] truncate rounded-md border border-transparent bg-transparent px-1 text-xs font-medium hover:border-border"
       >
         {lists.map((l) => (
           <option key={l.id} value={l.id}>
@@ -201,7 +230,7 @@ function WatchlistPicker() {
         aria-label="Rename watchlist"
         onClick={() => setEdit({ kind: 'rename', value: current?.name ?? '' })}
       >
-        ✎
+        <UiIcon name="edit" />
       </button>
       <button
         type="button"
@@ -210,7 +239,7 @@ function WatchlistPicker() {
         aria-label="Import symbols"
         onClick={() => setEdit({ kind: 'import', value: '' })}
       >
-        ⇣
+        <UiIcon name="import" />
       </button>
       <button
         type="button"
@@ -219,7 +248,7 @@ function WatchlistPicker() {
         aria-label="Export symbols"
         onClick={() => void exportList()}
       >
-        ⇡
+        <UiIcon name="export" />
       </button>
       {lists.length > 1 && (
         <button
@@ -229,7 +258,7 @@ function WatchlistPicker() {
           aria-label="Delete watchlist"
           onClick={() => current && ws().deleteWatchlist(current.id)}
         >
-          ✕
+          <UiIcon name="close" />
         </button>
       )}
     </div>

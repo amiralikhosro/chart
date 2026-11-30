@@ -31,6 +31,27 @@ const app = (market: MarketRepo) =>
   buildApp({ webOrigin: 'http://localhost:3000', probes: { db: ok, redis: ok }, market });
 
 describe('market routes', () => {
+  it('compresses large responses for clients that accept it', async () => {
+    const bars = Array.from({ length: 500 }, (_, i) => ({
+      time: 1_700_000_000 + i * 3600,
+      open: 100 + i,
+      high: 101 + i,
+      low: 99 + i,
+      close: 100.5 + i,
+      volume: 12.5,
+    }));
+    const market = repo({
+      bars: vi.fn(async (q) => ({ ticker: q.ticker, interval: q.interval, bars, noMoreData: false })),
+    });
+    const url = '/v1/bars?ticker=BINANCE:BTCUSDT&interval=1h';
+    const a = await app(market);
+    const br = await a.inject({ url, headers: { 'accept-encoding': 'br, gzip' } });
+    expect(br.headers['content-encoding']).toBe('br');
+    const plain = await a.inject({ url });
+    expect(plain.headers['content-encoding']).toBeUndefined();
+    expect(br.rawPayload.length).toBeLessThan(plain.rawPayload.length / 3);
+  });
+
   it('validates and defaults bar queries', async () => {
     const market = repo();
     const res = await (await app(market)).inject('/v1/bars?ticker=BINANCE:BTCUSDT&interval=1h');

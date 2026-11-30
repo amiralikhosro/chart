@@ -10,7 +10,8 @@ const Env = z.object({
   API_PORT: z.coerce.number().int().default(4000),
   DATABASE_URL: z.url(),
   REDIS_URL: z.url(),
-  WEB_ORIGIN: z.url(),
+  /** Comma-separated browser origins (localhost + LAN). First is the primary. */
+  WEB_ORIGIN: z.string().min(1),
   // The .env.example placeholder is public: refuse to sign sessions with it.
   BETTER_AUTH_SECRET: z
     .string()
@@ -25,12 +26,33 @@ const Env = z.object({
     .or(z.literal('').transform(() => undefined)),
 });
 
-export type Env = z.infer<typeof Env>;
+export type Env = z.infer<typeof Env> & {
+  /** Parsed `WEB_ORIGIN` list (primary first). */
+  webOrigins: string[];
+};
+
+function parseOrigins(raw: string): string[] {
+  const origins = raw
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (origins.length === 0) {
+    throw new Error('WEB_ORIGIN must list at least one URL');
+  }
+  for (const origin of origins) {
+    const parsed = z.url().safeParse(origin);
+    if (!parsed.success) {
+      throw new Error(`Invalid WEB_ORIGIN entry "${origin}"`);
+    }
+  }
+  return origins;
+}
 
 export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
   const parsed = Env.safeParse(source);
   if (!parsed.success) {
     throw new Error(`Invalid environment:\n${z.prettifyError(parsed.error)}`);
   }
-  return parsed.data;
+  const webOrigins = parseOrigins(parsed.data.WEB_ORIGIN);
+  return { ...parsed.data, WEB_ORIGIN: webOrigins[0]!, webOrigins };
 }

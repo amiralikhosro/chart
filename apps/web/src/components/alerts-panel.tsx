@@ -67,7 +67,7 @@ export function AlertsPanel({ onCreate }: { onCreate: () => void }) {
                 ) : a.kind === 'script' ? (
                   <>
                     {a.scriptName}{' '}
-                    <span className="rounded bg-surface-raised px-1 font-mono text-[11px]">
+                    <span className="rounded bg-surface-raised px-1 font-mono text-2xs">
                       {a.interval}
                     </span>
                   </>
@@ -79,7 +79,7 @@ export function AlertsPanel({ onCreate }: { onCreate: () => void }) {
                 )}
               </span>
               <span
-                className={`ml-auto rounded px-1.5 text-[11px] ${
+                className={`ml-auto rounded px-1.5 text-2xs ${
                   a.status === 'active'
                     ? 'bg-up/15 text-up'
                     : a.status === 'triggered'

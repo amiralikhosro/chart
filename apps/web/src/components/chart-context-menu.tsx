@@ -57,7 +57,7 @@ export function ChartContextMenu({
         act();
         onClose();
       }}
-      className={`flex w-full items-center justify-between gap-6 px-3 py-1.5 text-left text-sm hover:bg-surface-raised focus:bg-surface-raised focus:outline-none ${
+      className={`flex w-full items-center justify-between gap-6 px-3 py-2 text-left text-sm hover:bg-surface-raised focus:bg-surface-raised focus:outline-none ${
         opts.danger ? 'text-down' : ''
       }`}
     >
@@ -76,7 +76,7 @@ export function ChartContextMenu({
       ref={ref}
       role="menu"
       aria-label={d ? 'Drawing actions' : 'Chart actions'}
-      className="fixed z-50 w-56 rounded-lg border border-border bg-surface py-1 shadow-2xl"
+      className="fixed z-50 w-56 rounded-lg border border-border bg-surface py-1 shadow-menu"
       style={{ left, top }}
     >
       {d && chart

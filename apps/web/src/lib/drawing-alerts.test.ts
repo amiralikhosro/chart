@@ -28,6 +28,23 @@ describe('lineFromDrawing', () => {
     ).toBe('both');
   });
 
+  it("follows the drawing's own extend left/right", () => {
+    const points = pts([100, 10], [200, 20]);
+    expect(
+      lineFromDrawing({ tool: 'trend-line', points, options: { extendRight: true } })?.extend,
+    ).toBe('right');
+    expect(
+      lineFromDrawing({
+        tool: 'info-line',
+        points,
+        options: { extendLeft: true, extendRight: true },
+      })?.extend,
+    ).toBe('both');
+    expect(
+      lineFromDrawing({ tool: 'extended-line', points, options: { extendLeft: false } })?.extend,
+    ).toBe('right');
+  });
+
   it('refuses other tools and vertical lines', () => {
     expect(lineFromDrawing({ tool: 'rectangle', points: pts([1, 1], [2, 2]) })).toBeNull();
     expect(lineFromDrawing({ tool: 'trend-line', points: pts([5, 1], [5, 2]) })).toBeNull();

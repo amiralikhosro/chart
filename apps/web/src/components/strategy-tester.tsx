@@ -58,7 +58,7 @@ export function StrategyTester() {
             aria-label="Strategy"
             value={current.uid}
             onChange={(e) => setPicked(e.target.value)}
-            className="h-7 rounded-md border border-border bg-bg px-1 text-sm"
+            className="h-8 rounded-md border border-border bg-bg px-1 text-sm"
           >
             {strategies.map((x) => (
               <option key={x.uid} value={x.uid}>
@@ -81,7 +81,7 @@ export function StrategyTester() {
       >
         {tiles.map((t) => (
           <div key={t.label} className="rounded-md border border-border px-2.5 py-1.5">
-            <dt className="text-[11px] uppercase tracking-wide text-fg-muted">{t.label}</dt>
+            <dt className="text-2xs font-medium text-fg-muted">{t.label}</dt>
             <dd
               className={`font-mono text-sm ${t.tone === 'up' ? 'text-up' : t.tone === 'down' ? 'text-down' : 'text-fg'}`}
             >

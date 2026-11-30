@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { SeriesKind } from '@repo/chart-core';
 import { useWorkspace } from '@/lib/store';
+import { UiIcon } from './ui-icons';
 
 export const CHART_TYPES: { kind: SeriesKind; label: string }[] = [
   { kind: 'candles', label: 'Candles' },
@@ -57,13 +58,13 @@ export function ChartTypeMenu() {
         className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-md px-2 text-sm text-fg-muted hover:bg-surface-raised hover:text-fg"
       >
         {current.label}
-        <span className="text-[10px]">▾</span>
+        <UiIcon name="chevron-down" size={12} />
       </button>
       {open && (
         <ul
           role="menu"
           aria-label="Chart type"
-          className="absolute left-0 top-9 z-40 w-44 max-md:fixed max-md:inset-x-2 max-md:top-12 max-md:w-auto max-md:max-h-[75dvh] max-md:overflow-y-auto rounded-lg border border-border bg-surface py-1 shadow-2xl"
+          className="absolute left-0 top-9 z-40 w-44 max-md:fixed max-md:inset-x-2 max-md:top-12 max-md:w-auto max-md:max-h-[75dvh] max-md:overflow-y-auto rounded-lg border border-border bg-surface py-1 shadow-menu"
         >
           {CHART_TYPES.map((t) => (
             <li
@@ -78,7 +79,7 @@ export function ChartTypeMenu() {
                   setSeriesKind(t.kind);
                   setOpen(false);
                 }}
-                className={`w-full px-3 py-1.5 text-left text-sm hover:bg-surface-raised ${t.kind === seriesKind ? 'text-accent' : ''}`}
+                className={`w-full px-3 py-2 text-left text-sm hover:bg-surface-raised ${t.kind === seriesKind ? 'text-accent' : ''}`}
               >
                 {t.label}
               </button>

@@ -9,10 +9,13 @@ export interface DrawingStyle {
   color: string;
   width: 1 | 2 | 3 | 4;
   dash: 'solid' | 'dashed' | 'dotted';
+  /** Line / stroke alpha 0–1 (default 1). Fill uses `options.fillOpacity` separately. */
+  opacity?: number;
 }
 
 export const TOOL_IDS = [
   'trend-line',
+  'path',
   'ray',
   'extended-line',
   'arrow',
@@ -38,6 +41,7 @@ export const TOOL_IDS = [
   'circle',
   'triangle',
   'brush',
+  'highlighter',
   'fib-extension',
   'fib-channel',
   'fib-fan',
@@ -74,8 +78,13 @@ export type MagnetMode = 'off' | 'weak' | 'strong';
 export interface DrawingLevel {
   value: number;
   enabled: boolean;
-  /** Line color; the drawing's color when absent. */
+  /** Line color; the drawing's color when absent. Also the color of the band it fills. */
   color?: string;
+  /**
+   * Fill the band between this level and the next lower one (Fib/Gann background). Absent
+   * follows the drawing's `showFill`, so drawings saved before per-level fills keep their look.
+   */
+  fill?: boolean;
 }
 
 /** Per-drawing settings beyond the line style; every field optional (tool defaults apply). */
@@ -83,28 +92,71 @@ export interface DrawingOptions {
   /** Shapes, channels, ranges, pitchforks: fill color (drawing color when absent) and alpha. */
   fillColor?: string;
   fillOpacity?: number;
-  /** Line tools: continue past the left/right point (overrides the tool's default). */
+  /** Line and Fib tools: continue past the left/right point (overrides the tool's default). */
   extendLeft?: boolean;
   extendRight?: boolean;
   /** Price/level/measure labels (on by default). */
   showLabels?: boolean;
+  /**
+   * Prices in labels (level prices, horizontal line price, range/position prices); on by
+   * default. Drawings saved before this existed follow `showLabels`.
+   */
+  showPrices?: boolean;
+  /**
+   * The drawing's point prices on the price scale; on by default. Drawings saved before this
+   * existed follow `showPrices` (see `axisPricesOn`).
+   */
+  showAxisPrices?: boolean;
+  /**
+   * Fibonacci tools: default for every level's background band (off by default; a level's own
+   * `fill` wins). The band takes the level's color and `fillOpacity`.
+   */
+  showFill?: boolean;
   /** Text and callout tools. */
   fontSize?: number;
   textColor?: string;
+  /** Text opacity 0..1; unset follows the line opacity (`DrawingStyle.opacity`). */
+  textOpacity?: number;
   /** Fibonacci/Gann tools: replaces the default levels. */
   levels?: DrawingLevel[];
   /** Fixed range volume profile: price rows, value area %, profile width (% of range). */
   profileRows?: number;
   valueArea?: number;
   profileWidth?: number;
+  /** Fixed range volume profile: which side of the range the bars grow from (left default). */
+  profileSide?: 'left' | 'right';
+  /** Fixed range volume profile: POC line and VAH/VAL lines (both on by default). */
+  showPoc?: boolean;
+  showValueArea?: boolean;
+  /** Fixed range volume profile: POC line color (the theme's down color when absent). */
+  pocColor?: string;
   /** Fib retracement/extension: levels as ratios of log prices (log-scale charts). */
   logLevels?: boolean;
+  /** Fib tools: level 0 at the first point instead of the second (flips the scale). */
+  fibReverse?: boolean;
+  /** Fib retracement/extension: the dotted trend line between the points (on by default). */
+  showTrendLine?: boolean;
+  /** Fib tools: level labels as percentages (61.8%) instead of ratios (0.618). */
+  levelsAsPercent?: boolean;
+  /**
+   * Long/short positions: account size, risk per trade (% of the account) and an optional
+   * fixed quantity. Position sizing is shown once `accountSize` is set; the quantity is
+   * derived from the risk and the entry→stop distance unless `quantity` overrides it.
+   */
+  accountSize?: number;
+  riskPercent?: number;
+  quantity?: number;
   /** Note/text placement: along the drawing (or around a text point), and above/on/below. */
   textAlign?: 'left' | 'center' | 'right';
   textVAlign?: 'top' | 'middle' | 'bottom';
   /** Interval kinds the drawing shows on; all when absent. */
   visibleOn?: IntervalKind[];
 }
+
+/** What new drawings of a tool start with (a saved preset); absent parts use the defaults. */
+export type ToolDefaults = Partial<
+  Record<ToolId, { style?: DrawingStyle; options?: DrawingOptions; text?: string }>
+>;
 
 /** Interval kinds for per-timeframe drawing visibility. */
 export const INTERVAL_KINDS = ['minutes', 'hours', 'days', 'weeks', 'months'] as const;

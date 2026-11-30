@@ -10,7 +10,7 @@ describe('workspace persistence migration', () => {
       watchlist: ['A:B'],
       studies: ['volume', 'rsi14', 'bb', 'bogus'],
     };
-    expect(migrateWorkspace(v0, 0)).toEqual({
+    expect(migrateWorkspace(v0, 0)).toMatchObject({
       watchlist: ['A:B'],
       charts: [
         {
@@ -70,11 +70,27 @@ describe('workspace persistence migration', () => {
       watchlists: [{ id: 'a', name: 'Mine', symbols: [] }],
       activeWatchlist: 'a',
     };
-    expect(migrateWorkspace(structuredClone(current), 4)).toEqual(current);
+    expect(migrateWorkspace(structuredClone(current), 7)).toEqual(current);
+  });
+
+  it('adds empty saved colors and presets from v5 on', () => {
+    expect(migrateWorkspace({}, 4)).toMatchObject({
+      savedColors: [],
+      toolPresets: {},
+      toolDefaultPresets: {},
+    });
+  });
+
+  it('adds favorite tools and bar offsets from v7 on', () => {
+    expect(migrateWorkspace({}, 6)).toMatchObject({
+      favoriteTools: [],
+      propertiesBarOffset: { x: 0, y: 0 },
+      favoritesBarOffset: { x: 0, y: 0 },
+    });
   });
 
   it('turns the single v3 watchlist into the first list', () => {
-    expect(migrateWorkspace({ watchlist: ['X:Y'] }, 3)).toEqual({
+    expect(migrateWorkspace({ watchlist: ['X:Y'] }, 3)).toMatchObject({
       watchlist: ['X:Y'],
       watchlists: [{ id: 'w1', name: 'Watchlist', symbols: ['X:Y'] }],
       activeWatchlist: 'w1',

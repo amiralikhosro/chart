@@ -4,37 +4,68 @@
  * Dark is the default theme for a trading workspace; light via [data-theme="light"].
  */
 @theme {
-  --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
-  --font-mono: ui-monospace, 'SF Mono', 'Cascadia Mono', monospace;
+  /* next/font sets --font-plex-* on <html>; system faces remain as fallback. */
+  --font-sans: var(--font-plex-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-plex-mono), ui-monospace, 'SF Mono', monospace;
 
-  --color-bg: oklch(0.17 0.01 260);
-  --color-surface: oklch(0.21 0.012 260);
-  --color-surface-raised: oklch(0.25 0.014 260);
-  --color-border: oklch(0.32 0.014 260);
-  --color-fg: oklch(0.93 0.01 260);
-  --color-fg-muted: oklch(0.7 0.015 260);
-  --color-accent: oklch(0.68 0.16 250);
+  /*
+   * Type scale for everyday readability: UI body 14px (text-sm), secondary 13px (text-xs,
+   * raised from Tailwind's 12px), and a 12px floor (text-2xs) for badges/captions.
+   * Nothing renders below 12px except single-glyph badges.
+   */
+  --text-2xs: 0.75rem;
+  --text-2xs--line-height: 1rem;
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.125rem;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.25rem;
+
+  --color-bg: oklch(0.16 0.012 260);
+  --color-surface: oklch(0.2 0.014 260);
+  --color-surface-raised: oklch(0.25 0.016 260);
+  --color-border: oklch(0.34 0.016 260);
+  --color-fg: oklch(0.94 0.008 260);
+  /* Slightly brighter muted text for AA on dark surfaces (exchange labels, hints). */
+  --color-fg-muted: oklch(0.74 0.014 260);
+  --color-accent: oklch(0.7 0.15 250);
   --color-accent-fg: oklch(0.98 0 0);
 
   /* Market semantics — never use accent for up/down. */
   --color-up: oklch(0.72 0.17 160);
   --color-down: oklch(0.65 0.21 25);
-  --color-neutral: oklch(0.7 0.015 260);
+  --color-neutral: oklch(0.74 0.014 260);
 
   --radius-sm: 4px;
   --radius-md: 6px;
   --radius-lg: 10px;
+
+  /* One elevation system: offset + soft blur (craft floor). */
+  --shadow-menu: 0 8px 24px -6px oklch(0 0 0 / 0.45), 0 0 0 1px oklch(1 0 0 / 0.04);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --duration-press: 90ms;
+  --duration-ui: 160ms;
+
+  /*
+   * Control sizes (documentation + var() use): h-8 = 32px for chrome buttons/inputs,
+   * h-9 = 36px for the drawing rail and primary rows; touch pointers go to 40px+.
+   * Icons: 20px glyphs in 32–36px hit areas, 16px inside dense rows.
+   */
+  --control-sm: 2rem;
+  --control-md: 2.25rem;
+  --icon-sm: 1rem;
+  --icon-md: 1.25rem;
 }
 
 [data-theme='light'] {
-  --color-bg: oklch(0.99 0 0);
+  --color-bg: oklch(0.985 0.002 260);
   --color-surface: oklch(0.97 0.004 260);
   --color-surface-raised: oklch(1 0 0);
-  --color-border: oklch(0.9 0.006 260);
-  --color-fg: oklch(0.2 0.01 260);
-  --color-fg-muted: oklch(0.48 0.015 260);
-  --color-up: oklch(0.6 0.16 160);
-  --color-down: oklch(0.56 0.21 25);
+  --color-border: oklch(0.88 0.008 260);
+  --color-fg: oklch(0.22 0.012 260);
+  --color-fg-muted: oklch(0.45 0.016 260);
+  --color-up: oklch(0.55 0.16 160);
+  --color-down: oklch(0.52 0.2 25);
+  --shadow-menu: 0 10px 28px -8px oklch(0.3 0.02 260 / 0.22), 0 0 0 1px oklch(0.3 0.02 260 / 0.06);
 }
 
 /* Study (indicator) line palette — distinct from up/down semantics. Plain custom

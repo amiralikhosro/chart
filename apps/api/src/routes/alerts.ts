@@ -24,7 +24,7 @@ export function alertRoutes(
     knownTicker: (ticker: string) => Promise<boolean>;
     /** Script alerts must compile and have the chosen alert condition (error or null). */
     checkScript: (source: string, alertIndex: number) => string | null;
-    webOrigin: string;
+    webOrigin: string | string[];
   },
 ) {
   const { repo } = deps;

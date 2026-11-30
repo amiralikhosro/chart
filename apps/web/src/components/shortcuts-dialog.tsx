@@ -17,6 +17,8 @@ const GENERAL: [string, string][] = [
   ['Select all drawings', `${mod}A`],
   ['Copy / paste / duplicate a drawing', `${mod}C / ${mod}V / ${mod}D`],
   ['Cancel drawing / deselect', 'Esc'],
+  ['Finish a path', 'Double-click or Enter'],
+  ['Draw a line horizontally', 'Hold Shift while placing or dragging a point'],
   ['Drawing settings', 'Double-click the drawing'],
   ['Drawing or chart actions', 'Right-click'],
   ['Invert the magnet while drawing', `Hold ${mod.replace('+', '')}`],
@@ -42,7 +44,7 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
         role="dialog"
         aria-modal="true"
         aria-label="Keyboard shortcuts"
-        className="max-h-[85dvh] w-[min(560px,94vw)] overflow-y-auto rounded-lg border border-border bg-surface p-5 shadow-2xl"
+        className="max-h-[85dvh] w-[min(560px,94vw)] overflow-y-auto rounded-lg border border-border bg-surface p-5 shadow-menu"
       >
         <h2 className="mb-3 text-lg font-semibold">Keyboard shortcuts</h2>
         <div className="grid gap-6 sm:grid-cols-2">

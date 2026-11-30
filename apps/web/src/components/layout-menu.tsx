@@ -6,6 +6,7 @@ import { authClient } from '@/lib/auth-client';
 import { layoutSync } from '@/lib/layout-sync';
 import { layoutsApi } from '@/lib/layouts-api';
 import { useWorkspace } from '@/lib/store';
+import { UiIcon } from './ui-icons';
 
 const STATUS: Record<string, string> = {
   saving: 'Saving…',
@@ -53,7 +54,7 @@ export function LayoutMenu() {
 
   if (!session) {
     return (
-      <span className="hidden whitespace-nowrap px-2 text-xs text-fg-muted min-[1900px]:inline">
+      <span className="hidden whitespace-nowrap px-2 text-xs text-fg-muted xl:inline">
         Local workspace
       </span>
     );
@@ -88,7 +89,7 @@ export function LayoutMenu() {
         className="flex h-8 items-center gap-1 rounded-md px-2 text-sm hover:bg-surface-raised"
       >
         <span className="max-w-40 truncate">{layout?.name ?? '…'}</span>
-        <span className="text-[10px] text-fg-muted">▾</span>
+        <UiIcon name="chevron-down" size={12} className="text-fg-muted" />
       </button>
       <span
         className={`text-xs ${saveStatus === 'error' ? 'text-down' : saveStatus === 'conflict' ? 'text-accent' : 'text-fg-muted'}`}
@@ -97,7 +98,7 @@ export function LayoutMenu() {
         {STATUS[saveStatus]}
       </span>
       {open && (
-        <div className="absolute right-0 top-10 z-40 w-64 max-md:fixed max-md:inset-x-2 max-md:top-12 max-md:w-auto max-md:max-h-[75dvh] max-md:overflow-y-auto rounded-lg border border-border bg-surface p-1 shadow-2xl">
+        <div className="absolute right-0 top-10 z-40 w-64 max-md:fixed max-md:inset-x-2 max-md:top-12 max-md:w-auto max-md:max-h-[75dvh] max-md:overflow-y-auto rounded-lg border border-border bg-surface p-1 shadow-menu">
           {naming ? (
             <form
               className="p-2"
@@ -126,12 +127,12 @@ export function LayoutMenu() {
                       type="button"
                       onClick={() => void openLayout(l.id)}
                       aria-current={l.id === layout?.id}
-                      className={`flex w-full items-center justify-between rounded px-3 py-1.5 text-left text-sm hover:bg-surface-raised ${
+                      className={`flex w-full items-center justify-between rounded px-3 py-2 text-left text-sm hover:bg-surface-raised ${
                         l.id === layout?.id ? 'text-accent' : ''
                       }`}
                     >
                       <span className="truncate">{l.name}</span>
-                      <span className="text-[11px] text-fg-muted">
+                      <span className="text-2xs text-fg-muted">
                         {new Date(l.updatedAt).toLocaleDateString()}
                       </span>
                     </button>
@@ -168,7 +169,7 @@ function MenuItem({
     <button
       type="button"
       onClick={onClick}
-      className={`w-full rounded px-3 py-1.5 text-left text-sm hover:bg-surface-raised ${danger ? 'text-down' : ''}`}
+      className={`w-full rounded px-3 py-2 text-left text-sm hover:bg-surface-raised ${danger ? 'text-down' : ''}`}
     >
       {children}
     </button>

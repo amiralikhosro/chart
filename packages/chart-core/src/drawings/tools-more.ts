@@ -1,24 +1,36 @@
 import { clipLine, distToSegment, inRect, rectFrom, type Px } from './geometry';
 import { fixedRangeVolumeProfile } from './frvp';
 import {
+  bandFill,
+  extendSides,
+  extensionOf,
+  fillLevelBands,
   fillOf,
   fillPolygon,
   label,
   labelsOn,
+  levelBands,
+  levelText,
   levelsOf,
   line,
   pct,
   polyline,
+  pricesOn,
   rayFrom,
+  segmentTo,
   signed,
   stroke,
+  styleColor,
   textStyle,
+  trendLineOn,
+  withAlpha,
   type DrawContext,
   type HitContext,
   type ToolDef,
   type ToolGroup,
+  textColorOf,
 } from './draw-utils';
-import type { ToolId } from './model';
+import type { Drawing, ToolId } from './model';
 
 // ---------------------------------------------------------------- shared geometry
 
@@ -51,16 +63,27 @@ const ratio = (num: number, den: number) => (den === 0 ? '—' : Math.abs(num / 
 
 // ---------------------------------------------------------------- lines
 
+/** Hit test of a plain two-point line, honoring the drawing's extension. */
+function segmentHit(h: HitContext): boolean {
+  const [a, b] = h.pts;
+  if (!a || !b) return false;
+  const [start, end] = extensionOf(h, false, false);
+  const seg = clipLine(a, b, h.rect, start, end);
+  return !!seg && distToSegment(h.p, seg[0], seg[1]) <= h.tol;
+}
+
 const trendAngle: ToolDef = {
   id: 'trend-angle',
   label: 'Trend angle',
   group: 'lines',
   clicks: 2,
+  shiftLock: true,
   draw(c) {
     const [a, b] = c.pts;
     if (!a || !b) return;
     stroke(c.ctx, c.style);
-    line(c.ctx, a, b);
+    const [start, end] = extensionOf(c, false, false);
+    segmentTo(c, a, b, start, end);
     // Screen angle (what the eye sees), measured counter-clockwise from horizontal.
     const angle = Math.atan2(a.y - b.y, b.x - a.x);
     const r = 28;
@@ -70,9 +93,10 @@ const trendAngle: ToolDef = {
     c.ctx.beginPath();
     c.ctx.arc(a.x, a.y, r, 0, -angle, angle > 0);
     c.ctx.stroke();
-    label(c, `${((angle * 180) / Math.PI).toFixed(1)}°`, a.x + r + 16, a.y - 10, 'left');
+    if (labelsOn(c))
+      label(c, `${((angle * 180) / Math.PI).toFixed(1)}°`, a.x + r + 16, a.y - 10, 'left');
   },
-  hit: ({ pts: [a, b], p, tol }) => !!a && !!b && distToSegment(p, a, b) <= tol,
+  hit: segmentHit,
 };
 
 const infoLine: ToolDef = {
@@ -80,23 +104,46 @@ const infoLine: ToolDef = {
   label: 'Info line',
   group: 'lines',
   clicks: 2,
+  shiftLock: true,
   draw(c) {
     const [a, b] = c.pts;
     const [da, db] = c.data;
     if (!a || !b || !da || !db) return;
     stroke(c.ctx, c.style);
-    line(c.ctx, a, b);
+    const [start, end] = extensionOf(c, false, false);
+    segmentTo(c, a, b, start, end);
     const diff = db.price - da.price;
     const angle = (Math.atan2(a.y - b.y, b.x - a.x) * 180) / Math.PI;
+    const move = `${signed(pct(da.price, db.price))}%`;
+    if (!labelsOn(c)) return;
     label(
       c,
-      `${diff < 0 ? '−' : '+'}${c.formatPrice(Math.abs(diff))} (${signed(pct(da.price, db.price))}%) · ${c.barsBetween(da, db)} bars · ${angle.toFixed(1)}°`,
+      `${pricesOn(c) ? `${diff < 0 ? '−' : '+'}${c.formatPrice(Math.abs(diff))} (${move})` : move} · ${c.barsBetween(da, db)} bars · ${angle.toFixed(1)}°`,
       b.x,
       b.y + (b.y >= a.y ? 16 : -16),
       'center',
     );
   },
-  hit: ({ pts: [a, b], p, tol }) => !!a && !!b && distToSegment(p, a, b) <= tol,
+  hit: segmentHit,
+};
+
+/** Vertices a path keeps (the layout schema allows more, a hand-drawn path needs far fewer). */
+export const PATH_MAX_POINTS = 50;
+
+/** Path: a polyline through the clicked vertices; double-click or Enter finishes. */
+const path: ToolDef = {
+  id: 'path',
+  label: 'Path',
+  group: 'lines',
+  clicks: 2,
+  open: { maxPoints: PATH_MAX_POINTS },
+  shiftLock: true,
+  draw(c) {
+    stroke(c.ctx, c.style);
+    c.ctx.lineJoin = 'round';
+    polyline(c.ctx, c.pts);
+  },
+  hit: ({ pts, p, tol }) => nearPolyline(p, pts, tol),
 };
 
 // ---------------------------------------------------------------- pitchforks
@@ -202,11 +249,12 @@ export function fibExtensionPrices(
   return levels.map((level) => ({ level, price: c + (b - a) * level }));
 }
 
-function extensionSpan(c: { pts: Px[] }) {
+function extensionSpan(c: Pick<HitContext, 'pts' | 'rect' | 'drawing'>) {
   const [a, b, p] = c.pts;
   if (!a || !b || !p) return null;
   const width = Math.max(40, Math.abs(b.x - a.x));
-  return { left: p.x, right: p.x + width };
+  const ext = extendSides(c);
+  return { left: ext.left ? c.rect.left : p.x, right: ext.right ? c.rect.right : p.x + width };
 }
 
 const fibExtension: ToolDef = {
@@ -218,41 +266,53 @@ const fibExtension: ToolDef = {
     const [a, b, p] = c.pts;
     const [da, db, dp] = c.data;
     if (!a || !b) return;
-    stroke(c.ctx, { ...c.style, dash: 'dotted', width: 1 });
-    polyline(c.ctx, [a, b, ...(p ? [p] : [])]);
+    if (trendLineOn(c)) {
+      stroke(c.ctx, { ...c.style, dash: 'dotted', width: 1 });
+      polyline(c.ctx, [a, b, ...(p ? [p] : [])]);
+    }
     if (!p || !da || !db || !dp) return;
     const span = extensionSpan(c)!;
     const levels = levelsOf(c, FIB_EXTENSION_LEVELS);
     const roomFor = spacedLabels(12);
+    const rev = !!c.drawing.options?.fibReverse;
     const prices = fibExtensionPrices(
-      da.price,
-      db.price,
+      rev ? db.price : da.price,
+      rev ? da.price : db.price,
       dp.price,
       levels.map((l) => l.value),
       !!c.drawing.options?.logLevels,
     );
-    for (const [k, { value: level, color }] of levels.entries()) {
+    const rows = levels.flatMap(({ value, color, fill }, k) => {
       const price = prices[k]!.price;
       const y = c.priceToY(price);
-      if (y === null) continue;
+      return y === null ? [] : [{ value, level: value, color, fill, price, y }];
+    });
+    fillLevelBands(c, rows, span.left, span.right);
+    const toEdge = extendSides(c).right;
+    for (const { level, color, price, y } of rows) {
       stroke(c.ctx, { ...c.style, color: color ?? c.style.color, dash: 'solid', width: 1 });
       line(c.ctx, { x: span.left, y }, { x: span.right, y });
-      if (labelsOn(c) && roomFor(y))
-        label(c, `${level} (${c.formatPrice(price)})`, span.right + 4, y, 'left', false);
+      if (labelsOn(c) && roomFor(y)) {
+        const name = levelText(c, level);
+        const text = pricesOn(c) ? `${name} (${c.formatPrice(price)})` : name;
+        if (toEdge) label(c, text, span.right - 4, y - 8, 'right', false);
+        else label(c, text, span.right + 4, y, 'left', false);
+      }
     }
   },
   hit(h) {
     const [a, b, p] = h.pts;
     const [da, db, dp] = h.data;
     if (!a || !b) return false;
-    if (nearPolyline(h.p, [a, b, ...(p ? [p] : [])], h.tol)) return true;
+    if (trendLineOn(h) && nearPolyline(h.p, [a, b, ...(p ? [p] : [])], h.tol)) return true;
     const span = extensionSpan(h);
     if (!span || !da || !db || !dp || h.p.x < span.left - h.tol || h.p.x > span.right + h.tol)
       return false;
     const levels = levelsOf(h, FIB_EXTENSION_LEVELS).map((l) => l.value);
+    const rev = !!h.drawing.options?.fibReverse;
     return fibExtensionPrices(
-      da.price,
-      db.price,
+      rev ? db.price : da.price,
+      rev ? da.price : db.price,
       dp.price,
       levels,
       !!h.drawing.options?.logLevels,
@@ -269,6 +329,11 @@ function verticalOffset(a: Px, b: Px, c: Px): number {
   return c.y - (a.y + ((c.x - a.x) * (b.y - a.y)) / (b.x - a.x));
 }
 
+/** Where a channel level sits between the base line (0) and the third point (1). */
+function channelPosition(c: { drawing: Pick<Drawing, 'options'> }): (level: number) => number {
+  return c.drawing.options?.fibReverse ? (level) => 1 - level : (level) => level;
+}
+
 const fibChannel: ToolDef = {
   id: 'fib-channel',
   label: 'Fib channel',
@@ -283,18 +348,34 @@ const fibChannel: ToolDef = {
       return;
     }
     const off = verticalOffset(a, b, p);
+    const pos = channelPosition(c);
     const roomFor = spacedLabels(12);
-    for (const { value: level, color } of levelsOf(c, FIB_CHANNEL_LEVELS)) {
-      const a2 = { x: a.x, y: a.y + off * level };
-      const b2 = { x: b.x, y: b.y + off * level };
+    const channelLevels = levelsOf(c, FIB_CHANNEL_LEVELS);
+    const [start, end] = extensionOf(c, false, true);
+    for (const { from, to } of levelBands(channelLevels)) {
+      fillPolygon(
+        c.ctx,
+        [
+          { x: a.x, y: a.y + off * pos(from.value) },
+          { x: b.x, y: b.y + off * pos(from.value) },
+          { x: b.x, y: b.y + off * pos(to.value) },
+          { x: a.x, y: a.y + off * pos(to.value) },
+        ],
+        bandFill(c, to),
+      );
+    }
+    for (const { value: level, color } of channelLevels) {
+      const a2 = { x: a.x, y: a.y + off * pos(level) };
+      const b2 = { x: b.x, y: b.y + off * pos(level) };
       stroke(c.ctx, {
         ...c.style,
         color: color ?? c.style.color,
         width: level === 0 || level === 1 ? c.style.width : 1,
       });
-      const seg = clipLine(a2, b2, c.rect, false, true);
+      const seg = clipLine(a2, b2, c.rect, start, end);
       if (seg) line(c.ctx, seg[0], seg[1]);
-      if (labelsOn(c) && roomFor(a2.y)) label(c, String(level), a2.x - 4, a2.y, 'right', false);
+      if (labelsOn(c) && roomFor(a2.y))
+        label(c, levelText(c, level), a2.x - 4, a2.y, 'right', false);
     }
   },
   hit(h) {
@@ -302,9 +383,18 @@ const fibChannel: ToolDef = {
     if (!a || !b) return false;
     if (!p) return distToSegment(h.p, a, b) <= h.tol;
     const off = verticalOffset(a, b, p);
-    return levelsOf(h, FIB_CHANNEL_LEVELS)
-      .map((l) => l.value)
-      .some((l) => distToRay(h, { x: a.x, y: a.y + off * l }, sub(b, a)) <= h.tol);
+    const pos = channelPosition(h);
+    const [start, end] = extensionOf(h, false, true);
+    return levelsOf(h, FIB_CHANNEL_LEVELS).some(({ value: l }) => {
+      const seg = clipLine(
+        { x: a.x, y: a.y + off * pos(l) },
+        { x: b.x, y: b.y + off * pos(l) },
+        h.rect,
+        start,
+        end,
+      );
+      return !!seg && distToSegment(h.p, seg[0], seg[1]) <= h.tol;
+    });
   },
 };
 
@@ -326,7 +416,7 @@ const fibFan: ToolDef = {
       });
       rayFrom(c, a, sub(target, a));
       if (labelsOn(c) && roomFor(target.y))
-        label(c, String(level), b.x + 4, target.y, 'left', false);
+        label(c, levelText(c, level), b.x + 4, target.y, 'left', false);
     }
     c.ctx.setLineDash([2, 3]);
     c.ctx.lineWidth = 1;
@@ -342,9 +432,13 @@ const fibFan: ToolDef = {
 };
 
 /** x of every Fibonacci time zone: the A→B span (in bars, so in px) times 0, 1, 2, 3, 5… */
-function timeZoneXs(a: Px, b: Px) {
+function timeZoneXs(c: Parameters<typeof levelsOf>[0], a: Px, b: Px) {
   const unit = b.x - a.x;
-  return FIB_TIME_ZONES.map((n) => ({ n, x: a.x + unit * n }));
+  return levelsOf(c, FIB_TIME_ZONES).map(({ value: n, color }) => ({
+    n,
+    color,
+    x: a.x + unit * n,
+  }));
 }
 
 const fibTimeZone: ToolDef = {
@@ -360,9 +454,13 @@ const fibTimeZone: ToolDef = {
       line(c.ctx, { x: a.x, y: c.rect.top }, { x: a.x, y: c.rect.bottom });
       return;
     }
-    for (const { n, x } of timeZoneXs(a, b)) {
+    for (const { n, x, color } of timeZoneXs(c, a, b)) {
       if (x < c.rect.left - 1 || x > c.rect.right + 1) continue;
-      stroke(c.ctx, { ...c.style, width: n === 0 ? c.style.width : 1 });
+      stroke(c.ctx, {
+        ...c.style,
+        color: color ?? c.style.color,
+        width: n === 0 ? c.style.width : 1,
+      });
       line(c.ctx, { x, y: c.rect.top }, { x, y: c.rect.bottom });
       if (labelsOn(c)) label(c, String(n), x + 3, c.rect.top + 10, 'left', false);
     }
@@ -370,7 +468,7 @@ const fibTimeZone: ToolDef = {
   hit(h) {
     const [a, b] = h.pts;
     if (!a || !b) return false;
-    return timeZoneXs(a, b).some(({ x }) => Math.abs(h.p.x - x) <= h.tol);
+    return timeZoneXs(h, a, b).some(({ x }) => Math.abs(h.p.x - x) <= h.tol);
   },
 };
 
@@ -398,7 +496,7 @@ const fibCircles: ToolDef = {
       ellipse(c.ctx, a, rx * level, ry * level);
       c.ctx.stroke();
       if (labelsOn(c) && roomFor(a.x + rx * level))
-        label(c, String(level), a.x + rx * level + 3, a.y, 'left', false);
+        label(c, levelText(c, level), a.x + rx * level + 3, a.y, 'left', false);
     }
     c.ctx.setLineDash([2, 3]);
     c.ctx.lineWidth = 1;
@@ -419,7 +517,15 @@ const fibCircles: ToolDef = {
 export const GANN_LEVELS = [0, 0.25, 0.382, 0.5, 0.618, 0.75, 1] as const;
 /** Price units per time unit, relative to the 1×1 line through B. */
 export const GANN_FAN_RATIOS = [1 / 8, 1 / 4, 1 / 3, 1 / 2, 1, 2, 3, 4, 8] as const;
-const gannName = (r: number) => (r < 1 ? `1×${Math.round(1 / r)}` : `${r}×1`);
+const gannName = (r: number) => {
+  const inv = 1 / r;
+  if (r < 1 && Math.abs(inv - Math.round(inv)) < 0.01) return `1×${Math.round(inv)}`;
+  return r >= 1 && Number.isInteger(r) ? `${r}×1` : `${+r.toFixed(3)}×1`;
+};
+
+/** The fan's rays: the drawing's own levels (ratios must be positive), else the defaults. */
+const gannFanRays = (c: Parameters<typeof levelsOf>[0]) =>
+  levelsOf(c, GANN_FAN_RATIOS).filter((l) => l.value > 0);
 
 const gannBox: ToolDef = {
   id: 'gann-box',
@@ -444,8 +550,8 @@ const gannBox: ToolDef = {
       });
       line(c.ctx, { x, y: r.top }, { x, y: r.bottom });
       line(c.ctx, { x: r.left, y }, { x: r.right, y });
-      if (labelsOn(c) && roomX(x)) label(c, String(level), x, r.top - 8, 'center', false);
-      if (labelsOn(c) && roomY(y)) label(c, String(level), r.left - 4, y, 'right', false);
+      if (labelsOn(c) && roomX(x)) label(c, levelText(c, level), x, r.top - 8, 'center', false);
+      if (labelsOn(c) && roomY(y)) label(c, levelText(c, level), r.left - 4, y, 'right', false);
     }
     c.ctx.setLineDash([2, 3]);
     c.ctx.lineWidth = 1;
@@ -465,8 +571,12 @@ const gannFan: ToolDef = {
     if (!a || !b) return;
     const dx = b.x - a.x;
     const dy = b.y - a.y;
-    for (const r of GANN_FAN_RATIOS) {
-      stroke(c.ctx, { ...c.style, width: r === 1 ? c.style.width : 1 });
+    for (const { value: r, color } of gannFanRays(c)) {
+      stroke(c.ctx, {
+        ...c.style,
+        color: color ?? c.style.color,
+        width: r === 1 ? c.style.width : 1,
+      });
       // r > 1: steeper (more price per bar) — reach B's price sooner.
       const dir = r >= 1 ? { x: dx / r, y: dy } : { x: dx, y: dy * r };
       rayFrom(c, a, dir);
@@ -478,8 +588,9 @@ const gannFan: ToolDef = {
     if (!a || !b) return false;
     const dx = b.x - a.x;
     const dy = b.y - a.y;
-    return GANN_FAN_RATIOS.some(
-      (r) => distToRay(h, a, r >= 1 ? { x: dx / r, y: dy } : { x: dx, y: dy * r }) <= h.tol,
+    return gannFanRays(h).some(
+      ({ value: r }) =>
+        distToRay(h, a, r >= 1 ? { x: dx / r, y: dy } : { x: dx, y: dy * r }) <= h.tol,
     );
   },
 };
@@ -488,6 +599,7 @@ const gannFan: ToolDef = {
 
 /** Each point's label sits above a local high and below a local low. */
 function pointLabels(c: DrawContext, names: readonly string[]) {
+  if (!labelsOn(c)) return;
   c.pts.forEach((p, i) => {
     const name = names[i];
     if (!name) return;
@@ -649,6 +761,30 @@ const brush: ToolDef = {
   hit: ({ pts, p, tol }) => nearPolyline(p, pts, tol),
 };
 
+/**
+ * Highlighter: a brush stroke drawn wide and translucent (line width picks the thickness,
+ * fill color/opacity the ink). Same freehand recording and hit-testing as the brush.
+ */
+export const HIGHLIGHTER_OPACITY = 0.4;
+const highlighter: ToolDef = {
+  id: 'highlighter',
+  label: 'Highlighter',
+  group: 'shapes',
+  clicks: 2,
+  freehand: true,
+  anchors: false,
+  draw(c) {
+    c.ctx.setLineDash([]);
+    c.ctx.strokeStyle = fillOf(c, HIGHLIGHTER_OPACITY);
+    c.ctx.lineWidth = 6 + c.style.width * 6;
+    c.ctx.lineCap = 'round';
+    c.ctx.lineJoin = 'round';
+    polyline(c.ctx, c.pts);
+  },
+  hit: ({ pts, p, tol, drawing }) =>
+    nearPolyline(p, pts, tol + (6 + (drawing.style?.width ?? 2) * 6) / 2),
+};
+
 // ---------------------------------------------------------------- annotations
 
 function textBox(c: DrawContext, text: string, at: Px, align: 'center' | 'left' = 'center') {
@@ -661,11 +797,14 @@ function textBox(c: DrawContext, text: string, at: Px, align: 'center' | 'left' 
   const w = ctx.measureText(text).width + 12;
   const left = align === 'center' ? at.x - w / 2 : at.x;
   // The box takes the drawing (or fill) color; the text color option colors the text.
-  ctx.fillStyle = c.drawing.options?.fillColor ?? c.style.color;
+  ctx.fillStyle = withAlpha(
+    c.drawing.options?.fillColor ?? c.style.color,
+    c.drawing.options?.fillOpacity ?? 1,
+  );
   ctx.beginPath();
   ctx.roundRect(left, at.y - h / 2, w, h, 4);
   ctx.fill();
-  ctx.fillStyle = c.drawing.options?.textColor ?? '#fff';
+  ctx.fillStyle = textColorOf(c.style, c.drawing.options, '#fff');
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   ctx.fillText(text, left + 6, at.y);
@@ -690,7 +829,7 @@ const callout: ToolDef = {
     }
     stroke(c.ctx, { ...c.style, dash: 'solid' });
     line(c.ctx, a, b);
-    c.ctx.fillStyle = c.style.color;
+    c.ctx.fillStyle = styleColor(c.style);
     c.ctx.beginPath();
     c.ctx.arc(a.x, a.y, 3, 0, Math.PI * 2);
     c.ctx.fill();
@@ -716,7 +855,7 @@ const priceLabel: ToolDef = {
     const [d] = c.data;
     if (!a || !d) return;
     const { ctx } = c;
-    ctx.fillStyle = c.style.color;
+    ctx.fillStyle = styleColor(c.style);
     ctx.beginPath();
     ctx.moveTo(a.x, a.y);
     ctx.lineTo(a.x + 8, a.y - 8);
@@ -740,7 +879,11 @@ function marker(id: ToolId, title: string, kind: 'up' | 'down' | 'flag'): ToolDe
       const [a] = c.pts;
       if (!a) return;
       const { ctx } = c;
-      const color = kind === 'up' ? c.colors.up : kind === 'down' ? c.colors.down : c.style.color;
+      const base = kind === 'up' ? c.colors.up : kind === 'down' ? c.colors.down : c.style.color;
+      const color = withAlpha(
+        c.drawing.options?.fillColor ?? base,
+        c.drawing.options?.fillOpacity ?? 1,
+      );
       ctx.fillStyle = color;
       ctx.strokeStyle = color;
       ctx.setLineDash([]);
@@ -793,6 +936,7 @@ export const MORE_TOOLS: ToolDef[] = [
   fixedRangeVolumeProfile,
   trendAngle,
   infoLine,
+  path,
   pitchfork('pitchfork', 'Pitchfork', 'andrews'),
   pitchfork('schiff-pitchfork', 'Schiff pitchfork', 'schiff'),
   pitchfork('modified-schiff-pitchfork', 'Modified Schiff pitchfork', 'modified-schiff'),
@@ -800,6 +944,7 @@ export const MORE_TOOLS: ToolDef[] = [
   circleTool,
   triangleTool,
   brush,
+  highlighter,
   fibExtension,
   fibChannel,
   fibFan,

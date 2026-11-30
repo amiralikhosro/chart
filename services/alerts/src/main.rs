@@ -53,6 +53,8 @@ struct Ctx {
     pusher: Option<Pusher>,
     /// Script alert runs in flight at once (on the blocking pool).
     script_slots: tokio::sync::Semaphore,
+    /// Signalled when the script alert set changes (the price stream resubscribes).
+    scripts_changed: tokio::sync::Notify,
 }
 
 fn flag(key: &str) -> bool {
@@ -82,6 +84,7 @@ async fn main() -> Result<()> {
         scripts: Mutex::new(Scripts::default()),
         pusher: Pusher::from_env(),
         script_slots: tokio::sync::Semaphore::new(2),
+        scripts_changed: tokio::sync::Notify::new(),
         pool,
     });
     if ctx.pusher.is_none() {
@@ -121,6 +124,7 @@ async fn reload_all(ctx: &Ctx) -> Result<()> {
     let mut s = ctx.scripts.lock().await;
     s.replace_all(scripts);
     tracing::info!(active = s.len(), "script alerts loaded");
+    ctx.scripts_changed.notify_one();
     Ok(())
 }
 
@@ -135,7 +139,10 @@ async fn watch_changes(ctx: Arc<Ctx>, mut listener: PgListener) {
                     Err(e) => tracing::error!(error = %e, "reload user failed"),
                 }
                 match db::load_scripts_user(&ctx.pool, &user).await {
-                    Ok(list) => ctx.scripts.lock().await.replace_user(&user, list),
+                    Ok(list) => {
+                        ctx.scripts.lock().await.replace_user(&user, list);
+                        ctx.scripts_changed.notify_one();
+                    }
                     Err(e) => tracing::error!(error = %e, "reload user scripts failed"),
                 }
             }
@@ -172,17 +179,42 @@ async fn watch_prices(ctx: Arc<Ctx>, client: redis::Client) {
 }
 
 async fn price_loop(ctx: &Arc<Ctx>, client: &redis::Client) -> redis::RedisResult<()> {
-    let mut pubsub = client.get_async_pubsub().await?;
-    // 1m updates carry every price change (price alerts); closed bars of every interval
-    // drive script alerts.
-    pubsub.psubscribe("bars:*").await?;
+    let (mut sink, mut messages) = client.get_async_pubsub().await?.split();
+    // 1m updates carry every price change (price alerts). Script alerts need closed bars
+    // of their own ticker/interval only: those channels are subscribed one by one and
+    // follow the script set. (`bars:*` would deliver every interval of every symbol —
+    // thousands of in-progress bars a second, all but a few irrelevant here.)
+    sink.psubscribe("bars:*:1m").await?;
+    let mut subscribed = std::collections::HashSet::<String>::new();
+    let mut sync = true;
     tracing::info!("watching live prices");
-    let mut messages = pubsub.on_message();
-    while let Some(msg) = messages.next().await {
-        let channel = msg.get_channel_name().to_owned();
-        let minute = channel.ends_with(":1m");
+    loop {
+        if sync {
+            sync = false;
+            let wanted = ctx.scripts.lock().await.channels();
+            let add: Vec<&String> = wanted.difference(&subscribed).collect();
+            let drop: Vec<&String> = subscribed.difference(&wanted).collect();
+            if !add.is_empty() {
+                sink.subscribe(&add).await?;
+            }
+            if !drop.is_empty() {
+                sink.unsubscribe(&drop).await?;
+            }
+            subscribed = wanted;
+        }
+        let msg = tokio::select! {
+            msg = messages.next() => match msg {
+                Some(m) => m,
+                None => return Ok(()),
+            },
+            () = ctx.scripts_changed.notified() => {
+                sync = true;
+                continue;
+            }
+        };
+        let minute = msg.get_channel_name().ends_with(":1m");
         let payload: String = msg.get_payload()?;
-        // Most messages are in-progress bars of other intervals: skip them unparsed.
+        // Script channels also carry in-progress bars: only their closes matter.
         if !minute && !payload.contains("\"closed\":true") {
             continue;
         }
@@ -233,7 +265,6 @@ async fn price_loop(ctx: &Arc<Ctx>, client: &redis::Client) -> redis::RedisResul
             tokio::spawn(deliver(ctx.clone(), fire));
         }
     }
-    Ok(())
 }
 
 async fn deliver(ctx: Arc<Ctx>, fire: Fire) {
@@ -303,6 +334,7 @@ async fn evaluate_scripts(
         };
         if a.once {
             ctx.scripts.lock().await.remove(&a.id);
+            ctx.scripts_changed.notify_one();
         }
         tracing::info!(alert = %a.id, %ticker, %interval, price = closed.close, "script alert fired");
         notify(

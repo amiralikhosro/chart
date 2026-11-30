@@ -94,7 +94,7 @@
 | ---------------- | -------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
 | Monorepo         | pnpm + Turborepo, Cargo workspace inside                                                                                         | shared types/packages, one CI                                                                                              |
 | Web app          | Next.js (App Router) + React + TypeScript + Tailwind + Zustand + TanStack Query                                                  | SSR for SEO symbol pages, fast client chart workspace                                                                      |
-| Chart engine     | **Phase 1: Lightweight Charts v5** (Apache-2.0) behind our own `ChartCore` interface; **Phase 3: own engine** (Canvas2D + WebGL) | v5 has panes, custom series, pane/series primitives → ship fast; interface lets us swap renderer without touching app code |
+| Chart engine     | **Own engine** (Canvas 2D, `chart-core/src/engine`) behind our `ChartCore` interface (shipped; replaced the Phase 1 Lightweight Charts adapter); WebGL later if needed | full control of panes, axes, interaction and branding; app code never saw the swap |
 | Drawing tools    | Our own primitives-based tool framework (state machine per tool, hit-testing, anchors in time/price space)                       | 110+ tools need one consistent model                                                                                       |
 | Indicators       | Rust crate `engine-core` → WASM (wasm-bindgen) + native                                                                          | single source of truth (§2.1)                                                                                              |
 | Script language  | Own DSL: lexer/parser (Rust) → typed AST → bytecode VM with series semantics; sandboxed                                          | determinism, safety, speed                                                                                                 |
@@ -128,7 +128,7 @@ crates/
   lang/             DSL lexer/parser/typechecker/VM
   lang-lsp/         language server
 packages/
-  chart-core/       ChartCore interface + adapters (LWC now, own engine later)
+  chart-core/       ChartCore interface + own chart engine (engine/)
   chart-tools/      drawing tools framework
   ui/               design system (Tailwind + Radix)
   sdk/              public TS plugin/indicator SDK
@@ -190,7 +190,7 @@ infra/              docker-compose, k8s, terraform
 
 - **Original brand**: name, logo, colors, icons, marketing copy, and UI assets must be ours. Mimic _capabilities and UX patterns_, not trade dress.
 - **Pine Script** is TradingView's proprietary language/trademark → our DSL is our own design; we may offer a _migration helper_, but don't market it as "Pine".
-- **Lightweight Charts** is Apache-2.0: keep its license + attribution notice (required by its NOTICE). Do **not** use TradingView's _Advanced Charts / Trading Platform_ library (licensed, forbids competing products).
+- The chart renderer is our own (no Lightweight Charts since the engine swap). Do **not** use TradingView's _Advanced Charts / Trading Platform_ library (licensed, forbids competing products).
 - Market data licensing (§4); financial disclaimers; GDPR/CCPA for user data.
 
 ---

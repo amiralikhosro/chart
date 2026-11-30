@@ -75,7 +75,7 @@ export function Heatmap() {
   );
 
   const pill = (active: boolean) =>
-    `h-7 rounded-md border px-2.5 text-sm ${
+    `h-8 rounded-md border px-2.5 text-sm ${
       active
         ? 'border-accent bg-accent/15 text-fg'
         : 'border-border text-fg-muted hover:bg-surface-raised hover:text-fg'
@@ -120,7 +120,7 @@ export function Heatmap() {
           aria-label="Exchange"
           value={exchange}
           onChange={(e) => setExchange(e.target.value)}
-          className="h-7 rounded-md border border-border bg-bg px-1 text-sm"
+          className="h-8 rounded-md border border-border bg-bg px-1 text-sm"
         >
           {(exchanges.data ?? [{ id: 'BINANCE', symbols: 0 }]).map((x) => (
             <option key={x.id} value={x.id}>
@@ -132,7 +132,7 @@ export function Heatmap() {
           aria-label="Market"
           value={market}
           onChange={(e) => setMarket(e.target.value as 'spot' | 'perp')}
-          className="h-7 rounded-md border border-border bg-bg px-1 text-sm"
+          className="h-8 rounded-md border border-border bg-bg px-1 text-sm"
         >
           <option value="spot">Spot</option>
           <option value="perp">Perpetuals</option>
@@ -155,8 +155,12 @@ export function Heatmap() {
           {tiles.map((t) => {
             const r = t.item;
             const change = r[metric];
-            const big = t.w > 44 && t.h > 26;
-            const font = Math.max(10, Math.min(28, Math.sqrt(t.w * t.h) / 6));
+            // Labels never go below 11px: a tile too small for a readable name stays blank
+            // (the hover card has the details). ~0.62em per glyph for the semibold sans.
+            const font = Math.max(11, Math.min(28, Math.sqrt(t.w * t.h) / 6));
+            const big = t.w - 8 > r.base.length * font * 0.62 && t.h > font * 1.5;
+            const pctFont = Math.max(11, font * 0.72);
+            const showPct = big && t.h > font * 1.3 + pctFont * 1.4 && t.w - 8 > pctFont * 4.2;
             return (
               <li key={r.ticker} className="contents">
                 <Link
@@ -180,8 +184,8 @@ export function Heatmap() {
                   }}
                 >
                   {big && <span className="font-semibold">{r.base}</span>}
-                  {big && t.h > font * 2.6 && (
-                    <span className="opacity-90" style={{ fontSize: font * 0.7 }}>
+                  {showPct && (
+                    <span className="tabular-nums opacity-90" style={{ fontSize: pctFont }}>
                       {change == null ? '—' : formatPct(change)}
                     </span>
                   )}
@@ -200,7 +204,7 @@ function Legend({ scale }: { scale: number }) {
   const stops = [-1, -0.5, -0.125, 0, 0.125, 0.5, 1].map((t) => heatColor(t * scale, scale));
   return (
     <figure
-      className="ml-auto flex flex-col gap-0.5 text-[11px] text-fg-muted"
+      className="ml-auto flex flex-col gap-0.5 text-2xs text-fg-muted"
       aria-label="Color scale"
     >
       <div

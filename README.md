@@ -48,7 +48,7 @@ pnpm dev                      # web :3000, api :4000
 | `apps/api`             | Fastify API: auth (Better Auth), health, app data (Drizzle) |
 | `packages/types`       | Shared zod schemas (Bar, SymbolInfo, Interval…)             |
 | `packages/ui`          | Design tokens (Tailwind v4 `@theme`) + components           |
-| `packages/chart-core`  | `ChartCore` renderer interface + Lightweight Charts adapter |
+| `packages/chart-core`  | `ChartCore` interface + our own Canvas 2D chart engine     |
 | `packages/engine-wasm` | wasm-pack output of `crates/engine-wasm`                    |
 | `crates/engine-core`   | Streaming indicators (Rust), shared by browser and servers  |
 | `crates/engine-wasm`   | WASM bindings                                               |
@@ -76,7 +76,7 @@ Binance WS !miniTicker@arr ──┘     │   └──> market.symbol_stats <�
 
 Venues: `INGEST_VENUES=binance,lbank,bybit,okx,binance-perp,bybit-perp,okx-perp,lbank-perp` (default all; `services/ingest/src/venue.rs`). Per venue `INGEST_MAX_SYMBOLS_<VENUE>` / `INGEST_TOP_<VENUE>` override the universe size. LBank's daily bars follow its UTC+8 trading day (symbols carry `timezone = Asia/Shanghai`); venues without a closed-bar flag get closes inferred when the next bar starts.
 
-Universe: on start, ingest ranks every trading USDT spot pair (stablecoin and leveraged-token bases excluded) by 24h quote volume and tracks the top `INGEST_MAX_SYMBOLS` (300); the top `INGEST_TOP` (50) get `BACKFILL_1M_DAYS` (30) of 1m history, the rest `BACKFILL_1M_DAYS_STANDARD` (7); all get `BACKFILL_1D_DAYS` (~4 years) of daily bars. `INGEST_SYMBOLS=BTCUSDT,…` pins an explicit list instead.
+Universe: on start, ingest ranks every trading USDT spot pair (stablecoin and leveraged-token bases excluded) by 24h quote volume and tracks the top `INGEST_MAX_SYMBOLS` (300); the top `INGEST_TOP` (50) get `BACKFILL_1M_DAYS` (30) of 1m history, the rest `BACKFILL_1M_DAYS_STANDARD` (7); all get `BACKFILL_1D_DAYS` (~7 years, from ~2020) of daily bars (1W/1M derive from 1D). `BACKFILL_DEEP_BASES` (default `BTC,AAVE,XLM,GOLD,UGOLD`) always get top-tier 1m depth on spot and perp. `INGEST_SYMBOLS=BTCUSDT,…` pins an explicit list instead.
 
 Only 1m and 1D are streamed (2 streams per symbol, 100 symbols per connection); ingest derives 3m–4h from 1m and 1W/1M from 1D itself (`services/ingest/src/aggregate.rs`, seeded from the database after each gap backfill) and publishes every interval. First start backfills for roughly 10–20 minutes; restarts resume from `market.backfill_state`. If `HTTPS_PROXY` is set, ingest tunnels the WebSockets through it.
 
@@ -86,4 +86,4 @@ web 3000 · api 4000 · gateway 4100 · postgres 5432 · redis 6379
 
 ## Third-party notices
 
-Charts are rendered with [Lightweight Charts™](https://github.com/tradingview/lightweight-charts) (Apache-2.0, © TradingView, Inc.). Its attribution logo stays enabled to satisfy the license notice.
+Charts are rendered by our own engine (`packages/chart-core/src/engine`, Canvas 2D); no third-party charting library is used.

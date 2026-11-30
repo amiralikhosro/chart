@@ -2,6 +2,7 @@
 
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
+import { Button } from '@repo/ui';
 import { useModal } from '@/lib/use-modal';
 import {
   describeCondition,
@@ -176,7 +177,7 @@ export function AlertDialog({
   };
 
   const field =
-    'h-8 w-full rounded-md border border-border bg-bg px-2 text-sm outline-none focus:border-accent';
+    'h-9 w-full rounded-md border border-border bg-bg px-2 text-sm outline-none focus:border-accent';
   return (
     <div
       className="fixed inset-0 z-50 grid place-items-center bg-black/40"
@@ -191,7 +192,7 @@ export function AlertDialog({
           e.preventDefault();
           void submit();
         }}
-        className="w-[min(400px,92vw)] rounded-lg border border-border bg-surface p-5 shadow-2xl"
+        className="w-[min(400px,92vw)] rounded-lg border border-border bg-surface p-5 shadow-menu"
       >
         <h2 className="mb-4 text-lg font-semibold">Alert on {symbolOf(ticker)}</h2>
         {signedOut ? (
@@ -200,13 +201,9 @@ export function AlertDialog({
               Alerts run on the server around the clock, so they belong to an account. Sign in (top
               right) to create one.
             </p>
-            <button
-              type="button"
-              onClick={onClose}
-              className="h-9 w-full rounded-md border border-border text-sm hover:bg-surface-raised"
-            >
+            <Button variant="outline" className="w-full justify-center" onClick={onClose}>
               Close
-            </button>
+            </Button>
           </>
         ) : secret ? (
           <>
@@ -221,17 +218,37 @@ export function AlertDialog({
             >
               {secret}
             </code>
-            <button
-              type="button"
-              onClick={onClose}
-              className="h-9 w-full rounded-md bg-accent text-sm font-medium text-accent-fg"
-            >
+            <Button className="w-full justify-center" onClick={onClose}>
               Done
-            </button>
+            </Button>
           </>
         ) : (
           <>
-            <div role="tablist" aria-label="Alert type" className="mb-3 flex gap-1 text-sm">
+            <div
+              role="tablist"
+              aria-label="Alert type"
+              className="mb-3 flex gap-1 text-sm"
+              onKeyDown={(e) => {
+                // Arrow/Home/End move between the (roving-tabindex) tabs.
+                const tabs = [...e.currentTarget.querySelectorAll<HTMLElement>('[role=tab]')];
+                const i = tabs.findIndex((t) => t === document.activeElement);
+                if (i < 0) return;
+                const next =
+                  e.key === 'ArrowRight'
+                    ? (i + 1) % tabs.length
+                    : e.key === 'ArrowLeft'
+                      ? (i - 1 + tabs.length) % tabs.length
+                      : e.key === 'Home'
+                        ? 0
+                        : e.key === 'End'
+                          ? tabs.length - 1
+                          : -1;
+                if (next < 0) return;
+                e.preventDefault();
+                tabs[next]!.focus();
+                tabs[next]!.click();
+              }}
+            >
               {(
                 [
                   ...(line ? ['line' as const] : []),
@@ -245,8 +262,9 @@ export function AlertDialog({
                   type="button"
                   role="tab"
                   aria-selected={mode === m}
+                  tabIndex={mode === m ? 0 : -1}
                   onClick={() => setMode(m)}
-                  className={`flex-1 rounded-md px-2 py-1 capitalize ${mode === m ? 'bg-surface-raised text-fg' : 'text-fg-muted hover:text-fg'}`}
+                  className={`h-8 flex-1 rounded-md px-2 capitalize ${mode === m ? 'bg-surface-raised text-fg' : 'text-fg-muted hover:text-fg'}`}
                 >
                   {m}
                 </button>
@@ -449,19 +467,12 @@ export function AlertDialog({
               </p>
             )}
             <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={onClose}
-                className="h-9 rounded-md px-3 text-sm text-fg-muted hover:bg-surface-raised"
-              >
+              <Button variant="ghost" onClick={onClose}>
                 Cancel
-              </button>
-              <button
-                type="submit"
-                className="h-9 rounded-md bg-accent px-4 text-sm font-medium text-accent-fg hover:bg-accent/90"
-              >
+              </Button>
+              <Button type="submit" className="px-4">
                 Create
-              </button>
+              </Button>
             </div>
           </>
         )}

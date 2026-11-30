@@ -6,6 +6,7 @@ import type {
   DrawingStyle,
   IntervalKind,
   MagnetMode,
+  ToolDefaults,
   ToolId,
 } from './drawings/model';
 import type { ProfileData } from './profile-layer';
@@ -216,6 +217,8 @@ export interface ChartCore {
   prependBars(bars: readonly Bar[]): void;
   /** Update the last bar or append a new one (realtime). Older bars are ignored. */
   updateBar(bar: Bar): void;
+  /** Drop the oldest `count` bars, shifting the viewport so the visible window stays put. */
+  dropOldestBars(count: number): void;
   setPricePrecision(precision: number): void;
   setTheme(theme: ChartTheme): void;
   fitContent(): void;
@@ -239,6 +242,8 @@ export interface ChartCore {
   deleteDrawing(id: string): void;
   /** Abandon a drawing in progress, else clear the selection. */
   cancelDrawing(): void;
+  /** Enter: end an open-ended drawing in progress (a path) once it has two points. */
+  finishDrawing(): void;
   selectedDrawing(): string | null;
   /** Select a drawing (emits a 'select' event); null clears the selection. */
   selectDrawing(id: string | null): void;
@@ -250,6 +255,8 @@ export interface ChartCore {
   /** Delete the selected drawings (locked ones stay), as one change. */
   deleteSelectedDrawings(): void;
   setDrawingStyle(style: DrawingStyle): void;
+  /** Style/options new drawings of a tool start with (e.g. a saved Fib preset). */
+  setToolDefaults(defaults: ToolDefaults): void;
   /** Magnet for drawing points (`true` = strong, `false` = off). */
   setMagnet(mode: MagnetMode | boolean): void;
   onDrawingEvent(callback: (e: DrawingEvent) => void): Unsubscribe;

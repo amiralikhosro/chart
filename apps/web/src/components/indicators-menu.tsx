@@ -2,10 +2,13 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { INDICATORS, supports } from '@/lib/indicators';
+import { useShallow } from 'zustand/react/shallow';
 import { useWorkspace } from '@/lib/store';
 
 export function IndicatorsMenu() {
-  const { studies, addStudy, interval } = useWorkspace();
+  const { studies, addStudy, interval } = useWorkspace(
+    useShallow((s) => ({ studies: s.studies, addStudy: s.addStudy, interval: s.interval })),
+  );
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
   const root = useRef<HTMLDivElement>(null);
@@ -47,7 +50,7 @@ export function IndicatorsMenu() {
       >
         Indicators
         {studies.length > 0 && (
-          <span className="rounded bg-surface-raised px-1 font-mono text-[11px] text-fg">
+          <span className="rounded bg-surface-raised px-1 font-mono text-2xs text-fg">
             {studies.length}
           </span>
         )}
@@ -56,7 +59,7 @@ export function IndicatorsMenu() {
         <div
           role="dialog"
           aria-label="Indicators"
-          className="absolute left-0 top-9 z-40 w-80 max-md:fixed max-md:inset-x-2 max-md:top-12 max-md:w-auto max-md:max-h-[75dvh] max-md:overflow-y-auto overflow-hidden rounded-lg border border-border bg-surface shadow-2xl"
+          className="absolute left-0 top-9 z-40 w-80 max-md:fixed max-md:inset-x-2 max-md:top-12 max-md:w-auto max-md:max-h-[75dvh] max-md:overflow-y-auto overflow-hidden rounded-lg border border-border bg-surface shadow-menu"
           onKeyDown={(e) => e.key === 'Escape' && setOpen(false)}
         >
           <input
@@ -76,19 +79,19 @@ export function IndicatorsMenu() {
                   <button
                     type="button"
                     onClick={() => addStudy(d.id)}
-                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-surface-raised"
+                    className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-surface-raised"
                   >
                     <span className="flex-1">{d.name}</span>
                     {count > 0 && (
                       <span
-                        className="rounded bg-surface-raised px-1 font-mono text-[11px] text-fg"
+                        className="rounded bg-surface-raised px-1 font-mono text-2xs text-fg"
                         aria-label={`${count} on chart`}
                       >
                         {count}
                       </span>
                     )}
-                    {!available && <span className="text-[11px] text-fg-muted">intraday only</span>}
-                    <span className="text-[11px] text-fg-muted">
+                    {!available && <span className="text-2xs text-fg-muted">intraday only</span>}
+                    <span className="text-2xs text-fg-muted">
                       {d.pane === 'overlay' ? 'overlay' : 'pane'}
                     </span>
                   </button>

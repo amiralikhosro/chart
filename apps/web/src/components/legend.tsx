@@ -1,7 +1,9 @@
 import type { Bar, Interval } from '@repo/types';
 import { useWorkspace, type StudyInstance } from '@/lib/store';
 import { StudyChips } from './study-chips';
+import type { PaneRole } from '@/lib/second-timeframe';
 import { exchangeOf, formatPct, formatPrice, formatVolume, symbolOf } from '@/lib/format';
+import { UiIcon } from './ui-icons';
 
 interface Props {
   compare: string[];
@@ -14,6 +16,8 @@ interface Props {
   prev: Bar | undefined;
   /** Brick chart parameter shown next to the symbol (null on time-based charts). */
   brick?: { kind: string; size: number } | null;
+  /** Second-timeframe role of this pane (null when the chart isn't part of a pair). */
+  role?: PaneRole | null;
 }
 
 const BRICK_LABEL: Record<string, string> = {
@@ -34,6 +38,7 @@ export function Legend({
   bar,
   prev,
   brick,
+  role = null,
 }: Props) {
   const ref = prev?.close ?? bar?.open;
   const change = bar && ref ? ((bar.close - ref) / ref) * 100 : null;
@@ -43,7 +48,17 @@ export function Legend({
       className="@container pointer-events-none absolute left-3 right-20 top-2 z-10 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 overflow-hidden font-mono text-xs"
       data-testid="legend"
     >
-      <span className="font-sans text-sm font-semibold text-fg">
+      <span className="font-sans text-base font-semibold text-fg">
+        {role && (
+          <span
+            data-testid="pane-role"
+            className={`mr-1.5 rounded border px-1 py-px align-middle text-2xs font-medium uppercase tracking-wide ${
+              role === 'secondary' ? 'border-accent text-accent' : 'border-border text-fg-muted'
+            }`}
+          >
+            {role === 'secondary' ? '2nd TF' : 'Primary'}
+          </span>
+        )}
         {symbolOf(ticker)} · {interval}
         <span className="ml-1.5 font-normal text-fg-muted" data-testid="legend-exchange">
           {exchangeOf(ticker)}
@@ -93,16 +108,16 @@ function CompareChips({ compare }: { compare: string[] }) {
       {compare.map((t) => (
         <li
           key={t}
-          className="flex items-center gap-1 rounded border border-border bg-surface/80 px-1.5 py-0.5 text-fg-muted"
+          className="flex items-center gap-1 rounded-md border border-border bg-surface/80 px-1.5 py-1 text-sm text-fg-muted"
         >
           vs {symbolOf(t)}
           <button
             type="button"
             aria-label={`Stop comparing ${symbolOf(t)}`}
             onClick={() => removeCompare(t)}
-            className="hover:text-down"
+            className="grid size-8 place-items-center rounded-md hover:text-down"
           >
-            ×
+            <UiIcon name="close" size={14} />
           </button>
         </li>
       ))}

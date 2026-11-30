@@ -9,6 +9,7 @@ use crate::universe::{Stats, Tier};
 
 #[derive(Debug, Clone, Copy)]
 pub enum Table {
+    Second,
     Minute,
     Day,
 }
@@ -16,6 +17,7 @@ pub enum Table {
 impl Table {
     pub fn name(self) -> &'static str {
         match self {
+            Self::Second => "market.bars_1s",
             Self::Minute => "market.bars_1m",
             Self::Day => "market.bars_1d",
         }
@@ -23,18 +25,22 @@ impl Table {
     /// Key used in `market.backfill_state`.
     pub fn key(self) -> &'static str {
         match self {
+            Self::Second => "bars_1s",
             Self::Minute => "bars_1m",
             Self::Day => "bars_1d",
         }
     }
     pub fn binance_interval(self) -> &'static str {
         match self {
+            // 1s is trade-built only; never fetched as venue klines.
+            Self::Second => "1s",
             Self::Minute => "1m",
             Self::Day => "1d",
         }
     }
     pub fn step_ms(self) -> i64 {
         match self {
+            Self::Second => 1_000,
             Self::Minute => 60_000,
             Self::Day => 86_400_000,
         }

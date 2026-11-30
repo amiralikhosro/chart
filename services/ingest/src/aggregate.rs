@@ -1,6 +1,6 @@
-//! Server-side bar aggregation: every intraday interval from the 1m stream, 1W/1M from the
-//! 1D stream. Binance has one kline stream per interval, which doesn't scale to hundreds
-//! of symbols (11 streams each); aggregating 2 streams here matches the API exactly
+//! Server-side bar aggregation: every intraday interval from the 1m stream, 3D/1W/1M…12M
+//! from the 1D stream. Binance has one kline stream per interval, which doesn't scale to
+//! hundreds of symbols (20+ streams each); aggregating 2 streams here matches the API exactly
 //! (`time_bucket` over the same stored bars).
 //!
 //! A bucket that is already under way when we first see it is *seeded* from the database
@@ -14,93 +14,154 @@ use crate::binance::Bar;
 /// Derived intervals and the source they come from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Derived {
+    M2,
     M3,
     M5,
+    M10,
     M15,
     M30,
+    M45,
     H1,
     H2,
+    H3,
     H4,
+    H6,
+    H8,
+    H12,
+    D3,
     W1,
     Mo1,
+    Mo3,
+    Mo6,
+    Mo12,
 }
 
-pub const FROM_MINUTE: [Derived; 7] = [
+pub const FROM_MINUTE: [Derived; 14] = [
+    Derived::M2,
     Derived::M3,
     Derived::M5,
+    Derived::M10,
     Derived::M15,
     Derived::M30,
+    Derived::M45,
     Derived::H1,
     Derived::H2,
+    Derived::H3,
     Derived::H4,
+    Derived::H6,
+    Derived::H8,
+    Derived::H12,
 ];
-pub const FROM_DAY: [Derived; 2] = [Derived::W1, Derived::Mo1];
+pub const FROM_DAY: [Derived; 6] = [
+    Derived::D3,
+    Derived::W1,
+    Derived::Mo1,
+    Derived::Mo3,
+    Derived::Mo6,
+    Derived::Mo12,
+];
 
 const DAY: i64 = 86_400;
 
 impl Derived {
+    /// Interval name as clients and the gateway know it (matches `Interval` in @repo/types).
     pub fn name(self) -> &'static str {
         match self {
+            Self::M2 => "2m",
             Self::M3 => "3m",
             Self::M5 => "5m",
+            Self::M10 => "10m",
             Self::M15 => "15m",
             Self::M30 => "30m",
+            Self::M45 => "45m",
             Self::H1 => "1h",
             Self::H2 => "2h",
+            Self::H3 => "3h",
             Self::H4 => "4h",
+            Self::H6 => "6h",
+            Self::H8 => "8h",
+            Self::H12 => "12h",
+            Self::D3 => "3D",
             Self::W1 => "1W",
             Self::Mo1 => "1M",
+            Self::Mo3 => "3M",
+            Self::Mo6 => "6M",
+            Self::Mo12 => "12M",
         }
     }
 
     /// Source bar length in seconds.
     pub fn source_step(self) -> i64 {
-        if matches!(self, Self::W1 | Self::Mo1) {
-            DAY
-        } else {
-            60
+        if FROM_DAY.contains(&self) { DAY } else { 60 }
+    }
+
+    /// Calendar length in months for the month-based intervals.
+    fn months(self) -> Option<i64> {
+        match self {
+            Self::Mo1 => Some(1),
+            Self::Mo3 => Some(3),
+            Self::Mo6 => Some(6),
+            Self::Mo12 => Some(12),
+            _ => None,
         }
     }
 
+    /// Fixed length in seconds; `None` for month-based intervals.
     fn secs(self) -> Option<i64> {
         Some(match self {
+            Self::M2 => 120,
             Self::M3 => 180,
             Self::M5 => 300,
+            Self::M10 => 600,
             Self::M15 => 900,
             Self::M30 => 1800,
+            Self::M45 => 2700,
             Self::H1 => 3600,
             Self::H2 => 7200,
+            Self::H3 => 10_800,
             Self::H4 => 14_400,
+            Self::H6 => 21_600,
+            Self::H8 => 28_800,
+            Self::H12 => 43_200,
+            Self::D3 => 3 * DAY,
             Self::W1 => 7 * DAY,
-            Self::Mo1 => return None,
+            Self::Mo1 | Self::Mo3 | Self::Mo6 | Self::Mo12 => return None,
         })
     }
 
     /// Start of the bucket containing `t` (UNIX seconds, UTC). Weeks start on Monday,
-    /// matching Binance and the default `time_bucket` origin of `TimescaleDB`.
+    /// matching Binance and the default `time_bucket` origin of `TimescaleDB`. Month
+    /// buckets (1/3/6/12) align to January, like `time_bucket(.., 'UTC')` (origin 2000-01-01).
+    /// Fixed lengths that divide a day, and 3 days, align to the epoch: the `TimescaleDB`
+    /// origin 2000-01-03 lies a whole multiple of 3 days after it.
     pub fn bucket(self, t: i64) -> i64 {
+        if let Some(n) = self.months() {
+            let (y, m, _) = civil_from_days(t.div_euclid(DAY));
+            let index = y * 12 + i64::from(m) - 1;
+            return month_start(index - index.rem_euclid(n));
+        }
         match self {
             // 1970-01-01 was a Thursday: Monday-aligned weeks are offset by 4 days.
             Self::W1 => t - (t - 4 * DAY).rem_euclid(7 * DAY),
-            Self::Mo1 => {
-                let (y, m, _) = civil_from_days(t.div_euclid(DAY));
-                days_from_civil(y, m, 1) * DAY
-            }
             other => t - t.rem_euclid(other.secs().unwrap_or(60)),
         }
     }
 
     /// Start of the bucket after the one starting at `start`.
     pub fn next(self, start: i64) -> i64 {
-        match self {
-            Self::Mo1 => {
-                let (y, m, _) = civil_from_days(start.div_euclid(DAY));
-                let (y, m) = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
-                days_from_civil(y, m, 1) * DAY
-            }
-            other => start + other.secs().unwrap_or(60),
+        if let Some(n) = self.months() {
+            let (y, m, _) = civil_from_days(start.div_euclid(DAY));
+            return month_start(y * 12 + i64::from(m) - 1 + n);
         }
+        start + self.secs().unwrap_or(60)
     }
+}
+
+/// UNIX seconds of the first day of month `index` (= year × 12 + month − 1).
+fn month_start(index: i64) -> i64 {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let month = index.rem_euclid(12) as u32 + 1;
+    days_from_civil(index.div_euclid(12), month, 1) * DAY
 }
 
 /// Aggregate of the source bars in `[bucket start, boundary)` from the database.
@@ -293,6 +354,82 @@ mod tests {
             low: l,
             close: c,
             volume: v,
+        }
+    }
+
+    #[test]
+    fn new_intraday_buckets_align_to_the_day() {
+        let at = |h: i64, m: i64| T0 + h * 3600 + m * 60;
+        assert_eq!(Derived::M45.bucket(at(1, 50)), at(1, 30));
+        assert_eq!(Derived::M10.bucket(at(0, 29)), at(0, 20));
+        assert_eq!(Derived::M2.bucket(at(0, 3)), at(0, 2));
+        assert_eq!(Derived::H3.bucket(at(8, 59)), at(6, 0));
+        assert_eq!(Derived::H6.bucket(at(17, 0)), at(12, 0));
+        assert_eq!(Derived::H8.bucket(at(23, 59)), at(16, 0));
+        assert_eq!(Derived::H12.bucket(at(13, 0)), at(12, 0));
+        assert_eq!(Derived::H8.next(at(8, 0)), at(16, 0));
+        // 45 minutes divides a day (32 buckets), so buckets restart at every midnight.
+        assert_eq!(Derived::M45.bucket(at(24, 10)), at(24, 0));
+    }
+
+    #[test]
+    fn three_day_buckets_match_timescale_origin() {
+        // time_bucket('3 days') uses origin 2000-01-03, a whole multiple of 3 days after
+        // the epoch, so epoch-aligned buckets are the same buckets.
+        let origin = days_from_civil(2000, 1, 3) * DAY;
+        let start = Derived::D3.bucket(T0);
+        assert_eq!((start - origin).rem_euclid(3 * DAY), 0);
+        assert!(T0 - start < 3 * DAY);
+        assert_eq!(Derived::D3.next(start), start + 3 * DAY);
+        assert_eq!(Derived::D3.source_step(), DAY);
+    }
+
+    #[test]
+    fn multi_month_buckets_align_to_january() {
+        let at = |y: i64, m: u32, d: u32| days_from_civil(y, m, d) * DAY;
+        // Quarters: Jan/Apr/Jul/Oct.
+        assert_eq!(Derived::Mo3.bucket(T0), at(2026, 10, 1));
+        assert_eq!(Derived::Mo3.bucket(at(2026, 9, 30)), at(2026, 7, 1));
+        assert_eq!(Derived::Mo3.next(at(2026, 10, 1)), at(2027, 1, 1));
+        // Half years: Jan/Jul.
+        assert_eq!(Derived::Mo6.bucket(T0), at(2026, 7, 1));
+        assert_eq!(Derived::Mo6.bucket(at(2027, 1, 1)), at(2027, 1, 1));
+        assert_eq!(Derived::Mo6.next(at(2026, 7, 1)), at(2027, 1, 1));
+        // Years.
+        assert_eq!(Derived::Mo12.bucket(T0), at(2026, 1, 1));
+        assert_eq!(Derived::Mo12.next(at(2026, 1, 1)), at(2027, 1, 1));
+        // Before the epoch (negative month indices) still floors correctly.
+        assert_eq!(Derived::Mo3.bucket(at(1969, 12, 31)), at(1969, 10, 1));
+        assert_eq!(Derived::Mo12.bucket(at(1969, 6, 1)), at(1969, 1, 1));
+    }
+
+    #[test]
+    fn quarter_closes_on_its_last_day_and_names_match_clients() {
+        let mut a = Aggregator::default();
+        let q4 = Derived::Mo3.bucket(T0);
+        a.seed(
+            1,
+            Derived::Mo3,
+            Seed {
+                start: q4,
+                boundary: days_from_civil(2026, 12, 30) * DAY,
+                agg: Some(bar(q4, 1.0, 2.0, 0.5, 1.5, 10.0)),
+            },
+        );
+        let dec30 = days_from_civil(2026, 12, 30) * DAY;
+        let u = a.on_source(1, false, bar(dec30, 1.5, 1.6, 1.4, 1.5, 1.0), true);
+        assert!(!u.iter().any(|u| u.interval == Derived::Mo3 && u.closed));
+        let u = a.on_source(1, false, bar(dec30 + DAY, 1.5, 1.7, 1.4, 1.6, 1.0), true);
+        assert!(u.iter().any(|u| u.interval == Derived::Mo3 && u.closed));
+        let names: Vec<&str> = FROM_MINUTE
+            .iter()
+            .chain(FROM_DAY.iter())
+            .map(|d| d.name())
+            .collect();
+        for n in [
+            "2m", "10m", "45m", "3h", "6h", "8h", "12h", "3D", "3M", "6M", "12M",
+        ] {
+            assert!(names.contains(&n), "{n} missing");
         }
     }
 

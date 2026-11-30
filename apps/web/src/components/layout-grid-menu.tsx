@@ -104,7 +104,7 @@ export function LayoutGridMenu() {
         <div
           role="dialog"
           aria-label="Chart layout"
-          className="absolute left-0 top-9 z-40 w-60 max-md:fixed max-md:inset-x-2 max-md:top-12 max-md:w-auto max-md:max-h-[75dvh] max-md:overflow-y-auto rounded-lg border border-border bg-surface p-2 shadow-2xl"
+          className="absolute left-0 top-9 z-40 w-60 max-md:fixed max-md:inset-x-2 max-md:top-12 max-md:w-auto max-md:max-h-[75dvh] max-md:overflow-y-auto rounded-lg border border-border bg-surface p-2 shadow-menu"
         >
           <div role="group" aria-label="Grid" className="mb-2 grid grid-cols-4 gap-1">
             {GRIDS.map((g) => (
@@ -124,7 +124,7 @@ export function LayoutGridMenu() {
               </button>
             ))}
           </div>
-          <p className="px-1 pb-1 text-[11px] uppercase tracking-wide text-fg-muted">
+          <p className="px-1 pb-1 text-2xs font-medium text-fg-muted">
             Sync between charts
           </p>
           {SYNCS.map(({ key, label }) => (

@@ -1,5 +1,7 @@
-//! Realtime gateway: one Redis pub/sub connection (`bars:*`) fanned out to WebSocket
-//! clients through a broadcast channel per `ticker:interval`.
+//! Realtime gateway: one Redis pub/sub connection fanned out to WebSocket clients through
+//! a broadcast channel per `ticker:interval`. The connection subscribes only to the
+//! `bars:{ticker}:{interval}` channels some client is watching: ingest publishes every
+//! interval of every symbol (thousands of messages a second), almost all unwatched.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -21,7 +23,8 @@ use tokio::task::JoinHandle;
 use tower_http::{cors::CorsLayer, trace::TraceLayer};
 
 pub const INTERVALS: &[&str] = &[
-    "1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "1D", "1W", "1M",
+    "1s", "1m", "2m", "3m", "5m", "10m", "15m", "30m", "45m", "1h", "2h", "3h", "4h", "6h", "8h",
+    "12h", "1D", "3D", "1W", "1M", "3M", "6M", "12M",
 ];
 const MAX_SUBSCRIPTIONS: usize = 64;
 /// Per-topic buffer; a client further behind than this skips ahead (Lagged).
@@ -51,20 +54,60 @@ pub enum ServerMsg {
     Error { message: String },
 }
 
+/// Redis (un)subscriptions requested by the hub as topics appear and are pruned.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RedisCmd {
+    Subscribe(String),
+    Unsubscribe(String),
+}
+
 /// Topic registry shared by the Redis listener and all sockets.
-#[derive(Default)]
 pub struct Hub {
     topics: Mutex<HashMap<String, broadcast::Sender<Arc<str>>>>,
+    /// Sent while holding the `topics` lock, so commands are in topic-map order.
+    cmds: mpsc::UnboundedSender<RedisCmd>,
+    cmds_rx: Mutex<Option<mpsc::UnboundedReceiver<RedisCmd>>>,
+}
+
+impl Default for Hub {
+    fn default() -> Self {
+        let (cmds, rx) = mpsc::unbounded_channel();
+        Self {
+            topics: Mutex::default(),
+            cmds,
+            cmds_rx: Mutex::new(Some(rx)),
+        }
+    }
 }
 
 impl Hub {
     fn sender(&self, topic: &str) -> broadcast::Sender<Arc<str>> {
+        let mut topics = self.topics.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(tx) = topics.get(topic) {
+            return tx.clone();
+        }
+        let tx = broadcast::channel(TOPIC_CAPACITY).0;
+        topics.insert(topic.to_owned(), tx.clone());
+        let _ = self.cmds.send(RedisCmd::Subscribe(topic.to_owned()));
+        tx
+    }
+
+    /// The command stream for the Redis listener (once; `None` afterwards).
+    pub fn take_commands(&self) -> Option<mpsc::UnboundedReceiver<RedisCmd>> {
+        self.cmds_rx
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    }
+
+    /// Topics currently registered (resubscribed after a Redis reconnect).
+    pub fn topic_keys(&self) -> Vec<String> {
         self.topics
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .entry(topic.to_owned())
-            .or_insert_with(|| broadcast::channel(TOPIC_CAPACITY).0)
-            .clone()
+            .keys()
+            .cloned()
+            .collect()
     }
 
     /// Deliver a payload published on Redis channel `bars:{ticker}:{interval}`.
@@ -92,7 +135,13 @@ impl Hub {
     pub fn prune(&self) -> usize {
         let mut topics = self.topics.lock().unwrap_or_else(PoisonError::into_inner);
         let before = topics.len();
-        topics.retain(|_, tx| tx.receiver_count() > 0);
+        topics.retain(|topic, tx| {
+            let keep = tx.receiver_count() > 0;
+            if !keep {
+                let _ = self.cmds.send(RedisCmd::Unsubscribe(topic.clone()));
+            }
+            keep
+        });
         before - topics.len()
     }
 
@@ -237,10 +286,14 @@ async fn forward(mut rx: broadcast::Receiver<Arc<str>>, out: mpsc::Sender<Arc<st
 
 /// Redis listener with reconnect. Runs forever.
 pub async fn run_redis(url: String, hub: Arc<Hub>) {
+    let Some(mut cmds) = hub.take_commands() else {
+        tracing::error!("redis listener already running");
+        return;
+    };
     let mut backoff = Duration::from_secs(1);
     loop {
         let started = tokio::time::Instant::now();
-        match listen(&url, &hub).await {
+        match listen(&url, &hub, &mut cmds).await {
             Ok(()) => tracing::warn!("redis pub/sub stream ended"),
             Err(e) => tracing::error!(error = %e, "redis pub/sub failed"),
         }
@@ -266,16 +319,38 @@ pub async fn prune_topics(hub: Arc<Hub>) {
     }
 }
 
-async fn listen(url: &str, hub: &Hub) -> redis::RedisResult<()> {
-    let mut pubsub = redis::Client::open(url)?.get_async_pubsub().await?;
-    pubsub.psubscribe("bars:*").await?;
-    tracing::info!("subscribed to redis bars:*");
-    let mut messages = pubsub.on_message();
-    while let Some(msg) = messages.next().await {
-        let payload: String = msg.get_payload()?;
-        hub.publish(msg.get_channel_name(), payload.into());
+async fn listen(
+    url: &str,
+    hub: &Hub,
+    cmds: &mut mpsc::UnboundedReceiver<RedisCmd>,
+) -> redis::RedisResult<()> {
+    let (mut sink, mut messages) = redis::Client::open(url)?
+        .get_async_pubsub()
+        .await?
+        .split();
+    // Commands queued while disconnected are superseded by the current topic set; any
+    // sent after this drain describe changes made after the snapshot below (replaying
+    // them is idempotent).
+    while cmds.try_recv().is_ok() {}
+    let topics = hub.topic_keys();
+    if !topics.is_empty() {
+        let channels: Vec<String> = topics.iter().map(|t| format!("bars:{t}")).collect();
+        sink.subscribe(&channels).await?;
     }
-    Ok(())
+    tracing::info!(topics = topics.len(), "redis listener connected");
+    loop {
+        tokio::select! {
+            msg = messages.next() => {
+                let Some(msg) = msg else { return Ok(()) };
+                let payload: String = msg.get_payload()?;
+                hub.publish(msg.get_channel_name(), payload.into());
+            }
+            Some(cmd) = cmds.recv() => match cmd {
+                RedisCmd::Subscribe(t) => sink.subscribe(format!("bars:{t}")).await?,
+                RedisCmd::Unsubscribe(t) => sink.unsubscribe(format!("bars:{t}")).await?,
+            },
+        }
+    }
 }
 
 #[cfg(test)]
@@ -285,6 +360,18 @@ mod tests {
     use tower::ServiceExt;
 
     use super::*;
+
+    #[test]
+    fn full_interval_set_is_allowed() {
+        for i in [
+            "1s", "1m", "2m", "3m", "5m", "10m", "15m", "30m", "45m", "1h", "2h", "3h", "4h", "6h",
+            "8h", "12h", "1D", "3D", "1W", "1M", "3M", "6M", "12M",
+        ] {
+            assert!(topic("A:B", i).is_ok(), "{i} refused");
+        }
+        assert!(topic("A:B", "7m").is_err());
+        assert_eq!(INTERVALS.len(), 23);
+    }
 
     #[tokio::test]
     async fn idle_topics_are_pruned_and_long_tickers_refused() {
@@ -296,6 +383,22 @@ mod tests {
         assert_eq!(hub.topic_count(), 1);
         drop(rx);
         assert_eq!(hub.prune(), 1);
+        // Redis follows the topic set: subscribe on first use, unsubscribe on prune.
+        let mut cmds = hub.take_commands().unwrap();
+        let mut seen = Vec::new();
+        while let Ok(c) = cmds.try_recv() {
+            seen.push(c);
+        }
+        assert_eq!(
+            seen,
+            [
+                RedisCmd::Subscribe("BINANCE:BTCUSDT:1m".into()),
+                RedisCmd::Subscribe("X:JUNK:1m".into()),
+                RedisCmd::Unsubscribe("X:JUNK:1m".into()),
+                RedisCmd::Unsubscribe("BINANCE:BTCUSDT:1m".into()),
+            ]
+        );
+        assert!(hub.take_commands().is_none());
         assert!(topic(&format!("A:{}", "B".repeat(60)), "1m").is_err());
         assert!(topic("BINANCE:BTCUSDT.P", "1m").is_ok());
     }

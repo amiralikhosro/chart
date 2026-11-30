@@ -16,6 +16,7 @@ import { useToasts } from '@/lib/toasts';
 import { ScriptLibrary } from './script-library-dialog';
 import { StrategyTester } from './strategy-tester';
 import { TradingPanel } from './trading-panel';
+import { UiIcon } from './ui-icons';
 
 const PANEL_LABEL = {
   editor: 'Script editor',
@@ -113,7 +114,7 @@ export function ScriptEditor() {
     }
   };
 
-  const btn = 'h-7 rounded-md px-2.5 text-sm hover:bg-surface-raised disabled:opacity-50';
+  const btn = 'h-8 rounded-md px-2.5 text-sm hover:bg-surface-raised disabled:opacity-50';
   return (
     <section
       aria-label="Script editor"
@@ -131,7 +132,7 @@ export function ScriptEditor() {
             role="tab"
             aria-selected={tab === t}
             onClick={() => setTab(t)}
-            className={`px-2 py-1.5 text-xs font-semibold uppercase tracking-wide ${
+            className={`px-2 py-1.5 text-xs font-medium ${
               tab === t ? 'border-b-2 border-accent text-fg' : 'text-fg-muted hover:text-fg'
             }`}
           >
@@ -144,7 +145,7 @@ export function ScriptEditor() {
           aria-label="Close panel"
           onClick={() => setOpen(false)}
         >
-          ✕
+          <UiIcon name="close" />
         </button>
       </div>
       {tab === 'tester' && <StrategyTester />}
@@ -157,7 +158,7 @@ export function ScriptEditor() {
           value={name}
           maxLength={80}
           onChange={(e) => patch({ name: e.target.value })}
-          className="h-7 w-48 rounded-md border border-transparent bg-transparent px-2 text-sm font-medium outline-none hover:border-border focus:border-accent"
+          className="h-8 w-48 rounded-md border border-transparent bg-transparent px-2 text-sm font-medium outline-none hover:border-border focus:border-accent"
         />
         <button type="button" className={btn} onClick={() => setLibraryOpen(true)}>
           Open…
@@ -181,7 +182,7 @@ export function ScriptEditor() {
           type="button"
           onClick={applyToChart}
           disabled={!engine}
-          className="h-7 rounded-md bg-accent px-3 text-sm font-medium text-accent-fg hover:bg-accent/90 disabled:opacity-50"
+          className="h-8 rounded-md bg-accent px-3 text-sm font-medium text-accent-fg hover:bg-accent/90 disabled:opacity-50"
         >
           {attached ? 'Update on chart' : 'Add to chart'}
         </button>
@@ -191,7 +192,7 @@ export function ScriptEditor() {
               aria-label="Visibility"
               value={visibility}
               onChange={(e) => patch({ visibility: e.target.value as 'private' | 'public' })}
-              className="h-7 rounded-md border border-border bg-bg px-1 text-sm"
+              className="h-8 rounded-md border border-border bg-bg px-1 text-sm"
             >
               <option value="private">Private</option>
               <option value="public">Public (library)</option>
@@ -231,7 +232,7 @@ export function ScriptEditor() {
                 className="flex w-full gap-2 px-3 py-1.5 text-left hover:bg-surface-raised"
               >
                 <span className={d.severity === 'error' ? 'text-down' : 'text-accent'}>
-                  {d.severity === 'error' ? '●' : '▲'}
+                  {d.severity === 'error' ? <UiIcon name="close" size={14} /> : <UiIcon name="warning" size={14} />}
                 </span>
                 <span className="flex-1">{d.message}</span>
                 <span className="font-mono text-fg-muted">

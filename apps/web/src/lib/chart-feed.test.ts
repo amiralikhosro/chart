@@ -16,6 +16,7 @@ function setup(pages: BarsResponse[]) {
     setBars: vi.fn(),
     prependBars: vi.fn(),
     updateBar: vi.fn(),
+    dropOldestBars: vi.fn(),
     fitContent: vi.fn(),
     nearStart: null as null | (() => void),
     onNearStart(cb: () => void) {
@@ -115,5 +116,105 @@ describe('ChartFeed', () => {
     release(page([bar(1)]));
     await started;
     expect(chart.setBars).not.toHaveBeenCalled();
+  });
+
+  it('requests a smaller page for 1s and caps retained live bars', async () => {
+    const start = 1_000_000;
+    const initial = Array.from({ length: 500 }, (_, i) => bar(start + i));
+    const { chart, deps } = setup([
+      { ticker: 'T', interval: '1s', bars: initial, noMoreData: false },
+    ]);
+    // push() hard-codes 1m in the update; drive onLive via the subscribe callback path.
+    let live = null as ((u: BarUpdate) => void) | null;
+    deps.subscribe = (_t, _i, cb) => {
+      live = cb;
+      return () => {
+        live = null;
+      };
+    };
+    const feed = new ChartFeed(chart, deps, 'T', '1s');
+    await feed.start();
+    expect(deps.fetchBars).toHaveBeenCalledWith(expect.objectContaining({ limit: 500 }));
+    for (let i = 0; i < 3_101; i++) {
+      live?.({
+        op: 'bar',
+        ticker: 'T',
+        interval: '1s',
+        closed: true,
+        bar: bar(start + 500 + i),
+      });
+    }
+    expect(chart.dropOldestBars).toHaveBeenCalled();
+    const dropped = chart.dropOldestBars.mock.calls.reduce((n, [c]) => n + c, 0);
+    expect(dropped).toBeGreaterThanOrEqual(1);
+  });
+
+  describe('1s continuity', () => {
+    const real = (time: number, close: number): Bar => ({
+      time,
+      open: close,
+      high: close,
+      low: close,
+      close,
+      volume: 4,
+    });
+
+    function setup1s(history: Bar[], now: () => number) {
+      const { chart, deps } = setup([
+        { ticker: 'T', interval: '1s', bars: history, noMoreData: false },
+      ]);
+      let live = null as ((u: BarUpdate) => void) | null;
+      deps.subscribe = (_t, _i, cb) => {
+        live = cb;
+        return () => (live = null);
+      };
+      deps.now = now;
+      const push = (b: Bar) =>
+        live?.({ op: 'bar', ticker: 'T', interval: '1s', closed: true, bar: b });
+      return { chart, deps, push };
+    }
+
+    it('fills the quiet seconds before a live trade with flat bars', async () => {
+      const { chart, deps, push } = setup1s([real(100, 50)], () => 0);
+      const feed = new ChartFeed(chart, deps, 'T', '1s');
+      await feed.start();
+      push(real(104, 52));
+      expect(chart.updateBar.mock.calls.map(([b]) => [b.time, b.close, b.volume])).toEqual([
+        [101, 50, 0],
+        [102, 50, 0],
+        [103, 50, 0],
+        [104, 52, 4],
+      ]);
+      feed.dispose();
+    });
+
+    it('keeps advancing with flat bars while no trades arrive', async () => {
+      vi.useFakeTimers();
+      try {
+        let nowMs = 101_000;
+        const { chart, deps } = setup1s([real(100, 50)], () => nowMs);
+        const feed = new ChartFeed(chart, deps, 'T', '1s');
+        await feed.start();
+        nowMs = 104_500; // wall clock at second 104: fills up to 103 (one-second lag)
+        vi.advanceTimersByTime(1000);
+        expect(chart.updateBar.mock.calls.map(([b]) => b.time)).toEqual([101, 102, 103]);
+        vi.advanceTimersByTime(1000); // nothing new yet at the same wall second
+        expect(chart.updateBar).toHaveBeenCalledTimes(3);
+        feed.dispose();
+        nowMs = 200_000;
+        vi.advanceTimersByTime(5000);
+        expect(chart.updateBar).toHaveBeenCalledTimes(3); // timer stopped on dispose
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('does not synthesize bars for other intervals', async () => {
+      const { chart, deps, push } = setup([page([bar(60), bar(120)])]);
+      const feed = new ChartFeed(chart, deps, 'T', '1m');
+      await feed.start();
+      push(bar(600));
+      expect(chart.updateBar).toHaveBeenCalledTimes(1);
+    });
   });
 });

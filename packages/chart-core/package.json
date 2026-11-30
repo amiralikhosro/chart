@@ -12,10 +12,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@repo/types": "workspace:*",
-    "@tradingview/lwc-toolkit": "^1.1.0",
-    "fancy-canvas": "2.1.0",
-    "lightweight-charts": "^5.3.0"
+    "@repo/types": "workspace:*"
   },
   "devDependencies": {
     "vitest": "^5.1.2"

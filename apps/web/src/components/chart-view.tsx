@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { barCloseTime, intervalKind } from '@/lib/time-zone';
 import { drawingHistory } from '@/lib/drawing-history';
+import { toolDefaultsOf } from '@/lib/drawing-presets';
 import { createChartCore, type ChartCore, type ChartTheme, type Drawing } from '@repo/chart-core';
 import type { Bar } from '@repo/types';
 import { fetchBars } from '@/lib/api';
@@ -14,13 +15,15 @@ import { heikinAshi, type Palette } from '@/lib/indicators';
 import { getRealtime } from '@/lib/realtime-client';
 import { useWorkspace } from '@/lib/store';
 import { useStudies } from '@/lib/use-studies';
+import { roleOf } from '@/lib/second-timeframe';
 import { syncBus } from '@/lib/sync-bus';
 import { useSymbol } from '@/lib/use-symbol';
 import { useAlertList } from '@/lib/use-alerts';
 import { usePaper, usePaperActions } from '@/lib/use-paper';
 import { tradeLines, orderIdOfLine } from '@/lib/trade-lines';
 import { BrickView, autoParams, isBrickKind, toBricks, type BrickParams } from '@/lib/bricks';
-import { DrawingProperties } from './drawing-properties';
+import { DrawingProperties as DrawingPropertiesBar } from './drawing-properties';
+import { FavoriteToolbar as FavoriteToolbarBar } from './favorite-toolbar';
 import { Legend } from './legend';
 import { ReplayControls } from './replay-controls';
 import { INDICATOR_BY_ID, resolveParams, toColumns } from '@/lib/indicators';
@@ -73,6 +76,12 @@ function themeFromCss(el: HTMLElement): { theme: ChartTheme; palette: Palette } 
   };
 }
 
+
+// Prop-less overlays read the store themselves: memoized so the per-frame legend/crosshair
+// state of ChartView doesn't re-render them.
+const DrawingProperties = memo(DrawingPropertiesBar);
+const FavoriteToolbar = memo(FavoriteToolbarBar);
+
 export function ChartView({ id }: { id: string }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [engine, setEngine] = useState<Engine | null>(null);
@@ -97,6 +106,7 @@ export function ChartView({ id }: { id: string }) {
   const hydrated = useWorkspace((s) => s.hydrated);
   const layoutRevision = useWorkspace((s) => s.layoutRevision);
   const sync = useWorkspace((s) => s.sync);
+  const role = useWorkspace((s) => roleOf(s.secondary, id));
   const ticker = state?.ticker ?? 'BINANCE:BTCUSDT';
   const interval = state?.interval ?? '1h';
   const seriesKind = state?.seriesKind ?? 'candles';
@@ -271,6 +281,13 @@ export function ChartView({ id }: { id: string }) {
     chart?.setDrawingStyle(drawingStyle);
   }, [chart, drawingStyle]);
 
+  // New drawings of a tool start from its default preset (saved customization), if any.
+  const toolPresets = useWorkspace((s) => s.toolPresets);
+  const toolDefaultPresets = useWorkspace((s) => s.toolDefaultPresets);
+  useEffect(() => {
+    chart?.setToolDefaults(toolDefaultsOf(toolPresets, toolDefaultPresets));
+  }, [chart, toolPresets, toolDefaultPresets]);
+
   // One feed per chart + ticker + interval. The wrapper mirrors the bars for studies/legend.
   useEffect(() => {
     // Replay owns the chart's data; a fresh feed starts when it ends (Fable #19).
@@ -319,6 +336,11 @@ export function ChartView({ id }: { id: string }) {
         chart.prependBars(bars);
         publish();
       },
+      dropOldestBars: (count: number) => {
+        if (count > 0 && count < all.length) all = all.slice(count);
+        chart.dropOldestBars(count);
+        publish();
+      },
       updateBar: (bar: Bar) => {
         const tail = all.at(-1);
         if (tail && bar.time < tail.time) return;
@@ -349,6 +371,8 @@ export function ChartView({ id }: { id: string }) {
         },
         prependBars: (bars) => view.prependBars(bars),
         updateBar: (bar) => view.updateBar(bar),
+        // Trim source bricks, not the displayed brick series indices.
+        dropOldestBars: (count) => view.dropOldestSource(count),
       };
     } else setBrickInfo(null);
     const feed = new ChartFeed(
@@ -437,7 +461,7 @@ export function ChartView({ id }: { id: string }) {
   }, [chart, engine]);
 
   // Volume profile of the visible bars (computed in WASM), once per frame at most.
-  const profileInst = studies.find((x) => INDICATOR_BY_ID.get(x.type)?.profile);
+  const profileInst = studies.find((x) => !x.hidden && INDICATOR_BY_ID.get(x.type)?.profile);
   const profileRef = useRef<() => void>(() => {});
   useEffect(() => {
     if (!chart || !engine) return;
@@ -578,6 +602,7 @@ export function ChartView({ id }: { id: string }) {
       onPointerUpCapture={onPickUp}
     >
       <div ref={containerRef} className="h-full w-full" data-testid="chart" />
+      {isActive && <FavoriteToolbar />}
       {isActive && <DrawingProperties />}
       {replayPick && (
         <p className="pointer-events-none absolute left-1/2 top-12 z-20 -translate-x-1/2 rounded-md bg-surface px-3 py-1.5 text-sm shadow-lg">
@@ -606,6 +631,7 @@ export function ChartView({ id }: { id: string }) {
         bar={legendBar}
         prev={prev}
         brick={brickInfo === null ? null : { kind: seriesKind, size: brickInfo }}
+        role={role}
       />
       {(feedState.status === 'loading' || !engine) && (
         <p className="pointer-events-none absolute inset-0 grid place-items-center text-sm text-fg-muted">

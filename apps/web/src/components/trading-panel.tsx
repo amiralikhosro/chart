@@ -61,7 +61,7 @@ function AccountBar({ view }: { view: AccountView }) {
   const [confirm, setConfirm] = useState(false);
   const stat = (label: string, value: string, cls = '') => (
     <div className="flex flex-col">
-      <span className="text-[11px] text-fg-muted">{label}</span>
+      <span className="text-2xs text-fg-muted">{label}</span>
       <span className={`text-sm font-medium tabular-nums ${cls}`}>{value}</span>
     </div>
   );
@@ -84,7 +84,7 @@ function AccountBar({ view }: { view: AccountView }) {
           reset.mutate(100_000);
         }}
         onBlur={() => setConfirm(false)}
-        className={`ml-auto h-7 rounded-md px-2.5 text-xs ${confirm ? 'bg-down/15 text-down' : 'text-fg-muted hover:bg-surface-raised'}`}
+        className={`ml-auto h-8 rounded-md px-2.5 text-xs ${confirm ? 'bg-down/15 text-down' : 'text-fg-muted hover:bg-surface-raised'}`}
       >
         {confirm ? 'Confirm reset to 100,000' : 'Reset account'}
       </button>
@@ -183,7 +183,7 @@ function OrderTicket({
   };
 
   const input =
-    'h-7 w-full rounded-md border border-border bg-bg px-2 text-right text-sm tabular-nums outline-none focus:border-accent';
+    'h-8 w-full rounded-md border border-border bg-bg px-2 text-right text-sm tabular-nums outline-none focus:border-accent';
   return (
     <form
       onSubmit={submit}
@@ -204,7 +204,7 @@ function OrderTicket({
             role="radio"
             aria-checked={side === s}
             onClick={() => setSide(s)}
-            className={`h-7 rounded-md font-medium ${
+            className={`h-8 rounded-md font-medium ${
               side === s
                 ? s === 'buy'
                   ? 'bg-up text-white'
@@ -224,7 +224,7 @@ function OrderTicket({
             role="tab"
             aria-selected={type === t}
             onClick={() => setType(t)}
-            className={`flex-1 rounded px-2 py-1 capitalize ${type === t ? 'bg-surface-raised text-fg' : 'text-fg-muted hover:text-fg'}`}
+            className={`flex-1 rounded px-2 py-1.5 capitalize ${type === t ? 'bg-surface-raised text-fg' : 'text-fg-muted hover:text-fg'}`}
           >
             {t}
           </button>
@@ -253,7 +253,7 @@ function OrderTicket({
           className={input}
         />
       </label>
-      <div className="grid grid-cols-4 gap-1 text-[11px]">
+      <div className="grid grid-cols-4 gap-1 text-2xs">
         {[0.1, 0.25, 0.5, 1].map((f) => (
           <button
             key={f}
@@ -349,7 +349,7 @@ function Tables({ state, view }: { state: PaperState; view: AccountView }) {
             role="tab"
             aria-selected={tab === t}
             onClick={() => setTab(t)}
-            className={`rounded px-2 py-1 capitalize ${tab === t ? 'bg-surface-raised text-fg' : 'text-fg-muted hover:text-fg'}`}
+            className={`rounded px-2 py-1.5 capitalize ${tab === t ? 'bg-surface-raised text-fg' : 'text-fg-muted hover:text-fg'}`}
           >
             {t} {t !== 'history' && <span className="text-fg-muted">{counts[t]}</span>}
           </button>
@@ -389,7 +389,7 @@ function Tables({ state, view }: { state: PaperState; view: AccountView }) {
                       <button
                         type="button"
                         onClick={() => close.mutate(p.ticker)}
-                        className="rounded px-2 py-0.5 hover:bg-surface-raised"
+                        className="rounded px-2 py-1 hover:bg-surface-raised"
                         aria-label={`Close ${symbolOf(p.ticker)} position`}
                       >
                         Close
@@ -439,7 +439,7 @@ function Tables({ state, view }: { state: PaperState; view: AccountView }) {
                       <button
                         type="button"
                         onClick={() => cancel.mutate(o.id)}
-                        className="rounded px-2 py-0.5 hover:bg-surface-raised"
+                        className="rounded px-2 py-1 hover:bg-surface-raised"
                         aria-label={`Cancel ${o.side} ${o.type} ${symbolOf(o.ticker)}`}
                       >
                         Cancel

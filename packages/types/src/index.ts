@@ -4,3 +4,4 @@ export * from './layout';
 export * from './market';
 export * from './scripts';
 export * from './paper';
+export * from './densify';

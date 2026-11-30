@@ -116,6 +116,15 @@ export class BrickView {
     this.target.setBars(this.shown);
   }
 
+  /** Drop oldest source bars and republish bricks (used to cap 1s history). */
+  dropOldestSource(count: number): void {
+    const n = Math.min(Math.max(0, count), Math.max(0, this.source.length - 1));
+    if (n === 0) return;
+    this.source = this.source.slice(n);
+    this.shown = this.transform(this.source);
+    this.target.setBars(this.shown);
+  }
+
   updateBar(bar: Bar): void {
     const tail = this.source.at(-1);
     if (tail && bar.time < tail.time) return;

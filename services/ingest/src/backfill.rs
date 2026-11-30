@@ -137,6 +137,7 @@ impl Backfiller {
                             let days = match table {
                                 Table::Day => day_days,
                                 Table::Minute => inst.minute_days,
+                                Table::Second => 0, // 1s is trade-built; never REST-backfilled
                             };
                             let r = instrument(&rest, &pool, &inst, table, days).await;
                             (inst, r)

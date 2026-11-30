@@ -32,7 +32,10 @@ export function ToolIcon({
     | 'compare'
     | 'replay'
     | 'script'
-    | 'trade';
+    | 'trade'
+    | 'templates'
+    | 'star'
+    | 'grip';
 }) {
   const body = (() => {
     switch (tool) {
@@ -44,6 +47,16 @@ export function ToolIcon({
             <path d="M4 16L16 4" />
             {dot(4, 16)}
             {dot(16, 4)}
+          </g>
+        );
+      case 'path':
+        return (
+          <g {...S}>
+            <path d="M3 15l4-8 5 5 5-8" />
+            {dot(3, 15)}
+            {dot(7, 7)}
+            {dot(12, 12)}
+            {dot(17, 4)}
           </g>
         );
       case 'ray':
@@ -175,6 +188,13 @@ export function ToolIcon({
         return <path {...S} d="M10 3l7 13H3z" />;
       case 'brush':
         return <path {...S} d="M3 15c3-1 3-6 6-6s2 5 5 4 2-6 3-8" />;
+      case 'highlighter':
+        return (
+          <g {...S}>
+            <path d="M12.5 3.5l4 4-7 7H5.5v-4z" />
+            <path d="M3 17h14" />
+          </g>
+        );
       case 'fib-extension':
         return <path {...S} d="M2 17l5-8 3 4M10 3h8M10 7h8M10 11h8M10 15h8" />;
       case 'fib-channel':
@@ -283,10 +303,39 @@ export function ToolIcon({
         return <path {...S} d="M5 3v7a5 5 0 0010 0V3M5 6h3M12 6h3" />;
       case 'trash':
         return <path {...S} d="M4 6h12M8 6V4h4v2M6 6l1 11h6l1-11" />;
+      case 'templates':
+        // Four tiles + a plus — saved drawing styles for this tool.
+        return (
+          <g {...S}>
+            <path d="M3 3h5.5v5.5H3zM11.5 3H17v5.5h-5.5zM3 11.5H8.5V17H3z" />
+            <path d="M14.25 11.5v5.5M11.5 14.25H17" />
+          </g>
+        );
+      case 'star':
+        return (
+          <path
+            {...S}
+            d="M10 2.5l1.9 3.9 4.3.6-3.1 3 0.7 4.3L10 12.2 6.2 14.3l.7-4.3-3.1-3 4.3-.6z"
+          />
+        );
+      case 'grip':
+        return (
+          <g fill="currentColor" stroke="none">
+            <circle cx="7" cy="5" r="1.2" />
+            <circle cx="13" cy="5" r="1.2" />
+            <circle cx="7" cy="10" r="1.2" />
+            <circle cx="13" cy="10" r="1.2" />
+            <circle cx="7" cy="15" r="1.2" />
+            <circle cx="13" cy="15" r="1.2" />
+          </g>
+        );
+      default:
+        // Never leave a toolbar button blank if a ToolId is added without an icon.
+        return <path {...S} d="M4 4h12v12H4zM7 10h6" />;
     }
   })();
   return (
-    <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden>
+    <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden className="shrink-0">
       {body}
     </svg>
   );

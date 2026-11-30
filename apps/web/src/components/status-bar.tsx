@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import type { RealtimeStatus } from '@/lib/realtime';
 import { getRealtime } from '@/lib/realtime-client';
 import { exchangeOf } from '@/lib/format';
@@ -45,38 +45,68 @@ export function StatusBar() {
 function Clock() {
   const zone = useWorkspace((s) => s.timeZone);
   const setZone = useWorkspace((s) => s.setTimeZone);
+  return (
+    <label className="ml-auto flex items-center gap-1.5 md:ml-0" title="Chart time zone">
+      <ClockTime zone={zone} />
+      <ZoneSelect zone={zone} onChange={setZone} />
+    </label>
+  );
+}
+
+/** The ticking time alone: one small text node re-renders each second, not the zone list. */
+function ClockTime({ zone }: { zone: string }) {
+  const format = useMemo(
+    () =>
+      new Intl.DateTimeFormat(undefined, {
+        timeZone: resolveZone(zone),
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hourCycle: 'h23',
+      }),
+    [zone],
+  );
   const [now, setNow] = useState<Date | null>(null);
   useEffect(() => {
     setNow(new Date());
     const t = setInterval(() => setNow(new Date()), 1000);
     return () => clearInterval(t);
   }, []);
-  const time = now
-    ? new Intl.DateTimeFormat(undefined, {
-        timeZone: resolveZone(zone),
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-        hourCycle: 'h23',
-      }).format(now)
-    : '--:--:--';
   return (
-    <label className="ml-auto flex items-center gap-1.5 md:ml-0" title="Chart time zone">
-      <span className="font-mono tabular-nums text-fg" data-testid="clock">
-        {time}
-      </span>
-      <select
-        aria-label="Time zone"
-        value={zone}
-        onChange={(e) => setZone(e.target.value)}
-        className="h-6 rounded bg-transparent text-xs text-fg-muted hover:text-fg"
-      >
-        {TIME_ZONES.map((z) => (
-          <option key={z.id} value={z.id}>
-            {now ? `${z.label} (${utcOffsetLabel(z.id, now)})` : z.label}
-          </option>
-        ))}
-      </select>
-    </label>
+    <span className="font-mono tabular-nums text-fg" data-testid="clock">
+      {now ? format.format(now) : '--:--:--'}
+    </span>
   );
 }
+
+/** Zone picker; UTC offsets only change at DST switches, so labels are rebuilt hourly. */
+const ZoneSelect = memo(function ZoneSelect(props: {
+  zone: string;
+  onChange: (zone: string) => void;
+}) {
+  const [hour, setHour] = useState<number | null>(null);
+  useEffect(() => {
+    const tick = () => setHour(Math.floor(Date.now() / 3_600_000));
+    tick();
+    const t = setInterval(tick, 60_000);
+    return () => clearInterval(t);
+  }, []);
+  const options = useMemo(() => {
+    const at = hour === null ? null : new Date(hour * 3_600_000);
+    return TIME_ZONES.map((z) => (
+      <option key={z.id} value={z.id}>
+        {at ? `${z.label} (${utcOffsetLabel(z.id, at)})` : z.label}
+      </option>
+    ));
+  }, [hour]);
+  return (
+    <select
+      aria-label="Time zone"
+      value={props.zone}
+      onChange={(e) => props.onChange(e.target.value)}
+      className="h-8 rounded-md bg-transparent px-1 text-sm text-fg-muted hover:text-fg"
+    >
+      {options}
+    </select>
+  );
+});

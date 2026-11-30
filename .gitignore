@@ -8,6 +8,7 @@ packages/engine-wasm/pkg/
 .env
 .env.local
 *.log
+.run/
 .DS_Store
 test-results/
 playwright-report/

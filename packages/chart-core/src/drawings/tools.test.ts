@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { TOOL_IDS } from './model';
-import { TOOLS, TOOL_BY_ID } from './tools';
+import { TOOLS, TOOL_BY_ID, toolCapabilities } from './tools';
 import { fibExtensionPrices, FIB_TIME_ZONES } from './tools-more';
 import type { DrawContext } from './draw-utils';
 
@@ -53,6 +53,23 @@ describe('drawing tools', () => {
     expect(hit('vertical-line', [{ x: 100, y: 50 }], { x: 102, y: 280 })).toBe(true);
   });
 
+  it('path is open-ended, hit-tests every segment, and takes the line settings', () => {
+    const def = TOOL_BY_ID.get('path')!;
+    expect(def.open?.maxPoints).toBeGreaterThan(2);
+    expect(def.clicks).toBe(2);
+    const pts = [
+      { x: 50, y: 200 },
+      { x: 150, y: 100 },
+      { x: 250, y: 200 },
+      { x: 350, y: 100 },
+    ];
+    expect(hit('path', pts, { x: 100, y: 150 })).toBe(true); // first segment
+    expect(hit('path', pts, { x: 300, y: 150 })).toBe(true); // last segment
+    expect(hit('path', pts, { x: 200, y: 100 })).toBe(false); // between the peaks
+    expect(hit('path', pts, { x: 450, y: 100 })).toBe(false); // open: no extension
+    expect(toolCapabilities('path')).toMatchObject({ freehand: false, dash: true, fill: false });
+  });
+
   it('positions derive a 2:1 stop and keep target/stop on one edge', () => {
     const long = TOOL_BY_ID.get('long-position')!;
     const pts = long.complete!([
@@ -81,7 +98,7 @@ describe('drawing tools', () => {
 
   it('every tool draws and hit-tests with its full point count and while being placed', () => {
     for (const t of TOOLS) {
-      const n = t.freehand ? 5 : t.clicks;
+      const n = t.freehand || t.open ? 5 : t.clicks;
       for (let k = 1; k <= n; k++) {
         const pts = Array.from({ length: k }, (_, i) => ({ x: 50 + i * 40, y: i % 2 ? 80 : 200 }));
         const data = pts.map((q) => ({ time: q.x, price: 300 - q.y }));

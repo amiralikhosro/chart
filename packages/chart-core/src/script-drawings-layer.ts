@@ -1,61 +1,51 @@
-import type { CanvasRenderingTarget2D } from 'fancy-canvas';
-import type {
-  AutoscaleInfo,
-  IPrimitivePaneRenderer,
-  IPrimitivePaneView,
-  Logical,
-  PrimitivePaneViewZOrder,
-} from 'lightweight-charts';
-import { PluginBase } from '@tradingview/lwc-toolkit/plugin-base';
+import type { ChartApi, PaneApi, Primitive } from './engine/types';
 import { clipLine, type Px } from './drawings/geometry';
 import type { ScriptDrawings } from './types';
+import { chartFont } from './font';
 
 const EMPTY: ScriptDrawings = { lines: [], labels: [], boxes: [] };
 
 /**
- * Lines, labels and boxes a script drew, on the series it is attached to (the study's
- * first plot, or a transparent anchor series for drawing-only scripts). `timeToX` comes from
- * the chart's drawing layer so script objects line up with user drawings and with bars.
+ * Lines, labels and boxes a script drew, on the pane of its study (prices on that pane's
+ * scale). `timeToX` comes from the chart's drawing layer so script objects line up with user
+ * drawings and with bars.
  */
-export class ScriptDrawingsLayer extends PluginBase {
+export class ScriptDrawingsLayer implements Primitive {
   private data: ScriptDrawings = EMPTY;
-  private readonly views: IPrimitivePaneView[];
+  private chart: ChartApi | null = null;
+  private pane: PaneApi | null = null;
 
   constructor(
     private readonly timeToX: (time: number) => number | null,
     private labelText: string,
-  ) {
-    super();
-    const renderer: IPrimitivePaneRenderer = { draw: (t) => this.draw(t) };
-    this.views = [{ zOrder: (): PrimitivePaneViewZOrder => 'top', renderer: () => renderer }];
+  ) {}
+
+  attached(chart: ChartApi, pane: PaneApi): void {
+    this.chart = chart;
+    this.pane = pane;
+  }
+
+  detached(): void {
+    this.chart = null;
+    this.pane = null;
   }
 
   set(data: ScriptDrawings | undefined, labelText: string): void {
     this.data = data ?? EMPTY;
     this.labelText = labelText;
-    try {
-      this.requestUpdate();
-    } catch {
-      // Not attached yet.
-    }
+    this.chart?.requestRedraw();
   }
-
-  paneViews(): readonly IPrimitivePaneView[] {
-    return this.views;
-  }
-
-  updateAllViews(): void {}
 
   /** Keeps drawn prices in view, so a drawing-only script scales its pane. */
-  autoscaleInfo(start: Logical, end: Logical): AutoscaleInfo | null {
+  autoscale(start: number, end: number): { min: number; max: number } | null {
     const { lines, labels, boxes } = this.data;
-    if (!lines.length && !labels.length && !boxes.length) return null;
-    const left = this.chart.timeScale().logicalToCoordinate(start);
-    const right = this.chart.timeScale().logicalToCoordinate(end);
+    if (!this.chart || (!lines.length && !labels.length && !boxes.length)) return null;
+    const left = this.chart.logicalToX(start);
+    const right = this.chart.logicalToX(end);
     const inView = (t1: number, t2 = t1) => {
       const a = this.timeToX(t1);
       const b = this.timeToX(t2);
-      if (a === null || b === null || left === null || right === null) return true;
+      if (a === null || b === null) return true;
       return Math.max(a, b) >= left && Math.min(a, b) <= right;
     };
     let lo = Infinity;
@@ -70,24 +60,22 @@ export class ScriptDrawingsLayer extends PluginBase {
     for (const l of labels) if (inView(l.t)) take(l.p);
     for (const b of boxes)
       if ((b.span ?? 'price') === 'price' && inView(b.t1, b.t2)) take(b.top, b.bottom);
-    return Number.isFinite(lo) ? { priceRange: { minValue: lo, maxValue: hi } } : null;
+    return Number.isFinite(lo) ? { min: lo, max: hi } : null;
   }
 
-  private draw(target: CanvasRenderingTarget2D): void {
+  draw(ctx: CanvasRenderingContext2D, width: number, height: number): void {
     const { lines, labels, boxes } = this.data;
-    if (!lines.length && !labels.length && !boxes.length) return;
-    const series = this.series;
-    const width = this.chart.timeScale().width();
-    const height = series.getPane().getHeight();
+    const pane = this.pane;
+    if (!pane || (!lines.length && !labels.length && !boxes.length)) return;
     const rect = { left: 0, top: 0, right: width, bottom: height };
-    const fmt = series.priceFormatter();
+    const fmt = pane.formatter();
     const pt = (t: number, p: number): Px | null => {
       const x = this.timeToX(t);
-      const y = series.priceToCoordinate(p);
+      const y = pane.priceToY(p);
       return x === null || y === null ? null : { x, y };
     };
 
-    target.useMediaCoordinateSpace(({ context: ctx }) => {
+    {
       ctx.save();
       const STRIP = 5;
       for (const b of boxes) {
@@ -104,8 +92,8 @@ export class ScriptDrawingsLayer extends PluginBase {
           y2 = height - 2 - (b.row ?? 0) * (STRIP + 2);
           y1 = y2 - STRIP;
         } else {
-          y1 = series.priceToCoordinate(b.top);
-          y2 = series.priceToCoordinate(b.bottom);
+          y1 = pane.priceToY(b.top);
+          y2 = pane.priceToY(b.bottom);
         }
         if (y1 === null || y2 === null) continue;
         const left = Math.min(x1, x2);
@@ -142,7 +130,7 @@ export class ScriptDrawingsLayer extends PluginBase {
         ctx.stroke();
       }
       ctx.setLineDash([]);
-      ctx.font = '11px ui-sans-serif, system-ui, sans-serif';
+      ctx.font = chartFont(12);
       ctx.textBaseline = 'middle';
       ctx.textAlign = 'center';
       // Newest first, and a label that would overlap one already drawn is skipped: dense
@@ -179,6 +167,6 @@ export class ScriptDrawingsLayer extends PluginBase {
         ctx.fillText(text, left + w / 2, cy);
       }
       ctx.restore();
-    });
+    }
   }
 }

@@ -1,6 +1,7 @@
 import type { Drawing } from '@repo/chart-core';
 import { drawingHistory } from './drawing-history';
 import { useWorkspace } from './store';
+import { toolDefaultsOf } from './drawing-presets';
 
 let seq = 0;
 const newId = () => `d${Date.now().toString(36)}c${(seq++).toString(36)}`;
@@ -80,14 +81,17 @@ export function moveDrawing(id: string, to: 'front' | 'back') {
   apply(to === 'front' ? [...rest, d] : [d, ...rest]);
 }
 
-/** A horizontal line at `price` with the current drawing style. */
+/** A horizontal line at `price`: the tool's default preset if it has one, else the current style. */
 export function addHorizontalLine(price: number, time: number) {
   const s = useWorkspace.getState();
+  const preset = toolDefaultsOf(s.toolPresets, s.toolDefaultPresets)['horizontal-line'];
   const line: Drawing = {
     id: newId(),
     tool: 'horizontal-line',
     points: [{ time, price }],
-    style: { ...s.drawingStyle },
+    style: { ...(preset?.style ?? s.drawingStyle) },
+    ...(preset?.options && { options: structuredClone(preset.options) }),
+    ...(preset?.text !== undefined && { text: preset.text }),
   };
   apply([...current(), line]);
 }

@@ -13,7 +13,7 @@ export function Toasts() {
         <div
           key={t.id}
           role={t.tone === 'alert' ? 'alert' : 'status'}
-          className={`pointer-events-auto rounded-lg border bg-surface p-3 shadow-2xl ${
+          className={`pointer-events-auto rounded-lg border bg-surface p-3 shadow-menu ${
             t.tone === 'alert'
               ? 'border-accent'
               : t.tone === 'error'
@@ -27,9 +27,17 @@ export function Toasts() {
               type="button"
               aria-label="Dismiss"
               onClick={() => dismiss(t.id)}
-              className="text-fg-muted hover:text-fg"
+              className="grid size-8 shrink-0 place-items-center rounded-md text-fg-muted transition-colors hover:bg-surface-raised hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
             >
-              ×
+              <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden>
+                <path
+                  d="M3 3l6 6M9 3l-6 6"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                />
+              </svg>
             </button>
           </div>
           {t.body && <p className="mt-0.5 text-sm text-fg-muted">{t.body}</p>}

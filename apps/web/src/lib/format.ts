@@ -1,8 +1,17 @@
+// Building an Intl.NumberFormat is far costlier than formatting with one; legends, the
+// watchlist and screener format on every tick, so keep one per precision.
+const priceFormats = new Map<number, Intl.NumberFormat>();
+
 export function formatPrice(value: number, precision = 2): string {
-  return value.toLocaleString(undefined, {
-    minimumFractionDigits: precision,
-    maximumFractionDigits: precision,
-  });
+  let f = priceFormats.get(precision);
+  if (!f) {
+    f = new Intl.NumberFormat(undefined, {
+      minimumFractionDigits: precision,
+      maximumFractionDigits: precision,
+    });
+    priceFormats.set(precision, f);
+  }
+  return f.format(value);
 }
 
 /**
@@ -21,10 +30,14 @@ export function formatPct(value: number): string {
   return `${value > 0 ? '+' : ''}${fixed}%`;
 }
 
+let volumeFormat: Intl.NumberFormat | null = null;
+
 export function formatVolume(value: number): string {
-  return Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 2 }).format(
-    value,
-  );
+  volumeFormat ??= new Intl.NumberFormat(undefined, {
+    notation: 'compact',
+    maximumFractionDigits: 2,
+  });
+  return volumeFormat.format(value);
 }
 
 export function exchangeOf(ticker: string): string {

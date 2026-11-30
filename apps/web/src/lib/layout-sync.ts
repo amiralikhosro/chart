@@ -133,6 +133,7 @@ class LayoutSync {
         s.activeChart !== prev.activeChart ||
         s.grid !== prev.grid ||
         s.sync !== prev.sync ||
+        s.secondary !== prev.secondary ||
         s.watchlist !== prev.watchlist ||
         s.watchlists !== prev.watchlists ||
         s.activeWatchlist !== prev.activeWatchlist ||

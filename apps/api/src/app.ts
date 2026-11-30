@@ -1,3 +1,5 @@
+import { constants as zlib } from 'node:zlib';
+import compress from '@fastify/compress';
 import cors from '@fastify/cors';
 import rateLimit from '@fastify/rate-limit';
 import Fastify from 'fastify';
@@ -18,7 +20,8 @@ import { pushRoutes } from './routes/push';
 import type { PushRepo } from './push/repo';
 
 export interface AppDeps {
-  webOrigin: string;
+  /** Allowed browser origin(s) for CORS / SSE. */
+  webOrigin: string | string[];
   probes: HealthProbes;
   auth?: Auth;
   market?: MarketRepo;
@@ -39,11 +42,20 @@ export interface AppDeps {
 }
 
 export async function buildApp(deps: AppDeps) {
+  const webOrigins = Array.isArray(deps.webOrigin) ? deps.webOrigin : [deps.webOrigin];
   const app = Fastify({ logger: deps.logger ?? false });
   await app.register(cors, {
-    origin: deps.webOrigin,
+    origin: webOrigins.length === 1 ? webOrigins[0] : webOrigins,
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  });
+  // JSON bars/screener pages compress 4–6×. Brotli at quality 4 is about as fast as gzip
+  // and smaller; small bodies are not worth the CPU. SSE streams are hijacked raw
+  // responses, so they are never buffered by this.
+  await app.register(compress, {
+    threshold: 1024,
+    encodings: ['br', 'gzip'],
+    brotliOptions: { params: { [zlib.BROTLI_PARAM_QUALITY]: 4 } },
   });
   // Per-IP request budget for every route (auth has its own, stricter limits). Generous
   // for a busy workspace (quotes, depth and screener polling), tight enough to stop scraping
@@ -58,8 +70,8 @@ export async function buildApp(deps: AppDeps) {
   if (deps.market) marketRoutes(app, deps.market);
   if (deps.layouts) layoutRoutes(app, deps.layouts.repo, deps.layouts.getUserId);
   if (deps.scripts) scriptRoutes(app, deps.scripts.repo, deps.scripts.getUserId);
-  if (deps.alerts) alertRoutes(app, { ...deps.alerts, webOrigin: deps.webOrigin });
-  if (deps.paper) paperRoutes(app, { ...deps.paper, webOrigin: deps.webOrigin });
+  if (deps.alerts) alertRoutes(app, { ...deps.alerts, webOrigin: webOrigins });
+  if (deps.paper) paperRoutes(app, { ...deps.paper, webOrigin: webOrigins });
   if (deps.push) pushRoutes(app, deps.push);
   return app;
 }

@@ -203,8 +203,9 @@ test('workspace: live data, symbol search, history paging, theme', async ({ page
 
   // Indicators: Volume is on by default (own pane); adding RSI adds another pane,
   // removing it from the legend takes the pane away again. Heikin Ashi renders.
-  const panes = () => page.getByTestId('chart').locator('table tr').count();
-  await expect.poll(panes).toBeGreaterThanOrEqual(3); // price + volume panes + time axis
+  const panes = async () =>
+    Number(await page.getByTestId('chart').locator('[data-panes]').getAttribute('data-panes'));
+  await expect.poll(panes).toBe(2); // price + volume
   const before = await panes();
   await page.getByRole('button', { name: 'Indicators' }).click();
   await page
@@ -212,8 +213,7 @@ test('workspace: live data, symbol search, history paging, theme', async ({ page
     .getByRole('button', { name: /^Relative Strength Index/ })
     .click();
   await page.keyboard.press('Escape');
-  // Each pane also adds a separator row, so assert growth rather than an exact count.
-  await expect.poll(panes).toBeGreaterThan(before);
+  await expect.poll(panes).toBe(before + 1);
   await page.getByRole('button', { name: 'Remove Relative Strength Index (14)' }).click();
   await expect.poll(panes).toBe(before);
   await pickChartType(page, 'Heikin Ashi');
@@ -335,6 +335,7 @@ test('drawing tools: create, style, drag, delete; drawings follow the symbol acr
   await expect(page.getByRole('toolbar', { name: 'Drawing properties' })).toBeVisible();
 
   // Style change persists.
+  await page.getByRole('button', { name: 'Color', exact: true }).click(); // opens the palette
   await page.getByRole('button', { name: 'Color #e5484d' }).click();
   await expect.poll(async () => (await stored())[0]?.style.color).toBe('#e5484d');
 
@@ -447,6 +448,167 @@ test('magnet snaps to OHLC; drawing settings: style, extend, levels, coordinates
   expect(errors).toEqual([]);
 });
 
+test('settings: Fib reverse/trend line/%, preset Update, position sizing, highlighter', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  await mockBackend(page);
+  await page.goto('/');
+  await expect(page.getByTestId('legend')).toContainText(/O\s*\d/);
+  type Stored = { id: string; tool: string; options?: Record<string, unknown> };
+  const stored = () =>
+    page.evaluate(
+      () =>
+        (JSON.parse(localStorage.getItem('workspace:v1') ?? '{}').state?.drawings?.[
+          'BINANCE:BTCUSDT'
+        ] ?? []) as Stored[],
+    );
+  const presets = () =>
+    page.evaluate(
+      () =>
+        JSON.parse(localStorage.getItem('workspace:v1') ?? '{}').state?.toolPresets as Record<
+          string,
+          { options?: Record<string, unknown> }[]
+        >,
+    );
+  const box = (await page.getByTestId('chart').boundingBox())!;
+  const at = (fx: number, fy: number) => [box.x + box.width * fx, box.y + box.height * fy] as const;
+
+  // Fib: the new toggles apply and are stored; the trend line starts on.
+  await page.getByRole('button', { name: /^Fib retracement/ }).click();
+  await page.mouse.click(...at(0.3, 0.3));
+  await page.mouse.click(...at(0.6, 0.7));
+  await expect.poll(async () => (await stored()).length).toBe(1);
+  await page.getByRole('button', { name: 'Drawing settings' }).click();
+  const fib = page.getByRole('dialog', { name: 'Fib retracement settings' });
+  await expect(fib.getByRole('checkbox', { name: 'Trend line' })).toBeChecked();
+  await expect(fib.getByRole('checkbox', { name: 'Reverse' })).not.toBeChecked();
+  await fib.getByRole('checkbox', { name: 'Reverse' }).check();
+  await fib.getByRole('checkbox', { name: 'Trend line' }).uncheck();
+  await fib.getByRole('checkbox', { name: 'Levels as %' }).check();
+  await fib.getByRole('tab', { name: 'Levels' }).click();
+  await expect(fib.getByRole('checkbox', { name: 'Level 0.5 background' })).toBeVisible();
+  // Presets: save, change a setting, Update keeps the new value in the saved preset.
+  await fib.getByRole('tab', { name: 'Presets' }).click();
+  await fib.getByRole('button', { name: 'Save current' }).click();
+  await fib.getByRole('tab', { name: 'Style' }).click();
+  await fib.getByRole('checkbox', { name: 'Reverse' }).uncheck();
+  await fib.getByRole('tab', { name: 'Presets' }).click();
+  await fib.getByRole('button', { name: /^Update Preset 1/ }).click();
+  await expect
+    .poll(async () => (await presets())['fib-retracement']?.[0]?.options)
+    .toMatchObject({
+      fibReverse: false,
+      showTrendLine: false,
+      levelsAsPercent: true,
+    });
+  await fib.getByRole('button', { name: 'OK' }).click();
+  expect((await stored())[0]!.options).toMatchObject({
+    fibReverse: false,
+    showTrendLine: false,
+    levelsAsPercent: true,
+  });
+
+  // Long position: account size, risk % and quantity feed a live sizing readout.
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: /^Long position/ }).click();
+  await page.mouse.click(...at(0.3, 0.45));
+  await page.mouse.click(...at(0.6, 0.65));
+  await expect.poll(async () => (await stored()).map((d) => d.tool)).toContain('long-position');
+  await page.getByRole('button', { name: 'Drawing settings' }).click();
+  const pos = page.getByRole('dialog', { name: 'Long position settings' });
+  await pos.getByRole('spinbutton', { name: 'Account size' }).fill('10000');
+  await expect(pos.getByText(/units · risk 100/)).toBeVisible(); // 1% default
+  await pos.getByRole('spinbutton', { name: 'Risk %' }).fill('2');
+  await expect(pos.getByText(/units · risk 200/)).toBeVisible();
+  await pos.getByRole('spinbutton', { name: 'Quantity' }).fill('0.5');
+  await expect(pos.getByText(/^0\.5 units/)).toBeVisible();
+  await pos.getByRole('button', { name: 'OK' }).click();
+  const lp = (await stored()).find((d) => d.tool === 'long-position')!;
+  expect(lp.options).toMatchObject({ accountSize: 10000, riskPercent: 2, quantity: 0.5 });
+
+  // Highlighter: solid ink — no dash, no coordinates; the fill slider shows its real default.
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'More shapes tools' }).click();
+  await page.getByRole('menuitem', { name: 'Highlighter' }).click();
+  const [sx, sy] = at(0.15, 0.2);
+  await page.mouse.move(sx, sy);
+  await page.mouse.down();
+  for (let i = 1; i <= 12; i++) await page.mouse.move(sx + i * 12, sy + Math.sin(i / 2) * 15);
+  await page.mouse.up();
+  await expect.poll(async () => (await stored()).map((d) => d.tool)).toContain('highlighter');
+  await expect(page.getByRole('button', { name: 'dashed line' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Drawing settings' }).click();
+  const hl = page.getByRole('dialog', { name: 'Highlighter settings' });
+  await expect(hl.getByRole('combobox', { name: 'Line style' })).toHaveCount(0);
+  await expect(hl.getByRole('tab', { name: 'Coordinates' })).toHaveCount(0);
+  await expect(hl.getByRole('slider', { name: 'Fill opacity' })).toHaveValue('40');
+  await hl.getByRole('button', { name: 'Cancel' }).click();
+
+  expect(errors).toEqual([]);
+});
+
+test('toolbox: saved tool presets are listed, starred as default, applied to new drawings', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  await mockBackend(page);
+  await page.goto('/');
+  await expect(page.getByTestId('legend')).toContainText(/O\s*\d/);
+  type Stored = { id: string; tool: string; options?: Record<string, unknown> };
+  const stored = () =>
+    page.evaluate(
+      () =>
+        (JSON.parse(localStorage.getItem('workspace:v1') ?? '{}').state?.drawings?.[
+          'BINANCE:BTCUSDT'
+        ] ?? []) as Stored[],
+    );
+  const box = (await page.getByTestId('chart').boundingBox())!;
+  const at = (fx: number, fy: number) => [box.x + box.width * fx, box.y + box.height * fy] as const;
+
+  // Draw a Fib, tweak it and save it as a preset from its settings.
+  await page.getByRole('button', { name: /^Fib retracement/ }).click();
+  await page.mouse.click(...at(0.3, 0.3));
+  await page.mouse.click(...at(0.6, 0.7));
+  await expect.poll(async () => (await stored()).length).toBe(1);
+  await page.getByRole('button', { name: 'Drawing settings' }).click();
+  const fib = page.getByRole('dialog', { name: 'Fib retracement settings' });
+  await fib.getByRole('checkbox', { name: 'Reverse' }).check();
+  await fib.getByRole('tab', { name: 'Presets' }).click();
+  await fib.getByRole('button', { name: 'Save current' }).click();
+  await fib.getByRole('button', { name: 'OK' }).click();
+  await page.keyboard.press('Escape');
+
+  // The saved preset shows in the toolbox; picking it stars it and arms the tool.
+  await page.getByRole('button', { name: /^More fib/i }).click();
+  const menu = page.getByRole('menu', { name: /fib/i });
+  await expect(menu.getByRole('menuitemradio', { name: 'Default style' })).toBeChecked();
+  await menu.getByRole('menuitemradio', { name: 'Preset 1' }).click();
+  await expect(menu).toBeHidden();
+  await page.mouse.click(...at(0.2, 0.2));
+  await page.mouse.click(...at(0.5, 0.5));
+  await expect.poll(async () => (await stored()).length).toBe(2);
+  expect((await stored())[1]!.options).toMatchObject({ fibReverse: true });
+
+  // The star persists; Default style clears it.
+  await page.getByRole('button', { name: /^More fib/i }).click();
+  await expect(
+    page.getByRole('menu', { name: /fib/i }).getByRole('menuitemradio', { name: 'Preset 1' }),
+  ).toBeChecked();
+  await page.getByRole('menuitemradio', { name: 'Default style' }).click();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: /^More fib/i }).click();
+  await expect(
+    page.getByRole('menu', { name: /fib/i }).getByRole('menuitemradio', { name: 'Default style' }),
+  ).toBeChecked();
+
+  expect(errors).toEqual([]);
+});
+
 test('drawing workflow: context menu, undo/redo, notes, rename and groups, shortcuts', async ({
   page,
 }) => {
@@ -541,6 +703,11 @@ test('drawing workflow: context menu, undo/redo, notes, rename and groups, short
   const chartStyle = page.getByRole('dialog', { name: 'Chart settings' });
   for (let fy = 0.1; fy < 0.9 && !(await chartStyle.isVisible()); fy += 0.015) {
     await page.mouse.dblclick(...at(0.6, fy));
+    // A sweep step that lands on a drawing (the pasted lines) opens that drawing's settings: dismiss.
+    const drawingDialog = page.getByRole('dialog', { name: /^(?!Chart settings).*settings$/ });
+    if (await drawingDialog.isVisible()) {
+      await drawingDialog.getByRole('button', { name: 'Cancel' }).click();
+    }
   }
   await expect(chartStyle).toBeVisible();
   await chartStyle.getByLabel('Up color').fill('#00ffaa');
@@ -1198,6 +1365,63 @@ test('multi-chart: grid, activation, symbol sync on, interval sync off', async (
   expect(errors).toEqual([]);
 });
 
+test('second timeframe: pin, label roles, shared symbol, reload, close', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  await mockBackend(page);
+  await page.goto('/');
+  const legends = page.getByTestId('legend');
+  await expect(legends).toContainText('BTCUSDT · 1h');
+
+  // Pin the suggested higher timeframe (4h) beside the 1h chart.
+  await page.getByRole('button', { name: 'Second timeframe', exact: true }).click();
+  await page
+    .getByRole('group', { name: 'Second interval' })
+    .getByRole('button', { name: '4h' })
+    .click();
+  await expect(legends).toHaveCount(2);
+  await expect(legends.nth(0)).toContainText('Primary');
+  await expect(legends.nth(0)).toContainText('BTCUSDT · 1h');
+  await expect(legends.nth(1)).toContainText('2nd TF');
+  await expect(legends.nth(1)).toContainText('BTCUSDT · 4h');
+  await expect(page.getByTestId('second-tf-badge')).toHaveText('4h');
+
+  // Change the second interval from the menu; the primary keeps its own.
+  await page
+    .getByRole('group', { name: 'Second interval' })
+    .getByRole('button', { name: '1D' })
+    .click();
+  await expect(legends.nth(1)).toContainText('BTCUSDT · 1D');
+  await expect(legends.nth(0)).toContainText('BTCUSDT · 1h');
+
+  // A symbol change on either pane moves both. Close the menu first: depending on the
+  // header width it can sit over the primary chart's centre.
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: 'Second timeframe' })).toHaveCount(0);
+  await page.getByTestId('chart').nth(0).click();
+  await page.keyboard.type('ETH');
+  await page.keyboard.press('Enter');
+  await expect(legends.nth(0)).toContainText('ETHUSDT · 1h');
+  await expect(legends.nth(1)).toContainText('ETHUSDT · 1D');
+
+  // The pair survives a reload.
+  await page.reload();
+  await expect(legends).toHaveCount(2);
+  await expect(legends.nth(1)).toContainText('2nd TF');
+
+  expect(errors).toEqual([]);
+
+  // Closing returns to the single primary chart. (Unmounting a chart makes the Lightweight
+  // Charts dev build throw "Object is disposed" from a pending frame — same on any grid
+  // shrink — so errors are asserted before this step.)
+  await page.getByRole('button', { name: 'Second timeframe', exact: true }).click();
+  await page.getByRole('button', { name: 'Close second timeframe' }).click();
+  await expect(legends).toHaveCount(1);
+  await expect(page.getByTestId('pane-role')).toHaveCount(0);
+  await expect(legends).toContainText('ETHUSDT · 1h');
+});
+
 test('analysis: compare, volume profile, shortcuts, bar replay', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -1775,4 +1999,78 @@ test('order book: depth ladder with spread; clicking a price opens the order tic
     'aria-selected',
     'true',
   );
+});
+
+test('accounts: sign-up asks for the emailed code, then signs in; unverified sign-in goes to the code step', async ({
+  page,
+}) => {
+  await mockBackend(page);
+  const now = new Date().toISOString();
+  const user = {
+    id: 'u9',
+    name: 'Ana',
+    email: 'ana@example.test',
+    emailVerified: false,
+    createdAt: now,
+    updatedAt: now,
+  };
+  let signedIn = false;
+  await page.route('**/api/auth/get-session**', (r) =>
+    r.fulfill({
+      json: signedIn
+        ? {
+            user: { ...user, emailVerified: true },
+            session: {
+              id: 's9',
+              userId: 'u9',
+              token: 't',
+              expiresAt: now,
+              createdAt: now,
+              updatedAt: now,
+            },
+          }
+        : null,
+    }),
+  );
+  await page.route('**/api/auth/sign-up/email', (r) => r.fulfill({ json: { token: null, user } }));
+  await page.route('**/api/auth/sign-in/email', (r) =>
+    r.fulfill({ status: 403, json: { code: 'EMAIL_NOT_VERIFIED', message: 'Email not verified' } }),
+  );
+  await page.route('**/api/auth/email-otp/verify-email', (r) => {
+    if ((r.request().postDataJSON() as { otp: string }).otp !== '123456') {
+      return r.fulfill({ status: 400, json: { code: 'INVALID_OTP', message: 'Invalid OTP' } });
+    }
+    signedIn = true;
+    return r.fulfill({
+      json: { status: true, token: 't', user: { ...user, emailVerified: true } },
+    });
+  });
+  await page.goto('/');
+
+  const dialog = page.getByRole('dialog');
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  // Signing in to an unverified account lands on the code step.
+  await dialog.getByLabel('Email', { exact: true }).fill(user.email);
+  await dialog.getByRole('textbox', { name: 'Password', exact: true }).fill('password123');
+  await dialog.getByRole('button', { name: 'Sign in' }).click();
+  await expect(dialog.getByRole('heading', { name: 'Check your email' })).toBeVisible();
+  await expect(dialog).toContainText('Verify your email to finish signing in');
+
+  // Sign-up: no session until the code is entered.
+  await dialog.getByRole('button', { name: 'Start over' }).click();
+  await dialog.getByRole('button', { name: 'Create an account' }).click();
+  await dialog.getByLabel('Name', { exact: true }).fill('Ana');
+  await dialog.getByRole('textbox', { name: 'Password', exact: true }).fill('password123');
+  await dialog.getByRole('button', { name: 'Create account' }).click();
+  await expect(dialog.getByRole('heading', { name: 'Check your email' })).toBeVisible();
+  await expect(dialog).toContainText(user.email);
+  await expect(dialog).toContainText('Use code 123456');
+  await expect(dialog).toContainText(/resend in \d+s/);
+
+  await dialog.getByLabel('Code', { exact: true }).fill('111111');
+  await expect(dialog.getByRole('alert')).toHaveText(/code isn't right/);
+  // A full code submits on its own.
+  await dialog.getByLabel('Code', { exact: true }).fill('123456');
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole('button', { name: `Account: ${user.email}` })).toBeVisible();
 });

@@ -1,8 +1,20 @@
 import type { ProfileData } from '../profile-layer';
-import { label, labelsOn, line, stroke, withAlpha, type ToolDef } from './draw-utils';
+import { label, labelsOn, line, pricesOn, stroke, withAlpha, type ToolDef } from './draw-utils';
 
 /** Defaults of the fixed range volume profile (TradingView-like). */
-export const FRVP_DEFAULTS = { rows: 24, valueArea: 70, width: 30 } as const;
+export const FRVP_DEFAULTS = {
+  rows: 24,
+  valueArea: 70,
+  width: 30,
+  valueAreaOpacity: 0.55,
+  pocColor: '#e5484d',
+} as const;
+
+/** A profile with at least one row of volume (an empty range or all-zero volume has none). */
+export function hasVolume(prof: ProfileData): boolean {
+  for (let i = 0; i < prof.rows.length; i++) if (prof.rows[i]! > 0) return true;
+  return false;
+}
 
 /** Prices of a profile's levels (the engine reports rows): POC mid-row, VA outer edges. */
 export function profileLevels(prof: ProfileData): { poc: number; vah: number; val: number } {
@@ -69,29 +81,45 @@ export const fixedRangeVolumeProfile: ToolDef = {
     stroke(c.ctx, { ...c.style, width: 1, dash: 'dashed' });
     line(c.ctx, { x: left, y: yHi }, { x: left, y: yLo });
     line(c.ctx, { x: right, y: yHi }, { x: right, y: yLo });
-    if (!prof) return;
     const o = c.drawing.options;
-    const maxWidth = ((right - left) * (o?.profileWidth ?? FRVP_DEFAULTS.width)) / 100;
-    for (const r of profileRows(prof, c.priceToY, maxWidth)) {
-      c.ctx.fillStyle = withAlpha(c.style.color, r.inValueArea ? 0.55 : 0.2);
-      c.ctx.fillRect(left, r.y + 0.5, r.w, Math.max(1, r.h - 1));
+    if (!prof || !hasVolume(prof)) {
+      // Say why nothing is drawn (no bars loaded for the range, or no volume in it).
+      label(c, 'No volume data in range', (left + right) / 2, (yHi + yLo) / 2, 'center');
+      return;
     }
-    const levelLine = (price: number, name: string, dash: 'solid' | 'dashed', toEdge: boolean) => {
+    const fromRight = o?.profileSide === 'right';
+    const maxWidth = ((right - left) * (o?.profileWidth ?? FRVP_DEFAULTS.width)) / 100;
+    const barColor = o?.fillColor ?? c.style.color;
+    const inside = o?.fillOpacity ?? FRVP_DEFAULTS.valueAreaOpacity;
+    for (const r of profileRows(prof, c.priceToY, maxWidth)) {
+      c.ctx.fillStyle = withAlpha(barColor, r.inValueArea ? inside : inside * 0.4);
+      c.ctx.fillRect(fromRight ? right - r.w : left, r.y + 0.5, r.w, Math.max(1, r.h - 1));
+    }
+    const levelLine = (
+      price: number,
+      name: string,
+      color: string,
+      width: 1 | 2,
+      dash: 'solid' | 'dashed',
+      toEdge: boolean,
+    ) => {
       const y = c.priceToY(price);
       if (y === null) return;
-      stroke(c.ctx, {
-        color: name === 'POC' ? c.colors.down : c.style.color,
-        width: name === 'POC' ? 2 : 1,
-        dash,
-      });
+      stroke(c.ctx, { color, width, dash });
       const end = toEdge ? c.rect.right : right;
       line(c.ctx, { x: left, y }, { x: end, y });
-      if (labelsOn(c)) label(c, `${name} ${c.formatPrice(price)}`, end - 4, y - 8, 'right', false);
+      if (labelsOn(c)) {
+        const text = pricesOn(c) ? `${name} ${c.formatPrice(price)}` : name;
+        label(c, text, end - 4, y - 8, 'right', false);
+      }
     };
     const lv = profileLevels(prof);
-    levelLine(lv.vah, 'VAH', 'dashed', false);
-    levelLine(lv.val, 'VAL', 'dashed', false);
-    levelLine(lv.poc, 'POC', 'solid', !!o?.extendRight);
+    if (o?.showValueArea !== false) {
+      levelLine(lv.vah, 'VAH', c.style.color, 1, 'dashed', false);
+      levelLine(lv.val, 'VAL', c.style.color, 1, 'dashed', false);
+    }
+    if (o?.showPoc !== false)
+      levelLine(lv.poc, 'POC', o?.pocColor ?? FRVP_DEFAULTS.pocColor, 2, 'solid', !!o?.extendRight);
   },
   hit(h) {
     const [a, b] = h.pts;

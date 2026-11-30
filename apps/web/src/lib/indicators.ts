@@ -135,7 +135,7 @@ function sessionDrawings(e: Engine, c: Columns, params: Params): ScriptDrawings 
   return out;
 }
 
-const DAILY: Interval[] = ['1D', '1W', '1M'];
+const DAILY: Interval[] = ['1D', '3D', '1W', '1M', '3M', '6M', '12M'];
 export const supports = (d: IndicatorDef, interval: Interval) =>
   !(d.intradayOnly && DAILY.includes(interval));
 

@@ -1,6 +1,3 @@
-import type { ISeriesPrimitiveAxisView } from 'lightweight-charts';
-import { PluginBase } from '@tradingview/lwc-toolkit/plugin-base';
-
 /** "0:42", "12:05", "3:12:05", "4d 03:12". */
 export function formatCountdown(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds));
@@ -15,77 +12,37 @@ export function formatCountdown(seconds: number): string {
 }
 
 /**
- * Time left until the current bar closes, as a price-axis label at the last price (the
- * chart nudges it under the last-price label). Ticks every second while shown.
+ * Time left until the current bar closes, shown as a second line inside the last-price tag
+ * on the price axis. Ticks every second while shown.
  */
-export class CountdownLayer extends PluginBase {
+export class Countdown {
   private closeOf: ((barTime: number) => number) | null = null;
-  private last: { time: number; price: number; up: boolean } | null = null;
-  private colors = { up: '#26a69a', down: '#ef5350', text: '#ffffff' };
+  private lastTime: number | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
-  private views: ISeriesPrimitiveAxisView[] = [];
+
+  constructor(private readonly redraw: () => void) {}
 
   /** `closeOf(barOpenTime)` → when that bar closes (UNIX s); null hides the countdown. */
   setCloseTime(closeOf: ((barTime: number) => number) | null): void {
     this.closeOf = closeOf;
-    if (closeOf && !this.timer) this.timer = setInterval(() => this.refresh(), 1000);
-    if (!closeOf && this.timer) {
-      clearInterval(this.timer);
-      this.timer = null;
-    }
-    this.refresh();
+    if (closeOf && !this.timer) this.timer = setInterval(this.redraw, 1000);
+    if (!closeOf) this.stop();
+    this.redraw();
   }
 
-  setLast(last: { time: number; price: number; up: boolean } | null): void {
-    this.last = last;
+  setLastTime(time: number | null): void {
+    this.lastTime = time;
   }
 
-  setColors(colors: { up: string; down: string; text: string }): void {
-    this.colors = colors;
+  /** The tag's second line now, or null (hidden, or the bar should have closed already). */
+  text(): string | null {
+    if (!this.closeOf || this.lastTime === null) return null;
+    const left = this.closeOf(this.lastTime) - Date.now() / 1000;
+    return left > 0 ? formatCountdown(left) : null;
   }
 
-  override detached(): void {
+  stop(): void {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
-    super.detached();
-  }
-
-  updateAllViews(): void {
-    this.views = [];
-    const last = this.last;
-    if (!this.closeOf || !last) return;
-    const left = this.closeOf(last.time) - Date.now() / 1000;
-    // A bar that should have closed already (no newer bar yet): nothing meaningful to show.
-    if (!(left > 0)) return;
-    let y: number | null;
-    try {
-      y = this.series.priceToCoordinate(last.price);
-    } catch {
-      return; // not attached yet
-    }
-    if (y === null) return;
-    const coord = y;
-    const text = formatCountdown(left);
-    const back = last.up ? this.colors.up : this.colors.down;
-    this.views = [
-      {
-        coordinate: () => coord,
-        text: () => text,
-        textColor: () => this.colors.text,
-        backColor: () => back,
-      },
-    ];
-  }
-
-  priceAxisViews(): readonly ISeriesPrimitiveAxisView[] {
-    return this.views;
-  }
-
-  private refresh(): void {
-    try {
-      this.requestUpdate();
-    } catch {
-      // not attached yet
-    }
   }
 }

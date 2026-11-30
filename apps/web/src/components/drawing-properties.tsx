@@ -1,14 +1,29 @@
 'use client';
 
-import { TOOLS, type DrawingStyle } from '@repo/chart-core';
+import { useEffect, useRef, useState } from 'react';
+import { TOOLS, toolCapabilities, type DrawingStyle, type ToolId } from '@repo/chart-core';
 import { lineFromDrawing } from '@/lib/drawing-alerts';
 import { patchDrawings } from '@/lib/drawing-actions';
+import { startFloatDrag } from '@/lib/drag-float';
+import {
+  MAX_PRESETS_PER_TOOL,
+  presetOf,
+  presetPatch,
+  type ToolPreset,
+  uniquePresetName,
+} from '@/lib/drawing-presets';
+import { useShallow } from 'zustand/react/shallow';
 import { useWorkspace } from '@/lib/store';
+import { ColorPicker } from './color-picker';
 import { ToolIcon } from './tool-icons';
 
-export const DRAWING_COLORS = ['#2f8cf0', '#f0b429', '#e5484d', '#30a46c', '#a855f7', '#94a3b8'];
+const NO_PRESETS: ToolPreset[] = [];
 
-/** Floating bar for the selected drawing: color, width, dash, text, lock, delete. */
+const seg =
+  'grid h-8 min-w-8 place-items-center rounded-md px-1.5 text-xs text-fg-muted transition-colors hover:bg-surface-raised hover:text-fg pointer-coarse:h-9 pointer-coarse:min-w-9';
+const group = 'flex items-center gap-0.5 rounded-md bg-bg/80 p-0.5';
+
+/** Floating bar for the selected drawing: templates, style, lock, delete — drag to move. */
 export function DrawingProperties() {
   const {
     chart,
@@ -18,28 +33,103 @@ export function DrawingProperties() {
     selectedDrawings,
     setDrawingStyle,
     setAlertDraft,
-  } = useWorkspace();
+    propertiesBarOffset,
+    setPropertiesBarOffset,
+  } = useWorkspace(
+    useShallow((s) => ({ chart: s.chart, ticker: s.ticker, drawings: s.drawings, selectedDrawing: s.selectedDrawing, selectedDrawings: s.selectedDrawings, setDrawingStyle: s.setDrawingStyle, setAlertDraft: s.setAlertDraft, propertiesBarOffset: s.propertiesBarOffset, setPropertiesBarOffset: s.setPropertiesBarOffset })),
+  );
   const many = selectedDrawings.length > 1;
   const d = selectedDrawing ? drawings[ticker]?.find((x) => x.id === selectedDrawing) : undefined;
+  const [templatesOpen, setTemplatesOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setTemplatesOpen(false);
+  }, [selectedDrawing]);
+
+  useEffect(() => {
+    if (!templatesOpen) return;
+    const close = (e: MouseEvent) => {
+      if (!root.current?.contains(e.target as Node)) setTemplatesOpen(false);
+    };
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setTemplatesOpen(false);
+    window.addEventListener('mousedown', close);
+    window.addEventListener('keydown', esc);
+    return () => {
+      window.removeEventListener('mousedown', close);
+      window.removeEventListener('keydown', esc);
+    };
+  }, [templatesOpen]);
+
   if (!chart || !d) return null;
 
   const setStyle = (patch: Partial<DrawingStyle>) => {
     const style = { ...d.style, ...patch };
     if (many) patchDrawings(selectedDrawings, (x) => ({ style: { ...x.style, ...patch } }));
     else chart.updateDrawing(d.id, { style });
-    setDrawingStyle(style); // next drawings use the last style
+    setDrawingStyle(style);
   };
-
-  const seg =
-    'grid h-7 min-w-7 place-items-center rounded px-1 text-xs text-fg-muted hover:bg-surface-raised hover:text-fg';
 
   return (
     <div
+      ref={root}
       role="toolbar"
       aria-label="Drawing properties"
-      // Bottom of the chart, clear of the legend; on phones it spans the chart and scrolls.
-      className="absolute bottom-9 left-1/2 z-20 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-1 overflow-x-auto rounded-lg border border-border bg-surface px-2 py-1 shadow-lg"
+      data-testid="drawing-properties"
+      style={{ transform: `translate(${propertiesBarOffset.x}px, ${propertiesBarOffset.y}px)` }}
+      className="absolute inset-x-2 bottom-9 z-20 mx-auto flex w-fit max-w-[calc(100%-1rem)] flex-wrap items-center justify-center gap-x-1.5 gap-y-1 rounded-xl border border-border bg-surface/95 px-1.5 py-1 shadow-lg backdrop-blur-sm"
     >
+      <button
+        type="button"
+        aria-label="Move properties bar"
+        title="Drag to move"
+        onPointerDown={(e) =>
+          startFloatDrag(e.nativeEvent, e.currentTarget, propertiesBarOffset, setPropertiesBarOffset)
+        }
+        className="grid h-8 w-6 cursor-grab place-items-center rounded-md text-fg-muted active:cursor-grabbing hover:bg-surface-raised hover:text-fg pointer-coarse:h-9"
+      >
+        <ToolIcon tool="grip" />
+      </button>
+
+      <div className="relative">
+        <button
+          type="button"
+          aria-label="Templates"
+          aria-expanded={templatesOpen}
+          title="Saved templates for this tool"
+          data-testid="drawing-templates"
+          onClick={() => setTemplatesOpen((o) => !o)}
+          className={`${seg} ${templatesOpen ? 'bg-surface-raised text-fg' : ''}`}
+        >
+          <ToolIcon tool="templates" />
+        </button>
+        {templatesOpen && (
+          <TemplatesMenu
+            tool={d.tool}
+            style={d.style}
+            options={d.options ?? {}}
+            text={d.text}
+            onApply={(p) => {
+              if (many) {
+                patchDrawings(
+                  selectedDrawings.filter((id) =>
+                    drawings[ticker]?.some((x) => x.id === id && x.tool === d.tool),
+                  ),
+                  () => presetPatch(p),
+                );
+              } else {
+                chart.updateDrawing(d.id, presetPatch(p));
+                setDrawingStyle(p.style);
+              }
+              setTemplatesOpen(false);
+            }}
+            onClose={() => setTemplatesOpen(false)}
+          />
+        )}
+      </div>
+
+      <span className="mx-0.5 h-5 w-px bg-border" aria-hidden />
+
       {many && (
         <span
           className="whitespace-nowrap px-1 text-xs text-fg-muted"
@@ -48,60 +138,74 @@ export function DrawingProperties() {
           {selectedDrawings.length} selected
         </span>
       )}
-      {DRAWING_COLORS.map((c) => (
-        <button
-          key={c}
-          type="button"
-          aria-label={`Color ${c}`}
-          aria-pressed={d.style.color === c}
-          onClick={() => setStyle({ color: c })}
-          className={`size-5 rounded-full border-2 ${d.style.color === c ? 'border-fg' : 'border-transparent'}`}
-          style={{ background: c }}
+      <ColorPicker
+        label="Color"
+        size="md"
+        value={d.style.color}
+        onChange={(color) => setStyle({ color })}
+      />
+      <label className="flex items-center gap-1 px-0.5" title="Line opacity">
+        <input
+          type="range"
+          aria-label="Line opacity"
+          min={0}
+          max={100}
+          value={Math.round((d.style.opacity ?? 1) * 100)}
+          onChange={(e) => setStyle({ opacity: Number(e.target.value) / 100 })}
+          className="w-16 accent-accent pointer-coarse:w-20"
         />
-      ))}
-      <span className="mx-1 h-5 w-px bg-border" aria-hidden />
-      {([1, 2, 3, 4] as const).map((w) => (
-        <button
-          key={w}
-          type="button"
-          aria-label={`Width ${w}`}
-          aria-pressed={d.style.width === w}
-          onClick={() => setStyle({ width: w })}
-          className={`${seg} ${d.style.width === w ? 'bg-surface-raised text-fg' : ''}`}
-        >
-          <span className="block w-4 rounded bg-current" style={{ height: w }} />
-        </button>
-      ))}
-      <span className="mx-1 h-5 w-px bg-border" aria-hidden />
-      {(['solid', 'dashed', 'dotted'] as const).map((dash) => (
-        <button
-          key={dash}
-          type="button"
-          aria-label={`${dash} line`}
-          aria-pressed={d.style.dash === dash}
-          onClick={() => setStyle({ dash })}
-          className={`${seg} ${d.style.dash === dash ? 'bg-surface-raised text-fg' : ''}`}
-        >
-          <svg width="18" height="4" aria-hidden>
-            <line
-              x1="0"
-              y1="2"
-              x2="18"
-              y2="2"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeDasharray={dash === 'dashed' ? '5 3' : dash === 'dotted' ? '2 2' : undefined}
-            />
-          </svg>
-        </button>
-      ))}
+        <span className="w-8 text-right text-2xs text-fg-muted tabular-nums">
+          {Math.round((d.style.opacity ?? 1) * 100)}%
+        </span>
+      </label>
+      <div role="group" aria-label="Line width" className={group}>
+        {([1, 2, 3, 4] as const).map((w) => (
+          <button
+            key={w}
+            type="button"
+            aria-label={`Width ${w}`}
+            aria-pressed={d.style.width === w}
+            onClick={() => setStyle({ width: w })}
+            className={`${seg} ${d.style.width === w ? 'bg-surface-raised text-fg' : ''}`}
+          >
+            <span className="block w-4 rounded bg-current" style={{ height: w }} />
+          </button>
+        ))}
+      </div>
+      {toolCapabilities(d.tool).dash && (
+        <div role="group" aria-label="Line style" className={group}>
+          {(['solid', 'dashed', 'dotted'] as const).map((dash) => (
+            <button
+              key={dash}
+              type="button"
+              aria-label={`${dash} line`}
+              aria-pressed={d.style.dash === dash}
+              onClick={() => setStyle({ dash })}
+              className={`${seg} ${d.style.dash === dash ? 'bg-surface-raised text-fg' : ''}`}
+            >
+              <svg width="18" height="4" aria-hidden>
+                <line
+                  x1="0"
+                  y1="2"
+                  x2="18"
+                  y2="2"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeDasharray={
+                    dash === 'dashed' ? '5 3' : dash === 'dotted' ? '2 2' : undefined
+                  }
+                />
+              </svg>
+            </button>
+          ))}
+        </div>
+      )}
       {TOOLS.find((t) => t.id === d.tool)?.defaultText !== undefined && (
         <input
           aria-label="Text"
           placeholder="Text"
           value={d.text ?? ''}
           onChange={(e) => chart.updateDrawing(d.id, { text: e.target.value })}
-          // A just-placed text drawing (still its default text): type right away.
           autoFocus={d.text === TOOLS.find((t) => t.id === d.tool)?.defaultText}
           onFocus={(e) => e.currentTarget.select()}
           onKeyDown={(e) => {
@@ -111,9 +215,12 @@ export function DrawingProperties() {
               chart.selectDrawing(null);
             }
           }}
-          className="ml-1 h-7 w-40 rounded border border-border bg-bg px-2 text-sm outline-none focus:border-accent"
+          className="h-8 w-40 min-w-24 max-w-full rounded-md border border-border bg-bg px-2 text-sm outline-none focus:border-accent pointer-coarse:h-9"
         />
       )}
+
+      <span className="mx-0.5 h-5 w-px bg-border" aria-hidden />
+
       {lineFromDrawing(d) && (
         <button
           type="button"
@@ -127,12 +234,11 @@ export function DrawingProperties() {
               },
             })
           }
-          className="inline-flex h-7 items-center rounded px-1.5 text-xs text-fg-muted hover:bg-surface-raised hover:text-fg"
+          className={`${seg} gap-1 px-2`}
           aria-label="Alert on this line"
           title="Alert when price crosses this line"
         >
           <ToolIcon tool="bell" />
-          <span className="ml-1 hidden sm:inline">Alert</span>
         </button>
       )}
       {(d.tool === 'horizontal-line' || d.tool === 'horizontal-ray') && d.points[0] && (
@@ -141,17 +247,31 @@ export function DrawingProperties() {
           onClick={() =>
             setAlertDraft({ ticker, price: Number(d.points[0]!.price.toPrecision(8)) })
           }
-          className="inline-flex h-7 items-center rounded px-1.5 text-xs text-fg-muted hover:bg-surface-raised hover:text-fg"
+          className={`${seg} gap-1 px-2`}
           aria-label="Alert at this price"
           title="Alert when price reaches this level"
         >
           <ToolIcon tool="bell" />
-          <span className="ml-1 hidden sm:inline">Alert</span>
         </button>
       )}
-      <span className="mx-1 h-5 w-px bg-border" aria-hidden />
       <button
         type="button"
+        aria-label={d.hidden ? 'Show drawing' : 'Hide drawing'}
+        title={d.hidden ? 'Hidden: click to show' : 'Hide (keeps it in the Objects panel)'}
+        aria-pressed={!!d.hidden}
+        onClick={() =>
+          many
+            ? patchDrawings(selectedDrawings, () => ({ hidden: !d.hidden }))
+            : chart.updateDrawing(d.id, { hidden: !d.hidden })
+        }
+        className={`${seg} ${d.hidden ? 'text-accent' : ''}`}
+      >
+        <ToolIcon tool={d.hidden ? 'eye-off' : 'eye'} />
+      </button>
+      <button
+        type="button"
+        aria-label="Lock drawing"
+        title={d.locked ? 'Locked: click to allow moving' : 'Lock (prevent moving)'}
         aria-pressed={!!d.locked}
         onClick={() =>
           many
@@ -160,7 +280,7 @@ export function DrawingProperties() {
         }
         className={`${seg} ${d.locked ? 'text-accent' : ''}`}
       >
-        {d.locked ? 'Locked' : 'Lock'}
+        <ToolIcon tool="lock" />
       </button>
       <button
         type="button"
@@ -180,6 +300,118 @@ export function DrawingProperties() {
       >
         <ToolIcon tool="trash" />
       </button>
+    </div>
+  );
+}
+
+function TemplatesMenu(props: {
+  tool: ToolId;
+  style: DrawingStyle;
+  options: ToolPreset['options'];
+  text: string | undefined;
+  onApply: (p: ToolPreset) => void;
+  onClose: () => void;
+}) {
+  const presets = useWorkspace((s) => s.toolPresets[props.tool]) ?? NO_PRESETS;
+  const defaultId = useWorkspace((s) => s.toolDefaultPresets[props.tool]);
+  const addToolPreset = useWorkspace((s) => s.addToolPreset);
+  const setDefault = useWorkspace((s) => s.setDefaultToolPreset);
+  const setDrawingSettings = useWorkspace((s) => s.setDrawingSettings);
+  const selectedDrawing = useWorkspace((s) => s.selectedDrawing);
+  const label = TOOLS.find((t) => t.id === props.tool)?.label ?? 'tool';
+  const full = presets.length >= MAX_PRESETS_PER_TOOL;
+
+  const save = () => {
+    if (full) return;
+    addToolPreset(
+      props.tool,
+      uniquePresetName(presets, label),
+      presetOf({ style: props.style, options: props.options, text: props.text }),
+    );
+  };
+
+  return (
+    <div
+      role="menu"
+      aria-label={`${label} templates`}
+      data-testid="drawing-templates-menu"
+      className="absolute bottom-[calc(100%+0.5rem)] left-0 z-40 w-64 overflow-hidden rounded-lg border border-border bg-surface shadow-menu"
+    >
+      <div className="border-b border-border px-3 py-2">
+        <p className="text-xs font-medium text-fg">Templates</p>
+        <p className="text-xs text-fg-muted">Saved styles for {label}</p>
+      </div>
+      {presets.length === 0 ? (
+        <div className="grid gap-2 px-3 py-3">
+          <p className="text-xs text-fg-muted">
+            No templates yet. Save this drawing&apos;s style to reuse it later.
+          </p>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={full}
+            onClick={save}
+            className="rounded-md bg-accent px-2.5 py-1.5 text-left text-xs font-medium text-accent-fg hover:opacity-90 disabled:opacity-50"
+          >
+            Save current as template
+          </button>
+        </div>
+      ) : (
+        <ul className="max-h-56 overflow-y-auto py-1">
+          {presets.map((p) => (
+            <li key={p.id} className="flex items-center hover:bg-surface-raised">
+              <button
+                type="button"
+                role="menuitem"
+                title={`Apply “${p.name}”`}
+                onClick={() => props.onApply(p)}
+                className="flex min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left text-sm"
+              >
+                <span
+                  className="size-2.5 shrink-0 rounded-full border border-border"
+                  style={{ background: p.style.color }}
+                  aria-hidden
+                />
+                <span className="min-w-0 flex-1 truncate">{p.name}</span>
+              </button>
+              <button
+                type="button"
+                aria-label={`Use ${p.name} for new drawings`}
+                aria-pressed={defaultId === p.id}
+                title={defaultId === p.id ? 'Default for new drawings' : 'Use for new drawings'}
+                onClick={() => setDefault(props.tool, defaultId === p.id ? null : p.id)}
+                className={`mr-1.5 grid size-7 shrink-0 place-items-center rounded-md hover:bg-bg ${defaultId === p.id ? 'text-accent' : 'text-fg-muted'}`}
+              >
+                <ToolIcon tool="star" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="flex gap-1 border-t border-border p-1.5">
+        {presets.length > 0 && (
+          <button
+            type="button"
+            role="menuitem"
+            disabled={full}
+            onClick={save}
+            className="flex-1 rounded-md px-2 py-1.5 text-xs text-fg-muted hover:bg-surface-raised hover:text-fg disabled:opacity-50"
+          >
+            Save current
+          </button>
+        )}
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            if (selectedDrawing) setDrawingSettings(selectedDrawing);
+            props.onClose();
+          }}
+          className="flex-1 rounded-md px-2 py-1.5 text-xs text-fg-muted hover:bg-surface-raised hover:text-fg"
+        >
+          Manage in settings
+        </button>
+      </div>
     </div>
   );
 }

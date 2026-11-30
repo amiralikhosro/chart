@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { UiIcon } from './ui-icons';
 
 const SPEEDS = [1, 3, 10];
 
@@ -40,7 +41,7 @@ export function ReplayControls({
       aria-label="Bar replay"
       className="absolute bottom-10 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-lg border border-border bg-surface px-2 py-1 shadow-xl"
     >
-      <span className="px-1 text-xs font-semibold uppercase tracking-wide text-accent">Replay</span>
+      <span className="px-1 text-xs font-medium text-accent">Replay</span>
       <button
         type="button"
         className={btn}
@@ -48,7 +49,7 @@ export function ReplayControls({
         onClick={() => onStep(-1)}
         disabled={cursor <= 1}
       >
-        ⏮
+        <UiIcon name="step-back" />
       </button>
       <button
         type="button"
@@ -57,7 +58,7 @@ export function ReplayControls({
         onClick={() => setPlaying((p) => !p)}
         disabled={atEnd}
       >
-        {playing && !atEnd ? '⏸' : '▶'}
+        {playing && !atEnd ? <UiIcon name="pause" /> : <UiIcon name="play" />}
       </button>
       <button
         type="button"
@@ -66,7 +67,7 @@ export function ReplayControls({
         onClick={() => onStep(1)}
         disabled={atEnd}
       >
-        ⏭
+        <UiIcon name="step-forward" />
       </button>
       <select
         aria-label="Replay speed"
@@ -84,7 +85,7 @@ export function ReplayControls({
         {cursor + 1}/{total}
       </span>
       <button type="button" className={btn} aria-label="Exit replay" onClick={onExit}>
-        ✕
+        <UiIcon name="close" />
       </button>
     </div>
   );

@@ -157,6 +157,16 @@ impl Scripts {
             .push(std::sync::Arc::new(a));
     }
 
+    /// Redis channels whose closed bars some script alert needs, other than `1m` (the price
+    /// stream already carries every `1m` bar).
+    pub fn channels(&self) -> std::collections::HashSet<String> {
+        self.by_key
+            .keys()
+            .filter(|(_, interval)| interval != "1m")
+            .map(|(ticker, interval)| format!("bars:{ticker}:{interval}"))
+            .collect()
+    }
+
     /// Alerts watching closes of this ticker and interval.
     pub fn watching(&self, ticker: &str, interval: &str) -> Vec<std::sync::Arc<ScriptAlert>> {
         self.by_key

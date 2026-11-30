@@ -1,11 +1,13 @@
 import { useEffect, useRef, type RefObject } from 'react';
 
+// Roving-tabindex widgets (tabs) keep only their active item in the Tab order.
 const FOCUSABLE =
-  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+  'a[href], button:not([disabled]):not([tabindex="-1"]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 /**
  * Modal behaviour for a dialog element: focus moves in (unless something inside already has
- * it), Tab cycles inside, Escape closes from anywhere, and focus returns to whatever opened
+ * it), Tab cycles inside, Escape closes from anywhere (unless a `data-esc-layer` popover
+ * inside is open and claims it), and focus returns to whatever opened
  * the dialog when it closes.
  */
 export function useModal(ref: RefObject<HTMLElement | null>, onClose: () => void, active = true) {
@@ -25,6 +27,8 @@ export function useModal(ref: RefObject<HTMLElement | null>, onClose: () => void
       const el = ref.current;
       if (!el) return;
       if (e.key === 'Escape') {
+        // An open popover inside the dialog (color picker) takes the key first.
+        if (el.querySelector('[data-esc-layer]')) return;
         e.preventDefault();
         close.current();
         return;

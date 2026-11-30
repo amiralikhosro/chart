@@ -43,17 +43,20 @@ export function useStudies(opts: {
     frame.current = null;
     const { chart, engine, studies, interval, palette, precision } = latest.current;
     if (!chart || !engine || !palette) return;
-    const active = studies.flatMap((inst): { inst: StudyInstance; def: IndicatorDef | null }[] => {
+    // `all` includes hidden studies: they stay in the legend (and keep their script results)
+    // but are not on the chart.
+    const all = studies.flatMap((inst): { inst: StudyInstance; def: IndicatorDef | null }[] => {
       if (inst.type === 'script') return inst.source ? [{ inst, def: null }] : [];
       const def = INDICATOR_BY_ID.get(inst.type);
       return def && !def.profile && supports(def, interval) ? [{ inst, def }] : [];
     });
+    const active = all.filter((a) => !a.inst.hidden);
     // Keyed by instance uid: two SMAs are two studies.
     for (const uid of shown.current) {
       if (!active.some((a) => a.inst.uid === uid)) {
         chart.removeStudy(uid);
         shown.current.delete(uid);
-        useScriptResults.getState().drop(uid);
+        if (!all.some((a) => a.inst.uid === uid)) useScriptResults.getState().drop(uid);
       }
     }
     for (const uid of markers.current.keys()) {
@@ -63,7 +66,28 @@ export function useStudies(opts: {
     if (bars.length === 0) return;
     const cols = toColumns(bars);
     const seen = new Map<string, number>();
-    scriptUids.current = active.filter((a) => !a.def).map((a) => a.inst.uid);
+    scriptUids.current = all.filter((a) => !a.def).map((a) => a.inst.uid);
+    // Hidden scripts still run so their chip keeps its label and any error.
+    for (const { inst } of all) {
+      if (!inst.hidden || inst.type !== 'script') continue;
+      const res = runScript(engine, inst.source!, inst.params, cols, palette, precision);
+      useScriptResults.getState().set(
+        inst.uid,
+        res.ok
+          ? {
+              meta: res.meta,
+              error: null,
+              backtest: res.backtest,
+              times: res.backtest ? cols.time : null,
+            }
+          : {
+              meta: null,
+              error: res.diagnostics.find((d) => d.severity === 'error') ?? null,
+              backtest: null,
+              times: null,
+            },
+      );
+    }
     for (const { inst, def } of active) {
       if (!def) {
         // ChartScript instance: compile (cached) + run; errors surface on its chip.

@@ -95,7 +95,7 @@ export function ScriptLibrary({ onClose }: { onClose: () => void }) {
         role="dialog"
         aria-modal="true"
         aria-label="Scripts"
-        className="flex h-[min(560px,85vh)] w-[min(640px,94vw)] flex-col overflow-hidden rounded-lg border border-border bg-surface shadow-2xl"
+        className="flex h-[min(560px,85vh)] w-[min(640px,94vw)] flex-col overflow-hidden rounded-lg border border-border bg-surface shadow-menu"
       >
         <div role="tablist" className="flex border-b border-border px-2">
           {tabBtn('builtin', 'Built-in')}

@@ -7,13 +7,14 @@ import { patchDrawings, removeDrawings } from '@/lib/drawing-actions';
 import { nextSelection } from '@/lib/object-selection';
 import { useWorkspace } from '@/lib/store';
 import { ToolIcon } from './tool-icons';
+import { UiIcon } from './ui-icons';
 
 const LABEL = new Map<ToolId, string>(TOOLS.map((t) => [t.id, t.label]));
 
 const iconBtn =
-  'grid size-6 shrink-0 place-items-center rounded text-fg-muted hover:bg-surface-raised hover:text-fg';
+  'grid size-8 shrink-0 place-items-center rounded text-fg-muted hover:bg-surface-raised hover:text-fg';
 const textBtn =
-  'rounded px-1.5 py-0.5 text-fg-muted hover:bg-surface-raised hover:text-fg disabled:opacity-40';
+  'inline-flex h-8 items-center rounded px-2 text-fg-muted hover:bg-surface-raised hover:text-fg disabled:opacity-40';
 
 /** Display name: the user's, else the tool's. */
 export const drawingName = (d: Pick<Drawing, 'name' | 'tool'>) =>
@@ -155,7 +156,7 @@ export function ObjectTree() {
                 maxLength={40}
                 onChange={(e) => setNewGroup(e.target.value)}
                 onKeyDown={(e) => e.key === 'Escape' && setNewGroup(null)}
-                className="h-6 min-w-0 flex-1 rounded border border-border bg-bg px-1.5 outline-none focus:border-accent"
+                className="h-8 min-w-0 flex-1 rounded border border-border bg-bg px-1.5 outline-none focus:border-accent"
               />
               <button type="submit" className={textBtn}>
                 Create
@@ -200,7 +201,7 @@ export function ObjectTree() {
                 if (v === '\u0000new') setMoveTo('');
                 else bulk(() => ({ group: v === '\u0000none' ? undefined : v }));
               }}
-              className="h-6 rounded border border-border bg-surface px-1"
+              className="h-8 rounded border border-border bg-surface px-1"
             >
               <option value="" disabled>
                 Move to group…
@@ -230,7 +231,7 @@ export function ObjectTree() {
                 maxLength={40}
                 onChange={(e) => setMoveTo(e.target.value)}
                 onKeyDown={(e) => e.key === 'Escape' && setMoveTo(null)}
-                className="h-6 w-28 rounded border border-border bg-bg px-1.5 outline-none focus:border-accent"
+                className="h-8 w-28 rounded border border-border bg-bg px-1.5 outline-none focus:border-accent"
               />
               <button type="submit" className={textBtn}>
                 Move
@@ -277,7 +278,7 @@ export function ObjectTree() {
             return (
               <li key={key} aria-label={`Group ${group}`}>
                 {
-                  <div className="group flex items-center gap-1 px-2 py-1 text-xs font-semibold uppercase tracking-wide text-fg-muted">
+                  <div className="group flex items-center gap-1 px-2 py-1.5 text-sm font-medium text-fg-muted">
                     <button
                       type="button"
                       aria-expanded={!folded}
@@ -290,9 +291,24 @@ export function ObjectTree() {
                           return n;
                         })
                       }
-                      className="w-4 text-center"
+                      className="grid size-8 place-items-center rounded-md hover:bg-surface-raised hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
                     >
-                      {folded ? '▸' : '▾'}
+                      <svg
+                        width="10"
+                        height="10"
+                        viewBox="0 0 10 10"
+                        aria-hidden
+                        className={folded ? '' : 'rotate-90'}
+                      >
+                        <path
+                          d="M3.5 2 7 5 3.5 8"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.4"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
                     </button>
                     {renaming?.kind === 'group' && renaming.key === group ? (
                       <RenameInput
@@ -318,7 +334,7 @@ export function ObjectTree() {
                       onClick={() => setRenaming({ kind: 'group', key: group })}
                       className={iconBtn}
                     >
-                      ✎
+                      <UiIcon name="edit" />
                     </button>
                     <button
                       type="button"
@@ -383,7 +399,7 @@ function DrawingRow(props: {
   const name = drawingName(d);
   return (
     <li
-      className={`group flex items-center gap-1 px-2 py-0.5 text-sm ${
+      className={`group flex items-center gap-1 px-2 py-1.5 text-sm ${
         props.selected ? 'bg-accent/15' : 'hover:bg-surface-raised/60'
       }`}
     >
@@ -412,7 +428,10 @@ function DrawingRow(props: {
           {name}
           {d.text ? (
             <span className="text-fg-muted"> · {d.text}</span>
-          ) : d.points[0] && d.tool !== 'vertical-line' && d.tool !== 'brush' ? (
+          ) : d.points[0] &&
+            d.tool !== 'vertical-line' &&
+            d.tool !== 'brush' &&
+            d.tool !== 'highlighter' ? (
             <span className="font-mono text-xs text-fg-muted">
               {' '}
               · {formatPrice(d.points[0].price, autoPrecision(d.points[0].price))}
@@ -426,7 +445,7 @@ function DrawingRow(props: {
         onChange={(e) => props.onPatch({ group: e.target.value || undefined })}
         title="Move to group"
         // No width until hover/focus, so names get the room.
-        className="h-6 w-0 shrink-0 cursor-pointer appearance-none overflow-hidden rounded bg-transparent text-center text-xs text-fg-muted opacity-0 hover:bg-surface-raised focus-visible:w-6 focus-visible:opacity-100 group-hover:w-6 group-hover:opacity-100"
+        className="h-8 w-0 shrink-0 cursor-pointer appearance-none overflow-hidden rounded bg-transparent text-center text-xs text-fg-muted opacity-0 hover:bg-surface-raised focus-visible:w-8 focus-visible:opacity-100 group-hover:w-8 group-hover:opacity-100"
       >
         <option value="">No group</option>
         {props.groups.map((g) => (
@@ -439,9 +458,9 @@ function DrawingRow(props: {
         type="button"
         aria-label={`Rename ${name}`}
         onClick={() => props.onRename(true)}
-        className={`${iconBtn} w-0! overflow-hidden opacity-0 focus-visible:w-6! focus-visible:opacity-100 group-hover:w-6! group-hover:opacity-100`}
+        className={`${iconBtn} w-0! overflow-hidden opacity-0 focus-visible:w-8! focus-visible:opacity-100 group-hover:w-8! group-hover:opacity-100`}
       >
-        ✎
+        <UiIcon name="edit" />
       </button>
       <button
         type="button"
@@ -493,7 +512,7 @@ function RenameInput(props: {
         if (e.key === 'Enter') props.onDone(v.trim());
         if (e.key === 'Escape') props.onDone(props.initial);
       }}
-      className="h-6 min-w-0 flex-1 rounded border border-accent bg-bg px-1.5 text-sm normal-case outline-none"
+      className="h-8 min-w-0 flex-1 rounded border border-accent bg-bg px-1.5 text-sm normal-case outline-none"
     />
   );
 }

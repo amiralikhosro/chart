@@ -14,6 +14,7 @@ import {
 } from '@repo/types';
 import { createDepthSource } from './depth';
 import { PERIOD_SQL, screenerSql } from './screener';
+import { secondsPage } from './seconds';
 import { barsSql } from './sql';
 
 export interface MarketRepo {
@@ -83,6 +84,11 @@ export function createMarketRepo(sql: Sql, depthSource = createDepthSource()): M
       const upper = to ?? nowSeconds + q.stepSeconds;
       if (first == null || upper <= first) {
         return { ticker, interval, bars: [], noMoreData: true };
+      }
+      // 1s bars are trade-built (no row for a quiet second): page by time window and fill.
+      if (interval === '1s') {
+        const page = await secondsPage(sql, sym.id, first, upper, limit);
+        return { ticker, interval, ...page };
       }
       // Scan only the window that can hold `limit` buckets; widen once if gaps left it short.
       let from = Math.max(first, upper - limit * q.stepSeconds);

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ScaleMode } from '@repo/chart-core';
 import { useWorkspace } from '@/lib/store';
+import { UiIcon } from './ui-icons';
 
 const MODES: { mode: ScaleMode; label: string; short: string }[] = [
   { mode: 'normal', label: 'Linear (auto)', short: 'Auto' },
@@ -38,7 +39,7 @@ export function ScaleMenu() {
   if (!scale) return null;
   const current = comparing
     ? { mode: 'percent' as const, label: 'Percent (while comparing)', short: '%' }
-    : MODES.find((m) => m.mode === scale.mode)!;
+    : (MODES.find((m) => m.mode === scale.mode) ?? MODES[0]!);
   return (
     <div ref={root} className="relative">
       <button
@@ -51,14 +52,14 @@ export function ScaleMenu() {
         className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-sm text-fg-muted hover:bg-surface-raised hover:text-fg"
       >
         {current.short}
-        {scale.invert && <span className="text-[10px]">⇅</span>}
-        <span className="text-[10px]">▾</span>
+        {scale.invert && <UiIcon name="flip" size={14} />}
+        <UiIcon name="chevron-down" size={12} />
       </button>
       {open && (
         <ul
           role="menu"
           aria-label="Price scale"
-          className="absolute left-0 top-9 z-40 w-48 max-md:fixed max-md:inset-x-2 max-md:top-12 max-md:w-auto max-md:max-h-[75dvh] max-md:overflow-y-auto rounded-lg border border-border bg-surface py-1 shadow-2xl"
+          className="absolute left-0 top-9 z-40 w-48 max-md:fixed max-md:inset-x-2 max-md:top-12 max-md:w-auto max-md:max-h-[75dvh] max-md:overflow-y-auto rounded-lg border border-border bg-surface py-1 shadow-menu"
         >
           {MODES.map((m) => (
             <li key={m.mode}>
@@ -70,7 +71,7 @@ export function ScaleMenu() {
                   setScale({ ...scale, mode: m.mode });
                   setOpen(false);
                 }}
-                className={`w-full px-3 py-1.5 text-left text-sm hover:bg-surface-raised ${m.mode === scale.mode ? 'text-accent' : ''}`}
+                className={`w-full px-3 py-2 text-left text-sm hover:bg-surface-raised ${m.mode === scale.mode ? 'text-accent' : ''}`}
               >
                 {m.label}
               </button>
@@ -85,9 +86,12 @@ export function ScaleMenu() {
                 setScale({ ...scale, invert: !scale.invert });
                 setOpen(false);
               }}
-              className="w-full px-3 py-1.5 text-left text-sm hover:bg-surface-raised"
+              className="w-full px-3 py-2 text-left text-sm hover:bg-surface-raised"
             >
-              {scale.invert ? '✓ ' : ''}Invert scale
+              <span className="inline-flex items-center gap-2">
+                <span className="w-4">{scale.invert && <UiIcon name="check" size={14} />}</span>
+                Invert scale
+              </span>
             </button>
           </li>
         </ul>

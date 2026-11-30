@@ -12,6 +12,13 @@ import {
 import type { SeriesStyle } from '@repo/chart-core';
 import type { ContextMenuState } from '@/components/chart-context-menu';
 import {
+  MAX_PRESETS_PER_TOOL,
+  uniquePresetName,
+  withSavedColor,
+  presetPatch,
+  type ToolPreset,
+} from './drawing-presets';
+import {
   DEFAULT_SYNC,
   GRID_SIZE,
   type AlertLine,
@@ -19,9 +26,11 @@ import {
   type Grid,
   type Interval,
   type LayoutState,
+  type SecondaryPair,
   type SyncOptions,
   type WatchlistRecord,
 } from '@repo/types';
+import { higherInterval, inPair, normalizePair, partnerOf } from './second-timeframe';
 
 export const DEFAULT_WATCHLIST = [
   'BINANCE:BTCUSDT',
@@ -41,6 +50,8 @@ export interface StudyInstance {
   params: Record<string, number>;
   /** ChartScript source for type 'script'. */
   source?: string;
+  /** Hidden from the chart but kept in the legend (eye toggle); absent = shown. */
+  hidden?: boolean;
 }
 
 /** One chart of the grid. */
@@ -81,6 +92,7 @@ const V0_STUDIES: Record<string, Omit<StudyInstance, 'uid'>> = {
 /**
  * Persisted-state migrations (the storage key never changes):
  * v0 → v1: indicator ids → instances. v1 → v2: one chart → charts[] + grid + sync.
+ * v4 → v5: saved drawing colors and tool presets. v5 → v6: second-timeframe pair.
  */
 export function migrateWorkspace(persisted: unknown, version: number): unknown {
   const state = (persisted ?? {}) as Record<string, unknown>;
@@ -120,6 +132,22 @@ export function migrateWorkspace(persisted: unknown, version: number): unknown {
       scale: c.scale ?? DEFAULT_CHART.scale,
     }));
   }
+  if (version < 5) {
+    // v5: saved drawing colors and per-tool presets (per device).
+    if (!Array.isArray(state.savedColors)) state.savedColors = [];
+    if (!state.toolPresets || typeof state.toolPresets !== 'object') state.toolPresets = {};
+    if (!state.toolDefaultPresets || typeof state.toolDefaultPresets !== 'object')
+      state.toolDefaultPresets = {};
+  }
+  if (version < 6 && state.secondary === undefined) state.secondary = null;
+  if (version < 7) {
+    // v7: starred drawing tools + floating bar offsets (per device).
+    if (!Array.isArray(state.favoriteTools)) state.favoriteTools = [];
+    if (!state.propertiesBarOffset || typeof state.propertiesBarOffset !== 'object')
+      state.propertiesBarOffset = { x: 0, y: 0 };
+    if (!state.favoritesBarOffset || typeof state.favoritesBarOffset !== 'object')
+      state.favoritesBarOffset = { x: 0, y: 0 };
+  }
   return state;
 }
 
@@ -128,6 +156,8 @@ export interface WorkspaceState {
   activeChart: string;
   grid: Grid;
   sync: SyncOptions;
+  /** Second timeframe: the chart pinned to another interval of its primary's symbol. */
+  secondary: SecondaryPair | null;
   /** Mirrors of the active chart (convenience for single-chart UI: header, legend, search). */
   ticker: string;
   interval: Interval;
@@ -147,6 +177,35 @@ export interface WorkspaceState {
   /** Drawings per ticker (shared by every chart and interval of that symbol). */
   drawings: Record<string, Drawing[]>;
   drawingStyle: DrawingStyle;
+  /** Custom colors picked for drawings, newest first (all drawings; per device). */
+  savedColors: string[];
+  addSavedColor: (color: string) => void;
+  /** Saved tool customizations (Fib presets…) by tool id, and the one new drawings use. */
+  toolPresets: Record<string, ToolPreset[]>;
+  toolDefaultPresets: Record<string, string>;
+  addToolPreset: (
+    tool: ToolId,
+    name: string,
+    preset: Pick<ToolPreset, 'style' | 'options' | 'text'>,
+  ) => string;
+  deleteToolPreset: (tool: ToolId, id: string) => void;
+  /** Overwrite a saved preset's style and settings (name and default status stay). */
+  updateToolPreset: (
+    tool: ToolId,
+    id: string,
+    preset: Pick<ToolPreset, 'style' | 'options' | 'text'>,
+  ) => void;
+  /** Make a preset (or null: none) what new drawings of the tool start with. */
+  setDefaultToolPreset: (tool: ToolId, id: string | null) => void;
+  /** Starred drawing tools for the favorites toolbar (per device). */
+  favoriteTools: ToolId[];
+  toggleFavoriteTool: (tool: ToolId) => void;
+  /** Drag offset of the floating drawing-properties bar from its default spot. */
+  propertiesBarOffset: { x: number; y: number };
+  setPropertiesBarOffset: (offset: { x: number; y: number }) => void;
+  /** Drag offset of the floating favorites toolbar. */
+  favoritesBarOffset: { x: number; y: number };
+  setFavoritesBarOffset: (offset: { x: number; y: number }) => void;
   magnet: boolean;
   /** Time zone of chart axes and the clock ('local' or an IANA zone); per device. */
   timeZone: string;
@@ -197,6 +256,16 @@ export interface WorkspaceState {
   setActiveChart: (id: string) => void;
   setGrid: (grid: Grid) => void;
   setSync: (patch: Partial<SyncOptions>) => void;
+  /**
+   * Pin a second timeframe: the active chart becomes the primary and another chart (an
+   * existing one, or a new pane beside it) shows its symbol on `interval` (default: the
+   * usual higher timeframe).
+   */
+  enableSecondTimeframe: (interval?: Interval) => void;
+  /** Change the second chart's interval. */
+  setSecondTimeframe: (interval: Interval) => void;
+  /** Unpin; closes the second pane when it was the only other chart. */
+  disableSecondTimeframe: () => void;
   /** Active chart (and every chart when symbol sync is on). */
   setTicker: (ticker: string) => void;
   /** Active chart (and every chart when interval sync is on). */
@@ -216,6 +285,8 @@ export interface WorkspaceState {
   updateStudySource: (uid: string, source: string) => void;
   removeStudy: (uid: string) => void;
   updateStudyParams: (uid: string, params: Record<string, number>) => void;
+  /** Hide/show a study on the active chart without removing it. */
+  setStudyHidden: (uid: string, hidden: boolean) => void;
   setDrawings: (ticker: string, drawings: Drawing[]) => void;
   setDrawingStyle: (style: DrawingStyle) => void;
   toggleMagnet: () => void;
@@ -279,6 +350,7 @@ export const useWorkspace = create<WorkspaceState>()(
       ...withCharts([DEFAULT_CHART], 'c1'),
       grid: '1',
       sync: DEFAULT_SYNC,
+      secondary: null,
       theme: 'dark',
       ...withLists([], DEFAULT_WATCHLIST, ''),
       searchOpen: false,
@@ -286,6 +358,65 @@ export const useWorkspace = create<WorkspaceState>()(
       replayPick: null,
       drawings: {},
       drawingStyle: DEFAULT_STYLE,
+      savedColors: [],
+      addSavedColor: (color) => set((s) => ({ savedColors: withSavedColor(s.savedColors, color) })),
+      toolPresets: {},
+      toolDefaultPresets: {},
+      addToolPreset: (tool, name, preset) => {
+        const id = newUid();
+        set((s) => {
+          const list = s.toolPresets[tool] ?? [];
+          if (list.length >= MAX_PRESETS_PER_TOOL) return {};
+          const saved: ToolPreset = {
+            id,
+            name: uniquePresetName(list, name),
+            ...presetPatch(preset),
+          };
+          return { toolPresets: { ...s.toolPresets, [tool]: [...list, saved] } };
+        });
+        return id;
+      },
+      updateToolPreset: (tool, id, preset) =>
+        set((s) => ({
+          toolPresets: {
+            ...s.toolPresets,
+            [tool]: (s.toolPresets[tool] ?? []).map((p) =>
+              p.id === id
+                ? { id: p.id, name: p.name, ...presetPatch(preset) }
+                : p,
+            ),
+          },
+        })),
+      deleteToolPreset: (tool, id) =>
+        set((s) => {
+          const defaults = { ...s.toolDefaultPresets };
+          if (defaults[tool] === id) delete defaults[tool];
+          return {
+            toolPresets: {
+              ...s.toolPresets,
+              [tool]: (s.toolPresets[tool] ?? []).filter((p) => p.id !== id),
+            },
+            toolDefaultPresets: defaults,
+          };
+        }),
+      setDefaultToolPreset: (tool, id) =>
+        set((s) => {
+          const defaults = { ...s.toolDefaultPresets };
+          if (id) defaults[tool] = id;
+          else delete defaults[tool];
+          return { toolDefaultPresets: defaults };
+        }),
+      favoriteTools: [],
+      toggleFavoriteTool: (tool) =>
+        set((s) => ({
+          favoriteTools: s.favoriteTools.includes(tool)
+            ? s.favoriteTools.filter((t) => t !== tool)
+            : [...s.favoriteTools, tool].slice(0, 24),
+        })),
+      propertiesBarOffset: { x: 0, y: 0 },
+      setPropertiesBarOffset: (propertiesBarOffset) => set({ propertiesBarOffset }),
+      favoritesBarOffset: { x: 0, y: 0 },
+      setFavoritesBarOffset: (favoritesBarOffset) => set({ favoritesBarOffset }),
       magnet: false,
       magnetMode: 'strong',
       timeZone: 'local',
@@ -312,6 +443,10 @@ export const useWorkspace = create<WorkspaceState>()(
           ...withCharts(l.charts as ChartState[], l.activeChart),
           grid: l.grid,
           sync: l.sync,
+          secondary: normalizePair(
+            l.secondary,
+            l.charts.map((c) => c.id),
+          ),
           ...withLists(l.watchlists, l.watchlist, l.activeWatchlist),
           // Unknown tools (from a newer client) are dropped rather than crashing the chart.
           drawings: Object.fromEntries(
@@ -356,26 +491,103 @@ export const useWorkspace = create<WorkspaceState>()(
               },
             ];
           }
-          return { grid, ...withCharts(charts, s.activeChart) };
+          return {
+            grid,
+            secondary: normalizePair(
+              s.secondary,
+              charts.map((c) => c.id),
+            ),
+            ...withCharts(charts, s.activeChart),
+          };
         }),
       setSync: (patch) => set((s) => ({ sync: { ...s.sync, ...patch } })),
-      setTicker: (ticker) =>
-        set((s) => ({
-          searchOpen: false,
-          ...withCharts(
-            s.charts.map((c) => (c.id === s.activeChart || s.sync.symbol ? { ...c, ticker } : c)),
-            s.activeChart,
-          ),
-        })),
-      setInterval: (interval) =>
+      enableSecondTimeframe: (interval) =>
+        set((s) => {
+          const primary = s.charts.find((c) => c.id === s.activeChart)!;
+          if (s.secondary) {
+            // Already pinned: only the interval can change.
+            return interval
+              ? withCharts(
+                  s.charts.map((c) => (c.id === s.secondary!.chart ? { ...c, interval } : c)),
+                  s.activeChart,
+                )
+              : s;
+          }
+          const tf = interval ?? higherInterval(primary.interval);
+          let charts = s.charts;
+          let grid = s.grid;
+          let target = charts.find((c) => c.id !== primary.id);
+          if (!target) {
+            // One chart: grow to two side by side (the layout menu can stack them).
+            target = {
+              ...primary,
+              id: newChartId(),
+              studies: primary.studies.map((x) => ({ ...x, uid: newUid() })),
+            };
+            charts = [...charts, target];
+            grid = '1x2';
+          }
+          const id = target.id;
+          charts = charts.map((c) =>
+            c.id === id ? { ...c, ticker: primary.ticker, interval: tf, compare: [] } : c,
+          );
+          return {
+            grid,
+            secondary: { chart: id, primary: primary.id },
+            ...withCharts(charts, primary.id),
+          };
+        }),
+      setSecondTimeframe: (interval) =>
         set((s) =>
-          withCharts(
+          s.secondary
+            ? withCharts(
+                s.charts.map((c) => (c.id === s.secondary!.chart ? { ...c, interval } : c)),
+                s.activeChart,
+              )
+            : s,
+        ),
+      disableSecondTimeframe: () =>
+        set((s) => {
+          const pair = s.secondary;
+          if (!pair) return s;
+          if (s.charts.length !== 2) return { secondary: null };
+          return {
+            grid: '1' as const,
+            secondary: null,
+            ...withCharts(
+              s.charts.filter((c) => c.id === pair.primary),
+              pair.primary,
+            ),
+          };
+        }),
+      setTicker: (ticker) =>
+        set((s) => {
+          // A second-timeframe pair always shares its symbol.
+          const partner = partnerOf(s.secondary, s.activeChart);
+          return {
+            searchOpen: false,
+            ...withCharts(
+              s.charts.map((c) =>
+                c.id === s.activeChart || c.id === partner || s.sync.symbol ? { ...c, ticker } : c,
+              ),
+              s.activeChart,
+            ),
+          };
+        }),
+      setInterval: (interval) =>
+        set((s) => {
+          // Interval sync never overwrites a pair's deliberately different intervals.
+          const pairActive = inPair(s.secondary, s.activeChart);
+          return withCharts(
             s.charts.map((c) =>
-              c.id === s.activeChart || s.sync.interval ? { ...c, interval } : c,
+              c.id === s.activeChart ||
+              (s.sync.interval && !pairActive && !inPair(s.secondary, c.id))
+                ? { ...c, interval }
+                : c,
             ),
             s.activeChart,
-          ),
-        ),
+          );
+        }),
       setSeriesKind: (seriesKind) => set((s) => updateActive(s, (c) => ({ ...c, seriesKind }))),
       setScale: (scale) => set((s) => updateActive(s, (c) => ({ ...c, scale }))),
       toggleTheme: () => set((s) => ({ theme: s.theme === 'dark' ? 'light' : 'dark' })),
@@ -475,11 +687,24 @@ export const useWorkspace = create<WorkspaceState>()(
             studies: c.studies.map((x) => (x.uid === uid ? { ...x, params } : x)),
           })),
         ),
+      setStudyHidden: (uid, hidden) =>
+        set((s) =>
+          updateActive(s, (c) => ({
+            ...c,
+            studies: c.studies.map((x) => {
+              if (x.uid !== uid) return x;
+              if (hidden) return { ...x, hidden: true };
+              const rest = { ...x };
+              delete rest.hidden;
+              return rest;
+            }),
+          })),
+        ),
     }),
     {
       // Keep the key stable forever; schema changes go through `version` + `migrate`.
       name: 'workspace:v1',
-      version: 4,
+      version: 7,
       migrate: migrateWorkspace,
       storage: createJSONStorage(() => localStorage),
       // Rehydrated in an effect after mount so SSR markup matches the first client render.
@@ -487,7 +712,14 @@ export const useWorkspace = create<WorkspaceState>()(
       onRehydrateStorage: () => () => {
         // Persisted charts are restored; recompute the active-chart mirrors from them.
         const s = useWorkspace.getState();
-        useWorkspace.setState({ ...withCharts(s.charts, s.activeChart), hydrated: true });
+        useWorkspace.setState({
+          ...withCharts(s.charts, s.activeChart),
+          secondary: normalizePair(
+            s.secondary,
+            s.charts.map((c) => c.id),
+          ),
+          hydrated: true,
+        });
       },
       // The active account layout id is remembered per device; the layout itself lives on the server.
       partialize: (s) => ({
@@ -495,6 +727,7 @@ export const useWorkspace = create<WorkspaceState>()(
         activeChart: s.activeChart,
         grid: s.grid,
         sync: s.sync,
+        secondary: s.secondary,
         theme: s.theme,
         timeZone: s.timeZone,
         seriesStyle: s.seriesStyle,
@@ -504,6 +737,12 @@ export const useWorkspace = create<WorkspaceState>()(
         activeWatchlist: s.activeWatchlist,
         drawings: s.drawings,
         drawingStyle: s.drawingStyle,
+        savedColors: s.savedColors,
+        toolPresets: s.toolPresets,
+        toolDefaultPresets: s.toolDefaultPresets,
+        favoriteTools: s.favoriteTools,
+        propertiesBarOffset: s.propertiesBarOffset,
+        favoritesBarOffset: s.favoritesBarOffset,
         magnet: s.magnet,
         magnetMode: s.magnetMode,
         layout: s.layout,
@@ -520,6 +759,7 @@ export function layoutStateOf(s: WorkspaceState): LayoutState {
     activeChart: s.activeChart,
     grid: s.grid,
     sync: s.sync,
+    secondary: s.secondary,
     watchlist: s.watchlist,
     watchlists: s.watchlists,
     activeWatchlist: s.activeWatchlist,
@@ -537,6 +777,7 @@ export const DEFAULT_LAYOUT_STATE: LayoutState = {
   activeChart: 'c1',
   grid: '1',
   sync: DEFAULT_SYNC,
+  secondary: null,
   watchlist: DEFAULT_WATCHLIST,
   watchlists: [{ id: 'w1', name: 'Watchlist', symbols: DEFAULT_WATCHLIST }],
   activeWatchlist: 'w1',

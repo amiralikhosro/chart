@@ -186,16 +186,27 @@ pub async fn load_scripts_user(pool: &PgPool, user_id: &str) -> Result<Vec<Scrip
 fn bucket(interval: &str) -> Option<(&'static str, &'static str, i64)> {
     Some(match interval {
         "1m" => ("market.bars_1m", "", 60),
+        "2m" => ("market.bars_1m", "INTERVAL '2 minutes'", 120),
         "3m" => ("market.bars_1m", "INTERVAL '3 minutes'", 180),
         "5m" => ("market.bars_1m", "INTERVAL '5 minutes'", 300),
+        "10m" => ("market.bars_1m", "INTERVAL '10 minutes'", 600),
         "15m" => ("market.bars_1m", "INTERVAL '15 minutes'", 900),
         "30m" => ("market.bars_1m", "INTERVAL '30 minutes'", 1800),
+        "45m" => ("market.bars_1m", "INTERVAL '45 minutes'", 2700),
         "1h" => ("market.bars_1m", "INTERVAL '1 hour'", 3600),
         "2h" => ("market.bars_1m", "INTERVAL '2 hours'", 7200),
+        "3h" => ("market.bars_1m", "INTERVAL '3 hours'", 10_800),
         "4h" => ("market.bars_1m", "INTERVAL '4 hours'", 14_400),
+        "6h" => ("market.bars_1m", "INTERVAL '6 hours'", 21_600),
+        "8h" => ("market.bars_1m", "INTERVAL '8 hours'", 28_800),
+        "12h" => ("market.bars_1m", "INTERVAL '12 hours'", 43_200),
         "1D" => ("market.bars_1d", "", 86_400),
+        "3D" => ("market.bars_1d", "INTERVAL '3 days'", 259_200),
         "1W" => ("market.bars_1d", "INTERVAL '1 week'", 604_800),
         "1M" => ("market.bars_1d", "INTERVAL '1 month'", 2_678_400),
+        "3M" => ("market.bars_1d", "INTERVAL '3 months'", 8_035_200),
+        "6M" => ("market.bars_1d", "INTERVAL '6 months'", 16_070_400),
+        "12M" => ("market.bars_1d", "INTERVAL '12 months'", 32_140_800),
         _ => return None,
     })
 }
@@ -222,7 +233,8 @@ pub async fn history(
         )
     } else {
         let b = |col: &str| {
-            if interval == "1M" {
+            // Month buckets need the timezone form of `time_bucket` (1M, 3M, 6M, 12M).
+            if iv.contains("month") {
                 format!("time_bucket({iv}, {col}, 'UTC')")
             } else {
                 format!("time_bucket({iv}, {col})")

@@ -18,7 +18,7 @@ export function SidePanel() {
       role="tab"
       aria-selected={tab === id}
       onClick={() => setTab(id)}
-      className={`flex-1 py-2 text-xs font-semibold ${
+      className={`flex-1 py-2.5 text-sm font-semibold transition-colors duration-[var(--duration-ui)] ease-[var(--ease-out)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent ${
         tab === id ? 'border-b-2 border-accent text-fg' : 'text-fg-muted hover:text-fg'
       }`}
     >
