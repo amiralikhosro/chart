@@ -118,6 +118,50 @@ export function mergeOnSignIn(local: Settings, account: UserSettings | null): Se
   };
 }
 
+/**
+ * Three-way merge used for every save and refresh while signed in. `base` is what this
+ * device last read from or wrote to the account, `local` is what it has now and `server`
+ * is what the account holds now (another tab or device may have written since). Whatever
+ * this device changed since `base` wins; everything else comes from the account. Tool
+ * templates and their defaults merge per tool, so templates saved elsewhere survive an
+ * unrelated edit here (a stale tab used to overwrite them with its own empty list).
+ */
+export function rebase(local: Settings, base: Settings, server: Settings): Settings {
+  const pick = <K extends keyof Settings>(k: K): Settings[K] =>
+    same(local[k], base[k]) ? server[k] : local[k];
+  const perTool = <T>(
+    l: Record<string, T>,
+    b: Record<string, T>,
+    s: Record<string, T>,
+  ): Record<string, T> => {
+    const out: Record<string, T> = {};
+    for (const tool of new Set([...Object.keys(l), ...Object.keys(b), ...Object.keys(s)])) {
+      const v = same(l[tool], b[tool]) ? s[tool] : l[tool];
+      if (v !== undefined) out[tool] = v;
+    }
+    return out;
+  };
+  const toolPresets = perTool(local.toolPresets, base.toolPresets, server.toolPresets);
+  const toolDefaultPresets: Settings['toolDefaultPresets'] = {};
+  for (const [tool, id] of Object.entries(
+    perTool(local.toolDefaultPresets, base.toolDefaultPresets, server.toolDefaultPresets),
+  )) {
+    if (toolPresets[tool]?.some((p) => p.id === id)) toolDefaultPresets[tool] = id;
+  }
+  return {
+    theme: pick('theme'),
+    timeZone: pick('timeZone'),
+    seriesStyle: pick('seriesStyle'),
+    gridLines: pick('gridLines'),
+    savedColors: pick('savedColors'),
+    favoriteTools: pick('favoriteTools'),
+    screenerColumns: pick('screenerColumns'),
+    screens: pick('screens'),
+    toolPresets,
+    toolDefaultPresets,
+  };
+}
+
 const unique = <T>(xs: T[]) => [...new Set(xs)];
 
 function stripUndefined<T extends object>(o: T): Partial<T> {

@@ -138,9 +138,9 @@
     "semantic_hash": ""
   },
   "apps/api/src/lib/auth.ts": {
-    "mtime": 1796064876.2629542,
-    "seen": 1796065189.2397604,
-    "ast_hash": "b086715cec52164406efb835a4fea485",
+    "mtime": 1796072084.4790454,
+    "seen": 1796072122.5998986,
+    "ast_hash": "ec7025f7fd943fe68ac2528566fa5381",
     "semantic_hash": ""
   },
   "apps/api/src/lib/headers.ts": {
@@ -372,9 +372,9 @@
     "semantic_hash": ""
   },
   "apps/web/src/app/(markets)/symbols/[slug]/page.tsx": {
-    "mtime": 1795979683.7401335,
-    "seen": 1795980991.814142,
-    "ast_hash": "68affcee17128fa1c85eba949c608463",
+    "mtime": 1796125066.9258127,
+    "seen": 1796125092.926708,
+    "ast_hash": "fc0a65bb269870df9859581679c9b807",
     "semantic_hash": ""
   },
   "apps/web/src/app/layout.tsx": {
@@ -402,9 +402,9 @@
     "semantic_hash": ""
   },
   "apps/web/src/components/account-menu.tsx": {
-    "mtime": 1796064943.4416728,
-    "seen": 1796065189.2502089,
-    "ast_hash": "e65753ca9975135a5131c171ab53bcc1",
+    "mtime": 1796122235.2988074,
+    "seen": 1796122252.3956788,
+    "ast_hash": "720d567cfb32305e7ca1316b1078e2c7",
     "semantic_hash": ""
   },
   "apps/web/src/components/alert-dialog.tsx": {
@@ -480,9 +480,9 @@
     "semantic_hash": ""
   },
   "apps/web/src/components/legend.tsx": {
-    "mtime": 1796063842.2745152,
-    "seen": 1796064195.9539137,
-    "ast_hash": "b94253b64b7ed0fa277f21b6d1e8fb35",
+    "mtime": 1796125066.9233177,
+    "seen": 1796125092.927322,
+    "ast_hash": "8c21051c4621cb23e4a4f1ae0efd2c1e",
     "semantic_hash": ""
   },
   "apps/web/src/components/market-shell.tsx": {
@@ -516,9 +516,9 @@
     "semantic_hash": ""
   },
   "apps/web/src/components/screener.tsx": {
-    "mtime": 1796064122.3580976,
-    "seen": 1796064195.9541063,
-    "ast_hash": "35db735ffda525a073cf3c61910a53bd",
+    "mtime": 1796125067.994846,
+    "seen": 1796125092.9275331,
+    "ast_hash": "735e3403ea8ea6c90fcdf81ac5aa2e1d",
     "semantic_hash": ""
   },
   "apps/web/src/components/script-editor.tsx": {
@@ -570,9 +570,9 @@
     "semantic_hash": ""
   },
   "apps/web/src/components/symbol-search.tsx": {
-    "mtime": 1796030894.2429762,
-    "seen": 1796035249.160796,
-    "ast_hash": "a61a2253cb705d65ef91365abecac2e0",
+    "mtime": 1796125051.9579628,
+    "seen": 1796125092.9278524,
+    "ast_hash": "0a74fd4d67f6acf9f3d250f2f486ea1a",
     "semantic_hash": ""
   },
   "apps/web/src/components/toasts.tsx": {
@@ -594,9 +594,9 @@
     "semantic_hash": ""
   },
   "apps/web/src/components/watchlist.tsx": {
-    "mtime": 1796063842.2792878,
-    "seen": 1796064195.9547663,
-    "ast_hash": "3d3a30afed76c380395337da4b4d4bf5",
+    "mtime": 1796125068.0348456,
+    "seen": 1796125092.927958,
+    "ast_hash": "310d17e0f21ae700827dbbd72c6de806",
     "semantic_hash": ""
   },
   "apps/web/src/components/workspace.tsx": {
@@ -3102,9 +3102,9 @@
     "semantic_hash": ""
   },
   "CLAUDE.md": {
-    "mtime": 1796066939.6396213,
-    "seen": 1796067012.539502,
-    "ast_hash": "13220a9f94d7da3d7e8660a393d6de5c",
+    "mtime": 1796122256.1059682,
+    "seen": 1796125092.9405653,
+    "ast_hash": "9f619cf2257f861df1c94f453d3d4ec4",
     "semantic_hash": ""
   },
   "README.md": {
@@ -3151,67 +3151,67 @@
   },
   "apps/api/drizzle/0000_auth.sql": {
     "mtime": 1795940161.941329,
-    "seen": 1796066386.6454484,
+    "seen": 1796067025.4971929,
     "ast_hash": "",
     "semantic_hash": ""
   },
   "apps/api/drizzle/0001_auth_indexes.sql": {
     "mtime": 1795940183.182005,
-    "seen": 1796066386.6454525,
+    "seen": 1796067025.497199,
     "ast_hash": "",
     "semantic_hash": ""
   },
   "apps/api/drizzle/0002_layouts.sql": {
     "mtime": 1795946776.6695278,
-    "seen": 1796066386.6454551,
+    "seen": 1796067025.4972029,
     "ast_hash": "",
     "semantic_hash": ""
   },
   "apps/api/drizzle/0003_alerts.sql": {
     "mtime": 1795947911.3368816,
-    "seen": 1796066386.645458,
+    "seen": 1796067025.4972074,
     "ast_hash": "",
     "semantic_hash": ""
   },
   "apps/api/drizzle/0004_scripts.sql": {
     "mtime": 1795950491.0534031,
-    "seen": 1796066386.6454608,
+    "seen": 1796067025.4972112,
     "ast_hash": "",
     "semantic_hash": ""
   },
   "apps/api/drizzle/0005_paper.sql": {
     "mtime": 1795956352.4240434,
-    "seen": 1796066386.645463,
+    "seen": 1796067025.4972148,
     "ast_hash": "",
     "semantic_hash": ""
   },
   "apps/api/drizzle/0006_script_alerts.sql": {
     "mtime": 1795958208.5929053,
-    "seen": 1796066386.6454659,
+    "seen": 1796067025.4972186,
     "ast_hash": "",
     "semantic_hash": ""
   },
   "infra/postgres/init.sql": {
     "mtime": 1795943801.90393,
-    "seen": 1796066386.6606727,
+    "seen": 1796067025.51091,
     "ast_hash": "",
     "semantic_hash": ""
   },
   "infra/postgres/migrations/0001_market.sql": {
     "mtime": 1795943801.9069304,
-    "seen": 1796066386.6606755,
+    "seen": 1796067025.5109115,
     "ast_hash": "",
     "semantic_hash": ""
   },
   "infra/postgres/migrations/0002_backfill_state.sql": {
     "mtime": 1795944174.0158632,
-    "seen": 1796066386.6606781,
+    "seen": 1796067025.5109127,
     "ast_hash": "",
     "semantic_hash": ""
   },
   "infra/postgres/migrations/0003_universe.sql": {
     "mtime": 1795952164.41856,
-    "seen": 1796066386.6606808,
+    "seen": 1796067025.5109138,
     "ast_hash": "",
     "semantic_hash": ""
   },
@@ -3307,7 +3307,7 @@
   },
   "infra/postgres/migrations/0004_perpetuals.sql": {
     "mtime": 1795976561.8497584,
-    "seen": 1796066386.6606836,
+    "seen": 1796067025.510915,
     "ast_hash": "",
     "semantic_hash": ""
   },
@@ -3325,19 +3325,19 @@
   },
   "apps/api/drizzle/0007_drawing_alerts_push.sql": {
     "mtime": 1795977662.4316838,
-    "seen": 1796066386.645469,
+    "seen": 1796067025.4972231,
     "ast_hash": "",
     "semantic_hash": ""
   },
   "apps/api/drizzle/0008_fk_and_oco_indexes.sql": {
     "mtime": 1795978582.3062336,
-    "seen": 1796066386.6454709,
+    "seen": 1796067025.4972267,
     "ast_hash": "",
     "semantic_hash": ""
   },
   "apps/api/drizzle/0009_script_fire_bar.sql": {
     "mtime": 1795979156.192723,
-    "seen": 1796066386.6454732,
+    "seen": 1796067025.49723,
     "ast_hash": "",
     "semantic_hash": ""
   },
@@ -3373,7 +3373,7 @@
   },
   "infra/postgres/migrations/0005_stats_hot_updates.sql": {
     "mtime": 1795978581.692246,
-    "seen": 1796066386.660686,
+    "seen": 1796067025.510916,
     "ast_hash": "",
     "semantic_hash": ""
   },
@@ -3792,9 +3792,9 @@
     "semantic_hash": ""
   },
   "apps/api/src/routes/auth.test.ts": {
-    "mtime": 1796064876.322658,
-    "seen": 1796065189.2488103,
-    "ast_hash": "f6d426ded9c2f07172cff355bfd33a5a",
+    "mtime": 1796072094.8095798,
+    "seen": 1796072122.6017008,
+    "ast_hash": "22b00d1a1ada961932da9aaeb154f5b3",
     "semantic_hash": ""
   },
   "apps/web/src/components/auth-dialog.tsx": {
@@ -3834,27 +3834,2949 @@
     "semantic_hash": ""
   },
   "apps/web/src/lib/settings-sync.ts": {
-    "mtime": 1796066753.3456821,
-    "seen": 1796067012.5191472,
-    "ast_hash": "2de257cecda20b053747ee4b07d393ca",
+    "mtime": 1796122222.4453747,
+    "seen": 1796122252.3984468,
+    "ast_hash": "e70f5411c460b54ded8e274b9b9f9ace",
     "semantic_hash": ""
   },
   "apps/web/src/lib/user-settings.test.ts": {
-    "mtime": 1796066850.7518597,
-    "seen": 1796067012.5201812,
-    "ast_hash": "4e8bf9e2eb36b58a3ff1ec1bdb597a3c",
+    "mtime": 1796122244.1777458,
+    "seen": 1796122252.399037,
+    "ast_hash": "4d4589ce3e8b89eda5f538cae6ac6cf6",
     "semantic_hash": ""
   },
   "apps/web/src/lib/user-settings.ts": {
-    "mtime": 1796066735.351019,
-    "seen": 1796067012.5201836,
-    "ast_hash": "cbc2d8010adb1337fdd5dc5ef6830986",
+    "mtime": 1796122207.1535487,
+    "seen": 1796122252.3990383,
+    "ast_hash": "026f885e2a3fd66d4771a7381f903917",
     "semantic_hash": ""
   },
   "packages/types/src/settings.ts": {
     "mtime": 1796066673.978167,
     "seen": 1796067012.525027,
     "ast_hash": "5adb1a24fa6bef26203e1bb15e659910",
+    "semantic_hash": ""
+  },
+  "infra/postgres/migrations/0006_bars_1s.sql": {
+    "mtime": 1796038151.5093927,
+    "seen": 1796067025.5109184,
+    "ast_hash": "",
+    "semantic_hash": ""
+  },
+  "apps/web/src/components/coin-icon.tsx": {
+    "mtime": 1796125078.8797503,
+    "seen": 1796125092.9270267,
+    "ast_hash": "7c2ab1d3e17fd3507563db112cee81a4",
+    "semantic_hash": ""
+  },
+  "apps/web/src/lib/coin-icon-index.ts": {
+    "mtime": 1796125068.06769,
+    "seen": 1796125092.9281964,
+    "ast_hash": "305e134304c5fe02e9839ca6f9cad1f8",
+    "semantic_hash": ""
+  },
+  "apps/web/src/lib/coin-icon.test.ts": {
+    "mtime": 1796125043.997057,
+    "seen": 1796125092.9281979,
+    "ast_hash": "41abacd4fd06f279c6d09c31009b5d3e",
+    "semantic_hash": ""
+  },
+  "apps/web/src/lib/coin-icon.ts": {
+    "mtime": 1796125068.05854,
+    "seen": 1796125092.928199,
+    "ast_hash": "06631ad4ae956a84c0fac235ecea6987",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/0xbtc.svg": {
+    "mtime": 1796125018.0696974,
+    "seen": 1796125092.940719,
+    "ast_hash": "ca90430d994350506fe700ef44b607ab",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/1inch.svg": {
+    "mtime": 1796125018.0715501,
+    "seen": 1796125092.9407203,
+    "ast_hash": "1c4cae5fd9d7dd90ac2ed88f6c0042ec",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/2give.svg": {
+    "mtime": 1796125018.0732553,
+    "seen": 1796125092.9407218,
+    "ast_hash": "9f370dcf72d32269ac2f0d4fc5320dff",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/aave.svg": {
+    "mtime": 1796125018.074866,
+    "seen": 1796125092.9407225,
+    "ast_hash": "900c8d1b569543c4a8ef68ce172d81d3",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/abt.svg": {
+    "mtime": 1796125018.0764842,
+    "seen": 1796125092.940724,
+    "ast_hash": "90a0e76a69fa5f8e1ee744d6efd479ee",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/act.svg": {
+    "mtime": 1796125018.0800912,
+    "seen": 1796125092.9407248,
+    "ast_hash": "2a9387dea92218f167812b7b1be821da",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/actn.svg": {
+    "mtime": 1796125018.0780299,
+    "seen": 1796125092.9407263,
+    "ast_hash": "f9cc3bc48dbae085ec779c850598d471",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/ada.svg": {
+    "mtime": 1796125018.0814798,
+    "seen": 1796125092.9407275,
+    "ast_hash": "a429378d9e8284334b85f3d77382503a",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/add.svg": {
+    "mtime": 1796125018.0828257,
+    "seen": 1796125092.9407287,
+    "ast_hash": "7ab8a63d079a607535e7857a1ca85edf",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/adx.svg": {
+    "mtime": 1796125018.0841148,
+    "seen": 1796125092.9407294,
+    "ast_hash": "06347dde57b899dfbb62bfc3d7809556",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/ae.svg": {
+    "mtime": 1796125018.0871117,
+    "seen": 1796125092.94073,
+    "ast_hash": "43e2ab1b9cecbe089869f8c838dad18c",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/aeon.svg": {
+    "mtime": 1796125018.0855277,
+    "seen": 1796125092.9407313,
+    "ast_hash": "f6145689338709b83ae95071b10096aa",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/aeur.svg": {
+    "mtime": 1796125018.0887225,
+    "seen": 1796125092.9407322,
+    "ast_hash": "1e7c1382b0e55d560bb0471b8633213f",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/agi.svg": {
+    "mtime": 1796125018.090104,
+    "seen": 1796125092.940733,
+    "ast_hash": "76ae3140d65aff3944bab2caeea701df",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/agrs.svg": {
+    "mtime": 1796125018.0914712,
+    "seen": 1796125092.940734,
+    "ast_hash": "5a283d9781ee5bc6353854f504d13ae0",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/aion.svg": {
+    "mtime": 1796125018.0928373,
+    "seen": 1796125092.9407349,
+    "ast_hash": "a52514a320a2c0f2675faf4302fcf341",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/algo.svg": {
+    "mtime": 1796125018.0944161,
+    "seen": 1796125092.9407358,
+    "ast_hash": "19b0bb020c8abe95493d21949c736209",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/amb.svg": {
+    "mtime": 1796125018.0959642,
+    "seen": 1796125092.9407365,
+    "ast_hash": "59c23689e3f3310e1b17d30ce9dcede2",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/amp.svg": {
+    "mtime": 1796125018.099358,
+    "seen": 1796125092.9407375,
+    "ast_hash": "e6e3be95863baadb3ac3c658d22aec6e",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/ampl.svg": {
+    "mtime": 1796125018.097602,
+    "seen": 1796125092.9407382,
+    "ast_hash": "8863e886659b19ba816ae89950e3a6da",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/ankr.svg": {
+    "mtime": 1796125018.1007152,
+    "seen": 1796125092.9407394,
+    "ast_hash": "bb97292d1acf8ee2c191d735aa5cfa65",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/ant.svg": {
+    "mtime": 1796125018.1022563,
+    "seen": 1796125092.9407403,
+    "ast_hash": "811395a1f8d3755e158885b47143b545",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/ape.svg": {
+    "mtime": 1796125018.1035519,
+    "seen": 1796125092.940741,
+    "ast_hash": "571333d9f0bdc1397407af0d3154e8d3",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/apex.svg": {
+    "mtime": 1796125018.1050026,
+    "seen": 1796125092.9407423,
+    "ast_hash": "f7edba444fc9b173f4a3f26e614b8da4",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/appc.svg": {
+    "mtime": 1796125018.106629,
+    "seen": 1796125092.9407432,
+    "ast_hash": "4e364bc3b3c7265a40f92fbc3dd0156d",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/ardr.svg": {
+    "mtime": 1796125018.108012,
+    "seen": 1796125092.9407442,
+    "ast_hash": "2607f8f6abb835cc919cfeb5d3cf41b4",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/arg.svg": {
+    "mtime": 1796125018.1093385,
+    "seen": 1796125092.940745,
+    "ast_hash": "3c4838274be379f28dbb72b55210887f",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/ark.svg": {
+    "mtime": 1796125018.1108925,
+    "seen": 1796125092.940746,
+    "ast_hash": "443086c09cb7b6fbe71615c813ce5727",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/arn.svg": {
+    "mtime": 1796125018.1126342,
+    "seen": 1796125092.9407468,
+    "ast_hash": "50eb11e8281c299569ddff2e1a5692df",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/arnx.svg": {
+    "mtime": 1796125018.1143765,
+    "seen": 1796125092.9407477,
+    "ast_hash": "236a878fc056cfb2d9abc1227ac9e47a",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/ary.svg": {
+    "mtime": 1796125018.1155872,
+    "seen": 1796125092.9407485,
+    "ast_hash": "c9757b719ae6622d9c61bd4bf3ed4933",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/ast.svg": {
+    "mtime": 1796125018.1162844,
+    "seen": 1796125092.9407494,
+    "ast_hash": "780705747eb4cbda06c79e511eee973c",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/atlas.svg": {
+    "mtime": 1796125018.1188624,
+    "seen": 1796125092.9407504,
+    "ast_hash": "6c6cdcf23ac523f515a2622703c7a1d9",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/atm.svg": {
+    "mtime": 1796125018.1199257,
+    "seen": 1796125092.940751,
+    "ast_hash": "e1b3ab3b4cc51af13a8e64eea27553db",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/atom.svg": {
+    "mtime": 1796125018.1213412,
+    "seen": 1796125092.9407518,
+    "ast_hash": "01295875cc6d71aaba5e750b8ba2e266",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/audr.svg": {
+    "mtime": 1796125018.12287,
+    "seen": 1796125092.9407632,
+    "ast_hash": "09f037c33d899858efcc60edbd3a5d7f",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/aury.svg": {
+    "mtime": 1796125018.1243198,
+    "seen": 1796125092.940764,
+    "ast_hash": "02cba38ae0945d20cb7c8f4ece748993",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/auto.svg": {
+    "mtime": 1796125018.1253912,
+    "seen": 1796125092.9407647,
+    "ast_hash": "8ba3a1f507c85bbbfd9444b0dd357d80",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/avax.svg": {
+    "mtime": 1796125018.1267965,
+    "seen": 1796125092.9407656,
+    "ast_hash": "b6866726a46aed0146734cc1fbb614c1",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/aywa.svg": {
+    "mtime": 1796125018.1283536,
+    "seen": 1796125092.9407666,
+    "ast_hash": "2cd912c45e869c5ed2695c51432acc72",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/bab.svg": {
+    "mtime": 1796125018.129944,
+    "seen": 1796125092.9407675,
+    "ast_hash": "0b54622580264d47597dc37d818c817a",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/bal.svg": {
+    "mtime": 1796125018.1315305,
+    "seen": 1796125092.9407682,
+    "ast_hash": "60d3745701bcf58928497d88c9b71a67",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/band.svg": {
+    "mtime": 1796125018.1333141,
+    "seen": 1796125092.9407692,
+    "ast_hash": "e177511520a6df412a86a2fd4bbed9bc",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/bat.svg": {
+    "mtime": 1796125018.1342843,
+    "seen": 1796125092.9407701,
+    "ast_hash": "d29e0d7ec96a1fd0d2019a1a1ab13cff",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/bay.svg": {
+    "mtime": 1796125018.136537,
+    "seen": 1796125092.9407709,
+    "ast_hash": "1c03574cead0e30c29251eb2cef5548f",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/bcbc.svg": {
+    "mtime": 1796125018.1383278,
+    "seen": 1796125092.9407716,
+    "ast_hash": "19d0b4382d99ebba04e181d8d64936d0",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/bcc.svg": {
+    "mtime": 1796125018.1395261,
+    "seen": 1796125092.9407723,
+    "ast_hash": "92f797f3d8899d69290638eb2a335ea4",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/bcd.svg": {
+    "mtime": 1796125018.1406367,
+    "seen": 1796125092.940773,
+    "ast_hash": "51a879fa9733e771098b07fe6f51a6bd",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/bch.svg": {
+    "mtime": 1796125018.1422422,
+    "seen": 1796125092.940774,
+    "ast_hash": "161df605d7a993af39470b8f2ff9247e",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/bcio.svg": {
+    "mtime": 1796125018.1436887,
+    "seen": 1796125092.9407747,
+    "ast_hash": "835d642f305dbff48558da1708ccf1f6",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/bcn.svg": {
+    "mtime": 1796125018.1450925,
+    "seen": 1796125092.9407754,
+    "ast_hash": "6de5d6ece9e6d86b9915908b9cc665c8",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/bco.svg": {
+    "mtime": 1796125018.1464345,
+    "seen": 1796125092.940776,
+    "ast_hash": "1856d29fd96a61faad4fdb24ebced727",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/bcpt.svg": {
+    "mtime": 1796125018.1478422,
+    "seen": 1796125092.940777,
+    "ast_hash": "af11612c4524f564c3739ec210523126",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/bdl.svg": {
+    "mtime": 1796125018.1494205,
+    "seen": 1796125092.9407778,
+    "ast_hash": "1cf510ca85418b8c766e5f0e02cd67f0",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/beam.svg": {
+    "mtime": 1796125018.1510918,
+    "seen": 1796125092.9407785,
+    "ast_hash": "bc93dd3073f31ef503a6518227a8be62",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/bela.svg": {
+    "mtime": 1796125018.152713,
+    "seen": 1796125092.940779,
+    "ast_hash": "f77c5c6dca2157668f1b93e5eeedd672",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/bix.svg": {
+    "mtime": 1796125018.1545296,
+    "seen": 1796125092.9407797,
+    "ast_hash": "4758357916e96f090832a70d6b64c821",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/blcn.svg": {
+    "mtime": 1796125018.1564147,
+    "seen": 1796125092.9407806,
+    "ast_hash": "7e2b8a68a6a6c3d0cddb053cca883469",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/blk.svg": {
+    "mtime": 1796125018.158063,
+    "seen": 1796125092.9407814,
+    "ast_hash": "4bbd6e611438b4a829998bebe1210a58",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/block.svg": {
+    "mtime": 1796125018.1597266,
+    "seen": 1796125092.940782,
+    "ast_hash": "ea1dd9f98a5abbf853cd5d1d325f0270",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/blz.svg": {
+    "mtime": 1796125018.1612782,
+    "seen": 1796125092.9407828,
+    "ast_hash": "0ddb45f01ec4afcb07280263e483f328",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/bnb.svg": {
+    "mtime": 1796125018.162818,
+    "seen": 1796125092.9407835,
+    "ast_hash": "2626df36e7822f2ca4b9cef986fa3c12",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/bnt.svg": {
+    "mtime": 1796125018.1644053,
+    "seen": 1796125092.9407845,
+    "ast_hash": "88da5ba87dc729e2135c536ddaa7c7c1",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/bnty.svg": {
+    "mtime": 1796125018.1658363,
+    "seen": 1796125092.940785,
+    "ast_hash": "20beb8004c1e61f0fc0fc37bc26ed4af",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/booty.svg": {
+    "mtime": 1796125018.1672797,
+    "seen": 1796125092.9407856,
+    "ast_hash": "325e3085ac24c6a5e7e1cb40eb0b929e",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/bos.svg": {
+    "mtime": 1796125018.168439,
+    "seen": 1796125092.9407864,
+    "ast_hash": "18ae38dbd870da9d6aaaf1de8860e7d5",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/bpt.svg": {
+    "mtime": 1796125018.1700013,
+    "seen": 1796125092.9407868,
+    "ast_hash": "323ab46f53d0a6f131e37771969d9a1d",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/bq.svg": {
+    "mtime": 1796125018.1716454,
+    "seen": 1796125092.940788,
+    "ast_hash": "6314b3cf2b7312c8380d8035f8ae8e97",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/brd.svg": {
+    "mtime": 1796125018.1734762,
+    "seen": 1796125092.940789,
+    "ast_hash": "92fea245e4a70edff225d9d88152193d",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/bsd.svg": {
+    "mtime": 1796125018.1754124,
+    "seen": 1796125092.9407897,
+    "ast_hash": "d35765237fa189da267ef73d4d5a3a3f",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/bsv.svg": {
+    "mtime": 1796125018.1771207,
+    "seen": 1796125092.9407904,
+    "ast_hash": "709dc32e06d4435ff6f770d20c579bfb",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/btc.svg": {
+    "mtime": 1796125018.1837814,
+    "seen": 1796125092.9407914,
+    "ast_hash": "edae64fcb50f425e582a9a1429784b70",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/btcd.svg": {
+    "mtime": 1796125018.178876,
+    "seen": 1796125092.9407918,
+    "ast_hash": "73be065a3c2b5bdb82104c08bbe76851",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/btch.svg": {
+    "mtime": 1796125018.1804953,
+    "seen": 1796125092.9407926,
+    "ast_hash": "7073b5e732da933e5c9e0a916926e650",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/btcp.svg": {
+    "mtime": 1796125018.1821084,
+    "seen": 1796125092.9407933,
+    "ast_hash": "c94efc1f9012b6033791447eed24b301",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/btcz.svg": {
+    "mtime": 1796125018.1853406,
+    "seen": 1796125092.9407942,
+    "ast_hash": "378fe0fd604fc32c0fc15ba8599f21be",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/btdx.svg": {
+    "mtime": 1796125018.1867998,
+    "seen": 1796125092.940795,
+    "ast_hash": "a8988aa0f04b242aac54fe082db7964d",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/btg.svg": {
+    "mtime": 1796125018.1883667,
+    "seen": 1796125092.9407954,
+    "ast_hash": "f4567f5cc33d3b5ce8b6f02c5ceab8b9",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/btm.svg": {
+    "mtime": 1796125018.1899722,
+    "seen": 1796125092.9407961,
+    "ast_hash": "c9cc839d0062dbea228159933d3079ad",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/bts.svg": {
+    "mtime": 1796125018.1918468,
+    "seen": 1796125092.9408026,
+    "ast_hash": "de56eb3ee626961ae4a09e10a10752ac",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/btt.svg": {
+    "mtime": 1796125018.1941137,
+    "seen": 1796125092.9408035,
+    "ast_hash": "1b7e97fb6a615837ea69f6b5ca3af820",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/btx.svg": {
+    "mtime": 1796125018.1954873,
+    "seen": 1796125092.9408042,
+    "ast_hash": "c970685f063374282d48b00eb2a473d1",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/burst.svg": {
+    "mtime": 1796125018.1972144,
+    "seen": 1796125092.940805,
+    "ast_hash": "de0ab92de4e2c18bd74cbfb13c133c83",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/bze.svg": {
+    "mtime": 1796125018.1988337,
+    "seen": 1796125092.9408057,
+    "ast_hash": "ae8e628a6c2ee40080af77e85a07c83a",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/call.svg": {
+    "mtime": 1796125018.1998982,
+    "seen": 1796125092.9408064,
+    "ast_hash": "b2770066725c0996a16d067705df3b53",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/cc.svg": {
+    "mtime": 1796125018.201455,
+    "seen": 1796125092.9408076,
+    "ast_hash": "314968ebc127b23f4433008f65560ed5",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/cdn.svg": {
+    "mtime": 1796125018.2028623,
+    "seen": 1796125092.9408083,
+    "ast_hash": "d200c4997677d708fa2fe9dfb5fcc49f",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/cdt.svg": {
+    "mtime": 1796125018.2043247,
+    "seen": 1796125092.940809,
+    "ast_hash": "f65a6ba10674215ff36de7fbd3fab664",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/cenz.svg": {
+    "mtime": 1796125018.2057924,
+    "seen": 1796125092.9408097,
+    "ast_hash": "0a7901178e5520e4313768841bda01b2",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/chain.svg": {
+    "mtime": 1796125018.2074556,
+    "seen": 1796125092.9408104,
+    "ast_hash": "92d6540f5790b78f794f1569e9531810",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/chat.svg": {
+    "mtime": 1796125018.209004,
+    "seen": 1796125092.9408112,
+    "ast_hash": "628cd99f9282597e71caa495c083bda4",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/chips.svg": {
+    "mtime": 1796125018.2100856,
+    "seen": 1796125092.940812,
+    "ast_hash": "04e107206cc9d0936635179b879f46da",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/chsb.svg": {
+    "mtime": 1796125018.21165,
+    "seen": 1796125092.9408126,
+    "ast_hash": "c3f4521901ef2022440243acd8019ed2",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/chz.svg": {
+    "mtime": 1796125018.2133589,
+    "seen": 1796125092.9408133,
+    "ast_hash": "602ab3f464e72aa7b71e8647269cb4c9",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/cix.svg": {
+    "mtime": 1796125018.2146008,
+    "seen": 1796125092.940814,
+    "ast_hash": "91af0f00544b8ca1e450b117b44434cb",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/clam.svg": {
+    "mtime": 1796125018.2163138,
+    "seen": 1796125092.9408152,
+    "ast_hash": "276342b561f0ece9cb319c73e6942c40",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/cloak.svg": {
+    "mtime": 1796125018.2180886,
+    "seen": 1796125092.9408157,
+    "ast_hash": "432a733bdaa078ead1847460b93e5c69",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/cmm.svg": {
+    "mtime": 1796125018.2197037,
+    "seen": 1796125092.9408164,
+    "ast_hash": "3da63282996b9b91ea5c3b983a041d44",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/cmt.svg": {
+    "mtime": 1796125018.2212589,
+    "seen": 1796125092.9408174,
+    "ast_hash": "261bdb55f83211fde3fb01f71211478a",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/cnd.svg": {
+    "mtime": 1796125018.2228687,
+    "seen": 1796125092.940818,
+    "ast_hash": "46b73778fab9a899ed9db0f563446474",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/cnx.svg": {
+    "mtime": 1796125018.2239587,
+    "seen": 1796125092.9408193,
+    "ast_hash": "0093ccf7afbc1125dfc7449d9980c38c",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/cny.svg": {
+    "mtime": 1796125018.225471,
+    "seen": 1796125092.94082,
+    "ast_hash": "61c01da3fe0c0471fd1bd1d24e88e50d",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/cob.svg": {
+    "mtime": 1796125018.2275295,
+    "seen": 1796125092.9408207,
+    "ast_hash": "c6669d6d9adb42fd3568d8cde573d8a1",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/colx.svg": {
+    "mtime": 1796125018.2290816,
+    "seen": 1796125092.9408214,
+    "ast_hash": "94b57c1d0d1147f5832a3943bba965a0",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/comp.svg": {
+    "mtime": 1796125018.230575,
+    "seen": 1796125092.9408224,
+    "ast_hash": "1da1e7e9e866e9755b061a097c010152",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/coqui.svg": {
+    "mtime": 1796125018.232127,
+    "seen": 1796125092.9408233,
+    "ast_hash": "44d784a53c2367e942257ff63f7ecb18",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/cred.svg": {
+    "mtime": 1796125018.2337847,
+    "seen": 1796125092.940824,
+    "ast_hash": "46768cbff5e8349dbfe05275d646192a",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/crpt.svg": {
+    "mtime": 1796125018.235924,
+    "seen": 1796125092.9408247,
+    "ast_hash": "29462f216924864c8b2e15f8bab83681",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/crv.svg": {
+    "mtime": 1796125018.2372742,
+    "seen": 1796125092.9408257,
+    "ast_hash": "ade177cc8780dfe870cbf4520d7a7471",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/crw.svg": {
+    "mtime": 1796125018.238955,
+    "seen": 1796125092.9408264,
+    "ast_hash": "d21b89659e4689157f12e57e07df81a8",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/cs.svg": {
+    "mtime": 1796125018.2406597,
+    "seen": 1796125092.9408274,
+    "ast_hash": "43f56cd41cf1b2cd3d6b9f5c0ec35d69",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/ctr.svg": {
+    "mtime": 1796125018.241715,
+    "seen": 1796125092.940828,
+    "ast_hash": "edc752917c498d5fd028019972be790a",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/ctxc.svg": {
+    "mtime": 1796125018.2427576,
+    "seen": 1796125092.940829,
+    "ast_hash": "27d95af6b2036af1454641b7674d2c81",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/cvc.svg": {
+    "mtime": 1796125018.2432833,
+    "seen": 1796125092.9408298,
+    "ast_hash": "6c05b9033411de758c66a62a5d9e448f",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/d.svg": {
+    "mtime": 1796125018.27229,
+    "seen": 1796125092.9408305,
+    "ast_hash": "d8c030b6626e6e871dbac6c5e62794b4",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/dai.svg": {
+    "mtime": 1796125018.2455697,
+    "seen": 1796125092.9408312,
+    "ast_hash": "a1c449c29fb22f5d5fbf800137a5a83f",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/dash.svg": {
+    "mtime": 1796125018.2469416,
+    "seen": 1796125092.9408317,
+    "ast_hash": "951d489f21a869f815a6d354161bf41b",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/dat.svg": {
+    "mtime": 1796125018.2497354,
+    "seen": 1796125092.9408326,
+    "ast_hash": "55cb0c2b229bab936f7399c67ac03274",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/data.svg": {
+    "mtime": 1796125018.2483392,
+    "seen": 1796125092.9408333,
+    "ast_hash": "f5e5b80158f77f22f391276b54109b1c",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/dbc.svg": {
+    "mtime": 1796125018.2512887,
+    "seen": 1796125092.9408338,
+    "ast_hash": "ba55ad0e86dc879c240564ce5135aaa3",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/dcn.svg": {
+    "mtime": 1796125018.2530267,
+    "seen": 1796125092.9408345,
+    "ast_hash": "f3c07d96aed9d8990fe2ce990050753b",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/dcr.svg": {
+    "mtime": 1796125018.2545352,
+    "seen": 1796125092.940835,
+    "ast_hash": "346913089aebd413a087e647f961abd3",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/deez.svg": {
+    "mtime": 1796125018.2557416,
+    "seen": 1796125092.940836,
+    "ast_hash": "9427e02c72b68f42317a1e6e0af44fc4",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/dent.svg": {
+    "mtime": 1796125018.2567983,
+    "seen": 1796125092.9408367,
+    "ast_hash": "74b2cb7f30925d2f3ccd10f8d97c9ec3",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/dew.svg": {
+    "mtime": 1796125018.2581215,
+    "seen": 1796125092.9408374,
+    "ast_hash": "fd3fdc145cac5c8258056f9d75866c39",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/dgb.svg": {
+    "mtime": 1796125018.2598517,
+    "seen": 1796125092.940838,
+    "ast_hash": "7302cb08ebc4b0bd5f423fc150b060be",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/dgd.svg": {
+    "mtime": 1796125018.2613688,
+    "seen": 1796125092.9408388,
+    "ast_hash": "38e337fb31736732459ba2b38bd0ae43",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/dlt.svg": {
+    "mtime": 1796125018.262898,
+    "seen": 1796125092.94084,
+    "ast_hash": "a7a90e78ad8da0baddf4fcfc2637f647",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/dnt.svg": {
+    "mtime": 1796125018.2642772,
+    "seen": 1796125092.9408407,
+    "ast_hash": "8f869cfee051919d057fa7f07daa5a60",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/dock.svg": {
+    "mtime": 1796125018.265938,
+    "seen": 1796125092.9408414,
+    "ast_hash": "6178a259d04d3491b75232c82908e999",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/doge.svg": {
+    "mtime": 1796125018.2676687,
+    "seen": 1796125092.9408422,
+    "ast_hash": "7f63ff3991035fa33ea36c34360fca8d",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/dot.svg": {
+    "mtime": 1796125018.268974,
+    "seen": 1796125092.940843,
+    "ast_hash": "486e7eef2bde968d41679b90906dcfdf",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/drgn.svg": {
+    "mtime": 1796125018.2701278,
+    "seen": 1796125092.9408438,
+    "ast_hash": "883da39d38a92224d3fee12f9d68ac9f",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/drop.svg": {
+    "mtime": 1796125018.2711966,
+    "seen": 1796125092.9408448,
+    "ast_hash": "658472e956b3e215f218a88b6b5af860",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/dta.svg": {
+    "mtime": 1796125018.274358,
+    "seen": 1796125092.9408455,
+    "ast_hash": "1229d79867d9d0796bffe0c1515e638d",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/dth.svg": {
+    "mtime": 1796125018.2753403,
+    "seen": 1796125092.940846,
+    "ast_hash": "3345d70c27f6d4b8aa7aebceefee835c",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/dtr.svg": {
+    "mtime": 1796125018.2763205,
+    "seen": 1796125092.940847,
+    "ast_hash": "7015342803fc742e5a32beab6d592490",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/ebst.svg": {
+    "mtime": 1796125018.2779636,
+    "seen": 1796125092.9408476,
+    "ast_hash": "4c42eda0050ef2f851c760cb243dab83",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/eca.svg": {
+    "mtime": 1796125018.2791052,
+    "seen": 1796125092.9408484,
+    "ast_hash": "152afe87c47c4eb31aa97abd139f02fc",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/edg.svg": {
+    "mtime": 1796125018.2802556,
+    "seen": 1796125092.9408493,
+    "ast_hash": "b26efdb7dc4934877461c649459d12bd",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/edo.svg": {
+    "mtime": 1796125018.281283,
+    "seen": 1796125092.9408503,
+    "ast_hash": "0ecb7b830be9de7fb645049f013f8c9e",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/edoge.svg": {
+    "mtime": 1796125018.28123,
+    "seen": 1796125092.940851,
+    "ast_hash": "77b7b1ced0791d311d13e5136d59c062",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/ela.svg": {
+    "mtime": 1796125018.282283,
+    "seen": 1796125092.9408517,
+    "ast_hash": "2fe8d00bacf89b4bd665501898d44cbb",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/elec.svg": {
+    "mtime": 1796125018.2841759,
+    "seen": 1796125092.9408524,
+    "ast_hash": "02d132d7ccada68f120a0a7f9148c34d",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/elf.svg": {
+    "mtime": 1796125018.2852073,
+    "seen": 1796125092.9408534,
+    "ast_hash": "4c38d471af1feffcc098a7b7d5ef00d6",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/elix.svg": {
+    "mtime": 1796125018.2861764,
+    "seen": 1796125092.9408543,
+    "ast_hash": "ffaef9078275016c95a9482db28b1c46",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/ella.svg": {
+    "mtime": 1796125018.2872133,
+    "seen": 1796125092.940855,
+    "ast_hash": "3bf2c33278f72061c69192647af23ca0",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/emb.svg": {
+    "mtime": 1796125018.28826,
+    "seen": 1796125092.9408839,
+    "ast_hash": "632efcb61be83d34c56e1d8d22e4fba7",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/emc.svg": {
+    "mtime": 1796125018.2901723,
+    "seen": 1796125092.9408848,
+    "ast_hash": "e531e2b88a71eb899a2d2d59231ea6df",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/emc2.svg": {
+    "mtime": 1796125018.2891746,
+    "seen": 1796125092.9408855,
+    "ast_hash": "434419d996c9a5f0aac92ee2f06a4fcf",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/eng.svg": {
+    "mtime": 1796125018.290283,
+    "seen": 1796125092.9408863,
+    "ast_hash": "e8610538c23c4edca7cfda0e26e65b27",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/enj.svg": {
+    "mtime": 1796125018.2920842,
+    "seen": 1796125092.940887,
+    "ast_hash": "9bd83db9e5b97941157e8daf8d563801",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/entrp.svg": {
+    "mtime": 1796125018.2930193,
+    "seen": 1796125092.9408877,
+    "ast_hash": "5052b0b3a79453550d0e90752bde5169",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/eon.svg": {
+    "mtime": 1796125018.2939763,
+    "seen": 1796125092.9408884,
+    "ast_hash": "6a7b6a8e88bdd15dfa1e5f4352d5d582",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/eop.svg": {
+    "mtime": 1796125018.2949238,
+    "seen": 1796125092.9408891,
+    "ast_hash": "36c8f6604f9a1ad70d518dbab3bf2c58",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/eos.svg": {
+    "mtime": 1796125018.295914,
+    "seen": 1796125092.9408898,
+    "ast_hash": "b9be8c85e0b1bcc632a5a088a20b3eb7",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/eqli.svg": {
+    "mtime": 1796125018.2970607,
+    "seen": 1796125092.9408903,
+    "ast_hash": "7ed87cfe2454a27ba8c39c08b2f15a92",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/equa.svg": {
+    "mtime": 1796125018.2986584,
+    "seen": 1796125092.9408915,
+    "ast_hash": "5c337294fa3cd5dde88fc07cf025fcd6",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/etc.svg": {
+    "mtime": 1796125018.2998192,
+    "seen": 1796125092.9408922,
+    "ast_hash": "fc290deb2b3b4cadbc8cfeef41a2fd46",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/eth.svg": {
+    "mtime": 1796125018.3022828,
+    "seen": 1796125092.9408927,
+    "ast_hash": "ed79179a3b6bc2c2ee4c54d8ade79b01",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/ethos.svg": {
+    "mtime": 1796125018.3014092,
+    "seen": 1796125092.9408937,
+    "ast_hash": "2c09004754477180d516d814dbe51e2a",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/etn.svg": {
+    "mtime": 1796125018.304895,
+    "seen": 1796125092.9408941,
+    "ast_hash": "bb77c713e2ad9f1e5aad0d380dd3d63f",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/etp.svg": {
+    "mtime": 1796125018.3060021,
+    "seen": 1796125092.9408953,
+    "ast_hash": "16ef238826c0f4ed294ed3405777b40d",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/eur.svg": {
+    "mtime": 1796125018.3070018,
+    "seen": 1796125092.940896,
+    "ast_hash": "53410ca22448308c22ec2b6b820ab4e0",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/evx.svg": {
+    "mtime": 1796125018.308047,
+    "seen": 1796125092.9408967,
+    "ast_hash": "5633c984b8be77345418a595b2736691",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/exmo.svg": {
+    "mtime": 1796125018.309102,
+    "seen": 1796125092.9408975,
+    "ast_hash": "52c1cd8a9eb6d42686fa9299493ab2aa",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/exp.svg": {
+    "mtime": 1796125018.310225,
+    "seen": 1796125092.9408984,
+    "ast_hash": "d4c0629bbe2f8fbfac36e71cbe17cccb",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/fair.svg": {
+    "mtime": 1796125018.311963,
+    "seen": 1796125092.9408991,
+    "ast_hash": "36a6ad99036ef64821ac4c43a4b17c52",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/fct.svg": {
+    "mtime": 1796125018.313185,
+    "seen": 1796125092.9408998,
+    "ast_hash": "6603f1bf7d14cf566f0db0113a18a2fd",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/fida.svg": {
+    "mtime": 1796125018.3132827,
+    "seen": 1796125092.9409006,
+    "ast_hash": "1b84819089f5a23a2576b9493bef8ce9",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/fil.svg": {
+    "mtime": 1796125018.3150125,
+    "seen": 1796125092.9409013,
+    "ast_hash": "1ca7e9aa56e0ad07b133f015e2686714",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/fjc.svg": {
+    "mtime": 1796125018.31641,
+    "seen": 1796125092.9409025,
+    "ast_hash": "99fb7f50ec339d01eab72330e246d236",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/fldc.svg": {
+    "mtime": 1796125018.3180544,
+    "seen": 1796125092.9409032,
+    "ast_hash": "f740870dc73ee7aa6685baa5f9b6ca47",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/flo.svg": {
+    "mtime": 1796125018.3195891,
+    "seen": 1796125092.940904,
+    "ast_hash": "49e763ece48eaa81dfb543fc2ac3c7b9",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/flux.svg": {
+    "mtime": 1796125018.321107,
+    "seen": 1796125092.9409044,
+    "ast_hash": "fecc398a05cacb2ba4321655c7db499f",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/fsn.svg": {
+    "mtime": 1796125018.3227491,
+    "seen": 1796125092.9409053,
+    "ast_hash": "807c57acd528a0530f904adbaa0c2fe3",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/ftc.svg": {
+    "mtime": 1796125018.3244135,
+    "seen": 1796125092.9409063,
+    "ast_hash": "d4f3e386c4fafe370eb0493b9b98da54",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/fuel.svg": {
+    "mtime": 1796125018.326076,
+    "seen": 1796125092.940907,
+    "ast_hash": "9821b09bc7d5a13f4442818dd5e3bbc3",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/fun.svg": {
+    "mtime": 1796125018.3275995,
+    "seen": 1796125092.9409077,
+    "ast_hash": "244c472008fe60b1511bb9fa04c7c417",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/game.svg": {
+    "mtime": 1796125018.329243,
+    "seen": 1796125092.9409084,
+    "ast_hash": "c7f135f8e6b470d4f601ff78dbc0b732",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/gas.svg": {
+    "mtime": 1796125018.330874,
+    "seen": 1796125092.9409094,
+    "ast_hash": "bef270c0e49aebf7ea92968ce524fb6a",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/gbp.svg": {
+    "mtime": 1796125018.3324711,
+    "seen": 1796125092.94091,
+    "ast_hash": "0f68aba7becd8d06960720e69922f64d",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/gbx.svg": {
+    "mtime": 1796125018.3342416,
+    "seen": 1796125092.9409108,
+    "ast_hash": "a4bba686b3eeba796ad278115a8813ff",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/gbyte.svg": {
+    "mtime": 1796125018.3353643,
+    "seen": 1796125092.9409115,
+    "ast_hash": "4e6c7c62b4faf13db5ea1647118f02f1",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/generic.svg": {
+    "mtime": 1796125018.336478,
+    "seen": 1796125092.9409125,
+    "ast_hash": "a5f0fcad4fb3fdc02ad9246b63fbff39",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/gin.svg": {
+    "mtime": 1796125018.3374517,
+    "seen": 1796125092.9409132,
+    "ast_hash": "83f65c6f2f0ecc4b31020eae9806b85c",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/glxt.svg": {
+    "mtime": 1796125018.338471,
+    "seen": 1796125092.9409142,
+    "ast_hash": "307c84f67c793b80871627f7c3202e44",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/gmr.svg": {
+    "mtime": 1796125018.3394406,
+    "seen": 1796125092.9409146,
+    "ast_hash": "1705da0e518e3662140391283885afbd",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/gmt.svg": {
+    "mtime": 1796125018.3404288,
+    "seen": 1796125092.9409158,
+    "ast_hash": "2f2a0d64407d94472f35f0aaef17bd00",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/gno.svg": {
+    "mtime": 1796125018.3414688,
+    "seen": 1796125092.9409165,
+    "ast_hash": "6a3745f494febe878fb61f71bf324b91",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/gnt.svg": {
+    "mtime": 1796125018.3422825,
+    "seen": 1796125092.9409173,
+    "ast_hash": "4c11ba326824faa5dc5860d07537ee8f",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/gold.svg": {
+    "mtime": 1796125018.3448696,
+    "seen": 1796125092.940918,
+    "ast_hash": "9e21c0b550ee7a4f50510a0471a0fc55",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/grc.svg": {
+    "mtime": 1796125018.3465269,
+    "seen": 1796125092.9409187,
+    "ast_hash": "c49461c7b10103c33d65920f2c085895",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/grin.svg": {
+    "mtime": 1796125018.3482409,
+    "seen": 1796125092.9409196,
+    "ast_hash": "295b12abe27d465cf4efc2933c613e2a",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/grs.svg": {
+    "mtime": 1796125018.349782,
+    "seen": 1796125092.9409204,
+    "ast_hash": "f366d4740a47716748ce3502277722fd",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/grt.svg": {
+    "mtime": 1796125018.3513403,
+    "seen": 1796125092.940921,
+    "ast_hash": "4e96553e750f34f612dcb1061246d780",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/gsc.svg": {
+    "mtime": 1796125018.3522823,
+    "seen": 1796125092.9409218,
+    "ast_hash": "506a9b83ffb08d2f49b7a97e4868fab8",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/gto.svg": {
+    "mtime": 1796125018.3551025,
+    "seen": 1796125092.9409227,
+    "ast_hash": "366c43e905d10b3b4ebb418222efebd1",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/gup.svg": {
+    "mtime": 1796125018.356779,
+    "seen": 1796125092.9409235,
+    "ast_hash": "b9d1ecd75fc8515c4735b2317788a7d6",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/gusd.svg": {
+    "mtime": 1796125018.3584225,
+    "seen": 1796125092.940924,
+    "ast_hash": "471ea5d92c7aa2fe507abedd33593c96",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/gvt.svg": {
+    "mtime": 1796125018.3599994,
+    "seen": 1796125092.940925,
+    "ast_hash": "24fa7f260bf732d221b5c33c878048bd",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/gxs.svg": {
+    "mtime": 1796125018.3615434,
+    "seen": 1796125092.9409254,
+    "ast_hash": "e73cbe8938ed257c717f971cfc8cc791",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/gzr.svg": {
+    "mtime": 1796125018.3631227,
+    "seen": 1796125092.9409263,
+    "ast_hash": "a57dd02bc4b731442410dab4a21eac3f",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/hight.svg": {
+    "mtime": 1796125018.364656,
+    "seen": 1796125092.940927,
+    "ast_hash": "564d1517b71c5588d97f094dcfdf2745",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/hns.svg": {
+    "mtime": 1796125018.3660057,
+    "seen": 1796125092.9409275,
+    "ast_hash": "8539d8af601fe786161492336a27cc41",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/hodl.svg": {
+    "mtime": 1796125018.3675036,
+    "seen": 1796125092.9409282,
+    "ast_hash": "a05f69214b43c790d3787ebfc656757d",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/hot.svg": {
+    "mtime": 1796125018.3688982,
+    "seen": 1796125092.940929,
+    "ast_hash": "b02094857e5210425500d65a7f28952b",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/hpb.svg": {
+    "mtime": 1796125018.3703592,
+    "seen": 1796125092.9409318,
+    "ast_hash": "bbc52ea35901e476b22690b43baf4bdc",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/hsr.svg": {
+    "mtime": 1796125018.37158,
+    "seen": 1796125092.9409323,
+    "ast_hash": "beb3826b0daf7f455093bf3fd1617bc6",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/ht.svg": {
+    "mtime": 1796125018.3747642,
+    "seen": 1796125092.9409332,
+    "ast_hash": "a691e42f82838e560a97cde1c4c8f9b9",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/html.svg": {
+    "mtime": 1796125018.3732328,
+    "seen": 1796125092.940934,
+    "ast_hash": "ae0cf8acdf15659325a966cd52e7fea8",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/huc.svg": {
+    "mtime": 1796125018.376582,
+    "seen": 1796125092.9409347,
+    "ast_hash": "f89dcc49bd5e1e07a902c8f23c32aa5b",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/husd.svg": {
+    "mtime": 1796125018.3772821,
+    "seen": 1796125092.9409354,
+    "ast_hash": "c6651a58b2bd401f7fb2854fa765183f",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/hush.svg": {
+    "mtime": 1796125018.3797405,
+    "seen": 1796125092.940936,
+    "ast_hash": "e60dd53fded8552223c2cbb25948bc02",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/icn.svg": {
+    "mtime": 1796125018.3813426,
+    "seen": 1796125092.940937,
+    "ast_hash": "3f692eb0420c9242034b97d22440ea0c",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/icp.svg": {
+    "mtime": 1796125018.3828418,
+    "seen": 1796125092.940938,
+    "ast_hash": "b78b2ee048050cae38d73ece767e4a0c",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/icx.svg": {
+    "mtime": 1796125018.3843331,
+    "seen": 1796125092.9409387,
+    "ast_hash": "8fad20c1587fc5a2959d466a848165e5",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/ignis.svg": {
+    "mtime": 1796125018.3859353,
+    "seen": 1796125092.9409394,
+    "ast_hash": "5b32cfcba660774b86a4c1c50cbca8de",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/ilk.svg": {
+    "mtime": 1796125018.3877246,
+    "seen": 1796125092.9409404,
+    "ast_hash": "feb3634d4c02daf29ca483531305fdb4",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/ink.svg": {
+    "mtime": 1796125018.3894074,
+    "seen": 1796125092.940941,
+    "ast_hash": "908abf6e2d84ae4201bf1811afa5a29b",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/ins.svg": {
+    "mtime": 1796125018.3911078,
+    "seen": 1796125092.9409418,
+    "ast_hash": "50656a74a2b8c3f6de846e6376682c71",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/ion.svg": {
+    "mtime": 1796125018.3928454,
+    "seen": 1796125092.9409423,
+    "ast_hash": "a246c4df24797f510db4a62b3c75f703",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/iop.svg": {
+    "mtime": 1796125018.394637,
+    "seen": 1796125092.940943,
+    "ast_hash": "0fe15abea57856b60778680ac1ea084e",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/iost.svg": {
+    "mtime": 1796125018.3963523,
+    "seen": 1796125092.940944,
+    "ast_hash": "c5386ede9477f58456518445092afdf5",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/iotx.svg": {
+    "mtime": 1796125018.3979313,
+    "seen": 1796125092.940945,
+    "ast_hash": "2fb4217499ded9a81d42fca830ccdbc7",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/iq.svg": {
+    "mtime": 1796125018.399491,
+    "seen": 1796125092.9409456,
+    "ast_hash": "0325674f1f90e8038a884b14c32f873b",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/itc.svg": {
+    "mtime": 1796125018.4009228,
+    "seen": 1796125092.9409463,
+    "ast_hash": "852986450131147484d6dcd0640fcd49",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/jnt.svg": {
+    "mtime": 1796125018.4019673,
+    "seen": 1796125092.9409473,
+    "ast_hash": "e55f8ae8cc1eff5dc802544867f9580f",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/jpy.svg": {
+    "mtime": 1796125018.4034767,
+    "seen": 1796125092.940948,
+    "ast_hash": "673acadd16e3faf972d86815efbb6725",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/kcs.svg": {
+    "mtime": 1796125018.4042819,
+    "seen": 1796125092.940949,
+    "ast_hash": "376cde89e38a395eb24a7b909410620f",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/kin.svg": {
+    "mtime": 1796125018.406843,
+    "seen": 1796125092.9409494,
+    "ast_hash": "c0e7c01326237e96f108b939c9cd29de",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/klown.svg": {
+    "mtime": 1796125018.4084353,
+    "seen": 1796125092.9409502,
+    "ast_hash": "1bb49b4a617f681a70ce0f7c3dd263b4",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/kmd.svg": {
+    "mtime": 1796125018.4098704,
+    "seen": 1796125092.940951,
+    "ast_hash": "5ad4630c7b548992c7e6eb3512ebeaae",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/knc.svg": {
+    "mtime": 1796125018.411376,
+    "seen": 1796125092.9409518,
+    "ast_hash": "413200d14d0b97dd47d5f1983694cda1",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/krb.svg": {
+    "mtime": 1796125018.4130194,
+    "seen": 1796125092.9409525,
+    "ast_hash": "f04c2a642531466cdec4d136f9e88f06",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/ksm.svg": {
+    "mtime": 1796125018.4149752,
+    "seen": 1796125092.9409533,
+    "ast_hash": "301127d832d47e7903337c26e3fec09e",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/lbc.svg": {
+    "mtime": 1796125018.416213,
+    "seen": 1796125092.9409542,
+    "ast_hash": "8758f815a5dc3078dea5c37ec4f9b31d",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/lend.svg": {
+    "mtime": 1796125018.4179406,
+    "seen": 1796125092.940955,
+    "ast_hash": "0916c5d8ad8e396b72b8bee30701fcde",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/leo.svg": {
+    "mtime": 1796125018.419537,
+    "seen": 1796125092.9409556,
+    "ast_hash": "7952199e10092bf6da15dee3ddc7d35d",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/link.svg": {
+    "mtime": 1796125018.4209895,
+    "seen": 1796125092.9409564,
+    "ast_hash": "74046b9638f36b220a18ab5e6238341a",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/lkk.svg": {
+    "mtime": 1796125018.4224706,
+    "seen": 1796125092.940957,
+    "ast_hash": "b6b77c054059a3d7dff7b25c9588e8e5",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/loom.svg": {
+    "mtime": 1796125018.4241235,
+    "seen": 1796125092.940958,
+    "ast_hash": "ee77132f57a313e7529781768c322d23",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/lpt.svg": {
+    "mtime": 1796125018.425806,
+    "seen": 1796125092.9409587,
+    "ast_hash": "7f1fd959d994005346e642304ea5400c",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/lrc.svg": {
+    "mtime": 1796125018.4276135,
+    "seen": 1796125092.9409595,
+    "ast_hash": "f54d5988350bdcd5260e6935c6ed7ee6",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/lsk.svg": {
+    "mtime": 1796125018.4282818,
+    "seen": 1796125092.9409602,
+    "ast_hash": "aab8a26ad6f90c1b3010b6369344a93b",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/ltc.svg": {
+    "mtime": 1796125018.430798,
+    "seen": 1796125092.9409611,
+    "ast_hash": "cdae08509e949c7b6216a744b14f0087",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/lun.svg": {
+    "mtime": 1796125018.4325223,
+    "seen": 1796125092.9409618,
+    "ast_hash": "a23e24d690ff4450f4d6f87447eb5508",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/maid.svg": {
+    "mtime": 1796125018.4337707,
+    "seen": 1796125092.9409626,
+    "ast_hash": "3acced97dfd544a698b1f32989c8dd2b",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/mana.svg": {
+    "mtime": 1796125018.4353478,
+    "seen": 1796125092.940963,
+    "ast_hash": "034e32c22a56a05e37b3c16962239713",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/matic.svg": {
+    "mtime": 1796125018.4367452,
+    "seen": 1796125092.9409637,
+    "ast_hash": "095ffad213750345fe1b2fd3cde188fd",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/max.svg": {
+    "mtime": 1796125018.4378214,
+    "seen": 1796125092.9409647,
+    "ast_hash": "1ebb6473670897d9149f1b4d5af386d6",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/mcap.svg": {
+    "mtime": 1796125018.4395378,
+    "seen": 1796125092.9409654,
+    "ast_hash": "e6ddac27f654825895731c9306e5709e",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/mco.svg": {
+    "mtime": 1796125018.4414244,
+    "seen": 1796125092.940966,
+    "ast_hash": "a9db68cd0a69397a179dd4d55c3aa115",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/mda.svg": {
+    "mtime": 1796125018.442956,
+    "seen": 1796125092.9409666,
+    "ast_hash": "993d542ec2123d9b41fe63dc864bc841",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/mds.svg": {
+    "mtime": 1796125018.4444504,
+    "seen": 1796125092.9409673,
+    "ast_hash": "47d17c9356db62dad90b3f8860341b5d",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/med.svg": {
+    "mtime": 1796125018.4459116,
+    "seen": 1796125092.9409683,
+    "ast_hash": "9930adce5dd8c22dae840909dba92572",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/meetone.svg": {
+    "mtime": 1796125018.447417,
+    "seen": 1796125092.940969,
+    "ast_hash": "e2f8bff641e234a03fc268b49855bba4",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/mft.svg": {
+    "mtime": 1796125018.4486277,
+    "seen": 1796125092.9409697,
+    "ast_hash": "f6a5c66ec38cf3eb7a0627c3f900bb52",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/miota.svg": {
+    "mtime": 1796125018.449749,
+    "seen": 1796125092.9409707,
+    "ast_hash": "70c67b29fc0d8af9a764845c8d328d24",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/mith.svg": {
+    "mtime": 1796125018.451309,
+    "seen": 1796125092.9409714,
+    "ast_hash": "7f0d7cfc94e53f8d243381fdc6fc905c",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/mkr.svg": {
+    "mtime": 1796125018.452906,
+    "seen": 1796125092.9409723,
+    "ast_hash": "3f8c8bd4423132a69df336c27fbc0ef4",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/mln.svg": {
+    "mtime": 1796125018.454622,
+    "seen": 1796125092.940973,
+    "ast_hash": "d62f04811bdd6881fda7a6b3ba2bf651",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/mnx.svg": {
+    "mtime": 1796125018.4560034,
+    "seen": 1796125092.9409738,
+    "ast_hash": "ed3d209cba5a44904191716cdb13edbe",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/mnz.svg": {
+    "mtime": 1796125018.457663,
+    "seen": 1796125092.9409745,
+    "ast_hash": "75f46eec8a2fda16f056ac3601d479d7",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/moac.svg": {
+    "mtime": 1796125018.4587367,
+    "seen": 1796125092.9409752,
+    "ast_hash": "7edd6826ab86dc2cf1ae2b5d2b242eea",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/mod.svg": {
+    "mtime": 1796125018.4597068,
+    "seen": 1796125092.940976,
+    "ast_hash": "610b5e74b6d6066b2fa8ea7190a5c6ab",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/mona.svg": {
+    "mtime": 1796125018.4608006,
+    "seen": 1796125092.9409769,
+    "ast_hash": "2dbfb37c342c817b99332a0579a750b6",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/msr.svg": {
+    "mtime": 1796125018.4623885,
+    "seen": 1796125092.9409778,
+    "ast_hash": "7567ea8362ea9f777353cee63707b81a",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/mth.svg": {
+    "mtime": 1796125018.4639065,
+    "seen": 1796125092.9409788,
+    "ast_hash": "132f3005c84c64f474d70c0832900433",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/mtl.svg": {
+    "mtime": 1796125018.465378,
+    "seen": 1796125092.9409792,
+    "ast_hash": "af0a31c7b501c6b6f05a667b41dc4bbf",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/music.svg": {
+    "mtime": 1796125018.4667835,
+    "seen": 1796125092.9409802,
+    "ast_hash": "b782c0d5c73139b71afe3cf17789cee3",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/mzc.svg": {
+    "mtime": 1796125018.4684038,
+    "seen": 1796125092.940981,
+    "ast_hash": "4f5ab18af703d8624a2939be6ec19572",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/nano.svg": {
+    "mtime": 1796125018.4696798,
+    "seen": 1796125092.9409814,
+    "ast_hash": "6eedd5917572b18d79a39a5efe6ad39e",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/nas.svg": {
+    "mtime": 1796125018.471339,
+    "seen": 1796125092.9409823,
+    "ast_hash": "b23e564cfb4062079e51d5257fd00eec",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/nav.svg": {
+    "mtime": 1796125018.4730618,
+    "seen": 1796125092.940983,
+    "ast_hash": "6a8b7ae0eb44ab211c321eae8a38a92f",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/ncash.svg": {
+    "mtime": 1796125018.4748454,
+    "seen": 1796125092.9409838,
+    "ast_hash": "64a77506ad75d67986c1f196a1e5e686",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/ndz.svg": {
+    "mtime": 1796125018.4760995,
+    "seen": 1796125092.9409845,
+    "ast_hash": "430c6bdd92a41f9f69a29a16434566cb",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/nebl.svg": {
+    "mtime": 1796125018.4777744,
+    "seen": 1796125092.9409854,
+    "ast_hash": "032f04e887702ac96dda72082e77e53d",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/neo.svg": {
+    "mtime": 1796125018.4802814,
+    "seen": 1796125092.9409862,
+    "ast_hash": "bef270c0e49aebf7ea92968ce524fb6a",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/neos.svg": {
+    "mtime": 1796125018.4794016,
+    "seen": 1796125092.9409869,
+    "ast_hash": "bd1b141bab30e66dd9d6a85bcbb6858c",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/neu.svg": {
+    "mtime": 1796125018.4827878,
+    "seen": 1796125092.9409876,
+    "ast_hash": "172d072d581abfa84bbc226b4d9de77e",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/nexo.svg": {
+    "mtime": 1796125018.4842827,
+    "seen": 1796125092.940988,
+    "ast_hash": "7309ac8b6cd72e0261b945c55d7fb80c",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/ngc.svg": {
+    "mtime": 1796125018.4855576,
+    "seen": 1796125092.940989,
+    "ast_hash": "73653f0fe41f019cfc1ea50c1ed428e8",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/nio.svg": {
+    "mtime": 1796125018.4870806,
+    "seen": 1796125092.9409897,
+    "ast_hash": "ecdb97f3e3166a0c8be0acb4988e9bea",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/nkn.svg": {
+    "mtime": 1796125018.4887981,
+    "seen": 1796125092.9409902,
+    "ast_hash": "4d8db60fda0bac24fb27fe11a3c08456",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/nlc2.svg": {
+    "mtime": 1796125018.4904292,
+    "seen": 1796125092.940991,
+    "ast_hash": "79cd5e5bfb00ab9923de01f396ffb702",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/nlg.svg": {
+    "mtime": 1796125018.4919717,
+    "seen": 1796125092.9409916,
+    "ast_hash": "bef2a1cf955e04f52af4431535be058c",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/nmc.svg": {
+    "mtime": 1796125018.493476,
+    "seen": 1796125092.9409926,
+    "ast_hash": "157229f8965df5db623a1bafa009c5de",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/nmr.svg": {
+    "mtime": 1796125018.4951658,
+    "seen": 1796125092.9409933,
+    "ast_hash": "124be6a9fbc64ef3d8a0603ff2c2f06f",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/npxs.svg": {
+    "mtime": 1796125018.4968505,
+    "seen": 1796125092.940994,
+    "ast_hash": "22c8a0c5ea0d198f1ae28b8577c07f7a",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/ntbc.svg": {
+    "mtime": 1796125018.4986913,
+    "seen": 1796125092.9409947,
+    "ast_hash": "94770d732a046f48a5003f12375dadcc",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/nuls.svg": {
+    "mtime": 1796125018.5005202,
+    "seen": 1796125092.9409957,
+    "ast_hash": "3a5447ba76497afee56b1adfcd1ba3f6",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/nxs.svg": {
+    "mtime": 1796125018.5020764,
+    "seen": 1796125092.9409964,
+    "ast_hash": "84b83a7b94a4b2317491aa58bc0af979",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/nxt.svg": {
+    "mtime": 1796125018.502281,
+    "seen": 1796125092.9409971,
+    "ast_hash": "6f262f670a0c977aabad908b7f277984",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/oax.svg": {
+    "mtime": 1796125018.504708,
+    "seen": 1796125092.9409978,
+    "ast_hash": "cebb56b0ab3ed23dbde8aac84faa879d",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/ok.svg": {
+    "mtime": 1796125018.505281,
+    "seen": 1796125092.9409986,
+    "ast_hash": "b4023e7789ce054a4ea9c5fcaf5e3df3",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/omg.svg": {
+    "mtime": 1796125018.507828,
+    "seen": 1796125092.9409995,
+    "ast_hash": "50f14ac2334abf52cd3f059e9ad909c0",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/omni.svg": {
+    "mtime": 1796125018.5094137,
+    "seen": 1796125092.941,
+    "ast_hash": "cf53d168dfc155afe80f80209ab502c0",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/one.svg": {
+    "mtime": 1796125018.5110056,
+    "seen": 1796125092.9410007,
+    "ast_hash": "61e294db0f05834552727d9ff4c085bf",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/ong.svg": {
+    "mtime": 1796125018.5128715,
+    "seen": 1796125092.9410014,
+    "ast_hash": "dd4423adb42d0b8bf38d27ab49186c69",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/ont.svg": {
+    "mtime": 1796125018.514739,
+    "seen": 1796125092.9410021,
+    "ast_hash": "d3eaadb30c18e1dab3c3e011449882d3",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/oot.svg": {
+    "mtime": 1796125018.5164285,
+    "seen": 1796125092.941003,
+    "ast_hash": "1a9d0d573e5be6ca71ab9eb1f8a3bfdf",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/ost.svg": {
+    "mtime": 1796125018.5172808,
+    "seen": 1796125092.9410038,
+    "ast_hash": "ea7d89fcacd16a846be66b3de1b40785",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/ox.svg": {
+    "mtime": 1796125018.5198846,
+    "seen": 1796125092.9410045,
+    "ast_hash": "e1e8c840af51c0239c7d1f6a0db1cd24",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/oxt.svg": {
+    "mtime": 1796125018.5214942,
+    "seen": 1796125092.9410052,
+    "ast_hash": "39029fe9ca6b57c9c01a92cd242fb0d7",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/oxy.svg": {
+    "mtime": 1796125018.5233812,
+    "seen": 1796125092.9410057,
+    "ast_hash": "fe089c0a58b212a2fd58af3bb20c90b1",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/part.svg": {
+    "mtime": 1796125018.524893,
+    "seen": 1796125092.9410067,
+    "ast_hash": "decd220b6d7ac92c11ac321c47763d80",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/pasc.svg": {
+    "mtime": 1796125018.5264165,
+    "seen": 1796125092.9410074,
+    "ast_hash": "e452aea754078273fd89c9917215ec7c",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/pasl.svg": {
+    "mtime": 1796125018.5278409,
+    "seen": 1796125092.941008,
+    "ast_hash": "7356b0def75ac6e17750df270d8859a3",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/pax.svg": {
+    "mtime": 1796125018.5310314,
+    "seen": 1796125092.9410088,
+    "ast_hash": "5b82a3ac821f856971b68be6af9a5dc8",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/paxg.svg": {
+    "mtime": 1796125018.529473,
+    "seen": 1796125092.9410098,
+    "ast_hash": "cf294e6ac7b7612fd8166a8ffcf8b5ca",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/pay.svg": {
+    "mtime": 1796125018.5328135,
+    "seen": 1796125092.9410107,
+    "ast_hash": "1ac952c5d36c3a2da1bc623b5f9c91d9",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/payx.svg": {
+    "mtime": 1796125018.5345595,
+    "seen": 1796125092.9410112,
+    "ast_hash": "5b6325c21532884418c6986ff23de7ea",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/pink.svg": {
+    "mtime": 1796125018.5352807,
+    "seen": 1796125092.941012,
+    "ast_hash": "fdd6db17b3376cdfaf3fd1b7072dfd54",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/pirl.svg": {
+    "mtime": 1796125018.5377686,
+    "seen": 1796125092.9410126,
+    "ast_hash": "748fc297087d2daf352a372f23d7c5e9",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/pivx.svg": {
+    "mtime": 1796125018.5392838,
+    "seen": 1796125092.9410136,
+    "ast_hash": "0f11fbd43e5ee7c11a007a7d4d1378cf",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/plr.svg": {
+    "mtime": 1796125018.5408757,
+    "seen": 1796125092.9410143,
+    "ast_hash": "b64df3cf2613911c562699d24a899c04",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/poa.svg": {
+    "mtime": 1796125018.542497,
+    "seen": 1796125092.9410148,
+    "ast_hash": "a7edf9beda8721a092f31fe730772f69",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/poe.svg": {
+    "mtime": 1796125018.5438592,
+    "seen": 1796125092.9410155,
+    "ast_hash": "9a122ab6ee6332700422bf6cc58b31e3",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/polis.svg": {
+    "mtime": 1796125018.545594,
+    "seen": 1796125092.9410164,
+    "ast_hash": "6af547e45aae14c8ad8c73f38a2f55ff",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/poly.svg": {
+    "mtime": 1796125018.5473354,
+    "seen": 1796125092.9410172,
+    "ast_hash": "0423fad06783cd1989eebc0f3033eb7d",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/pot.svg": {
+    "mtime": 1796125018.5488667,
+    "seen": 1796125092.9410179,
+    "ast_hash": "0318866ebab686da04cc145c5e3b2c57",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/powr.svg": {
+    "mtime": 1796125018.5505166,
+    "seen": 1796125092.9410186,
+    "ast_hash": "1a1541ff8e7007cdf40b3e4a2291ea5a",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/ppc.svg": {
+    "mtime": 1796125018.552083,
+    "seen": 1796125092.941019,
+    "ast_hash": "18a0593a6153ebaa392a72609bc4811b",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/ppp.svg": {
+    "mtime": 1796125018.5540211,
+    "seen": 1796125092.94102,
+    "ast_hash": "151bd6707a4e2a95e509030b881dc061",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/ppt.svg": {
+    "mtime": 1796125018.5558279,
+    "seen": 1796125092.9410205,
+    "ast_hash": "a886ce16aa8cb706fcd6b2e4af10599e",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/pre.svg": {
+    "mtime": 1796125018.557365,
+    "seen": 1796125092.9410214,
+    "ast_hash": "db9a3d7a9929684ae8b39e24d1ae0cab",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/prl.svg": {
+    "mtime": 1796125018.5589201,
+    "seen": 1796125092.9410222,
+    "ast_hash": "4c5c3157600cc551d31f9978ba997092",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/pungo.svg": {
+    "mtime": 1796125018.5605872,
+    "seen": 1796125092.9410226,
+    "ast_hash": "d6c39fcd5d923fea05fdcf1205eceafd",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/pura.svg": {
+    "mtime": 1796125018.5622425,
+    "seen": 1796125092.9410236,
+    "ast_hash": "2c63dfcda570e4212875acad2e568dd5",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/qash.svg": {
+    "mtime": 1796125018.563795,
+    "seen": 1796125092.9410243,
+    "ast_hash": "d38dde496bc4b448356693a87f6f2362",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/qiwi.svg": {
+    "mtime": 1796125018.5653782,
+    "seen": 1796125092.941025,
+    "ast_hash": "78e8574c63fbf02db37c9c76f0acb34e",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/qlc.svg": {
+    "mtime": 1796125018.5670106,
+    "seen": 1796125092.9410257,
+    "ast_hash": "4fa6210db86838409b3f4b37f063cc22",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/qnt.svg": {
+    "mtime": 1796125018.5687342,
+    "seen": 1796125092.9410264,
+    "ast_hash": "6f9208437ffb2037bc3251c095b88fd2",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/qrl.svg": {
+    "mtime": 1796125018.5700173,
+    "seen": 1796125092.9410274,
+    "ast_hash": "76efbee84bd2c376f106d35d42a53858",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/qsp.svg": {
+    "mtime": 1796125018.5715373,
+    "seen": 1796125092.9410284,
+    "ast_hash": "63f2ccb5feeb246e47a50a9bf05e02d5",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/qtum.svg": {
+    "mtime": 1796125018.5722804,
+    "seen": 1796125092.941029,
+    "ast_hash": "ef050ffeef01f1d3528af4b14c050c9d",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/r.svg": {
+    "mtime": 1796125018.598719,
+    "seen": 1796125092.9410298,
+    "ast_hash": "64c2f5d8d67f6f152d5915146dea5077",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/rads.svg": {
+    "mtime": 1796125018.5748558,
+    "seen": 1796125092.9410307,
+    "ast_hash": "5a97cd96e61d894c3ba8050fa081c7d5",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/rap.svg": {
+    "mtime": 1796125018.57657,
+    "seen": 1796125092.9410312,
+    "ast_hash": "57465a34cba045c8c4df99a92aaeac62",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/ray.svg": {
+    "mtime": 1796125018.578396,
+    "seen": 1796125092.9410322,
+    "ast_hash": "acfb3859901f51a959fe54eb65aa211e",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/rcn.svg": {
+    "mtime": 1796125018.5800745,
+    "seen": 1796125092.941033,
+    "ast_hash": "9250724375b5403e06eaeaa972d5482d",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/rdd.svg": {
+    "mtime": 1796125018.58178,
+    "seen": 1796125092.9410338,
+    "ast_hash": "94f8decefb4c5a05c578746269193590",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/rdn.svg": {
+    "mtime": 1796125018.5836213,
+    "seen": 1796125092.9410346,
+    "ast_hash": "4d2034db956dc63828b276d4354b736c",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/ren.svg": {
+    "mtime": 1796125018.5854347,
+    "seen": 1796125092.9410353,
+    "ast_hash": "a7e80f71b817fd4e230d91f608787e27",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/rep.svg": {
+    "mtime": 1796125018.5872164,
+    "seen": 1796125092.9410357,
+    "ast_hash": "158d4cbb86b851249bcbed431add85f7",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/repv2.svg": {
+    "mtime": 1796125018.588873,
+    "seen": 1796125092.9410365,
+    "ast_hash": "ab45cdcc30091c3c32ab068ea6c67927",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/req.svg": {
+    "mtime": 1796125018.5904942,
+    "seen": 1796125092.9410374,
+    "ast_hash": "b1295355e44ec293e005a414851aab00",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/rhoc.svg": {
+    "mtime": 1796125018.5920732,
+    "seen": 1796125092.9410381,
+    "ast_hash": "859e369f14d78b8df7059ca7984e393a",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/ric.svg": {
+    "mtime": 1796125018.5937197,
+    "seen": 1796125092.941039,
+    "ast_hash": "598f2ad88ba82428f413b9b8e8f9aaad",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/rise.svg": {
+    "mtime": 1796125018.5953376,
+    "seen": 1796125092.9410398,
+    "ast_hash": "f672a1e6c48ecc7bbe80249f25af395b",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/rlc.svg": {
+    "mtime": 1796125018.5965047,
+    "seen": 1796125092.9410408,
+    "ast_hash": "39328355f43b8499019af7bbb52a3cce",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/rpx.svg": {
+    "mtime": 1796125018.5977206,
+    "seen": 1796125092.9410415,
+    "ast_hash": "df89cb07743eeb6535c03354962f7ed3",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/rub.svg": {
+    "mtime": 1796125018.599649,
+    "seen": 1796125092.9410422,
+    "ast_hash": "63cd5c962709b87d11b70f131999a1f2",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/rvn.svg": {
+    "mtime": 1796125018.6010146,
+    "seen": 1796125092.941043,
+    "ast_hash": "da1db9d242583e44b252162c06c7bdab",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/ryo.svg": {
+    "mtime": 1796125018.6023777,
+    "seen": 1796125092.9410436,
+    "ast_hash": "29893fb52a7d8c962a2431855a3a5c70",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/safe.svg": {
+    "mtime": 1796125018.6044867,
+    "seen": 1796125092.9410446,
+    "ast_hash": "5d1c9b599748744a3e2fae2069b7dc4c",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/safemoon.svg": {
+    "mtime": 1796125018.6033955,
+    "seen": 1796125092.941045,
+    "ast_hash": "17d96d80c4e384ea8ef0cf533586a0fa",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/sai.svg": {
+    "mtime": 1796125018.6055965,
+    "seen": 1796125092.9410458,
+    "ast_hash": "873536ff251b2ad439c4baedf544763e",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/salt.svg": {
+    "mtime": 1796125018.6066806,
+    "seen": 1796125092.9410465,
+    "ast_hash": "f5258b6e7f08e96c3ac072e62e845a9d",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/san.svg": {
+    "mtime": 1796125018.6087685,
+    "seen": 1796125092.9410472,
+    "ast_hash": "56a91c259aca47c266fb8e63da4524fe",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/sand.svg": {
+    "mtime": 1796125018.6077251,
+    "seen": 1796125092.941048,
+    "ast_hash": "cf48aa138477dcdc8c8e9945d14d145b",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/sbd.svg": {
+    "mtime": 1796125018.609786,
+    "seen": 1796125092.9410489,
+    "ast_hash": "edcf1eca6a945a38c1c9fabc68890b0d",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/sberbank.svg": {
+    "mtime": 1796125018.610938,
+    "seen": 1796125092.9410496,
+    "ast_hash": "c0fc9ed4fa518356d55195f1e572f0cb",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/sc.svg": {
+    "mtime": 1796125018.6119273,
+    "seen": 1796125092.94105,
+    "ast_hash": "5a8c79c042cab4e7c6d77b8a34500f78",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/ser.svg": {
+    "mtime": 1796125018.612788,
+    "seen": 1796125092.9410512,
+    "ast_hash": "3bad31b53f9680dfed08d9357f807035",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/shift.svg": {
+    "mtime": 1796125018.6136534,
+    "seen": 1796125092.941052,
+    "ast_hash": "cc3ec31c506ab4432feceaff80a6ab92",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/sib.svg": {
+    "mtime": 1796125018.614629,
+    "seen": 1796125092.9410527,
+    "ast_hash": "dc64743650268261ceea496ecc97cba4",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/sin.svg": {
+    "mtime": 1796125018.6156135,
+    "seen": 1796125092.9410532,
+    "ast_hash": "ed839e6aa6c7f1deea53c1489648daf0",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/skl.svg": {
+    "mtime": 1796125018.6170466,
+    "seen": 1796125092.9410539,
+    "ast_hash": "02bb71f7be412d5d0377ada9bc9fe01f",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/sky.svg": {
+    "mtime": 1796125018.6185224,
+    "seen": 1796125092.9410548,
+    "ast_hash": "6ea750415ed104b436620136f4ca8161",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/slr.svg": {
+    "mtime": 1796125018.620294,
+    "seen": 1796125092.9410555,
+    "ast_hash": "00b07d3b6ccfddf9a2ae89071b7ed94d",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/sls.svg": {
+    "mtime": 1796125018.6218913,
+    "seen": 1796125092.941056,
+    "ast_hash": "f98bc0a98b492d022c46c46cc9314043",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/smart.svg": {
+    "mtime": 1796125018.6234927,
+    "seen": 1796125092.941057,
+    "ast_hash": "858ac51666135189f81f4072238a7af0",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/sngls.svg": {
+    "mtime": 1796125018.625107,
+    "seen": 1796125092.9410574,
+    "ast_hash": "b27df4f26775896c21da64c6f9a75fc2",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/snm.svg": {
+    "mtime": 1796125018.6278243,
+    "seen": 1796125092.9410584,
+    "ast_hash": "fb919db48ec87218d908018831b4fbdb",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/snt.svg": {
+    "mtime": 1796125018.6296625,
+    "seen": 1796125092.941059,
+    "ast_hash": "0bdde329595e63c99b0af261fbe5f219",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/snx.svg": {
+    "mtime": 1796125018.6313741,
+    "seen": 1796125092.9410598,
+    "ast_hash": "9803069ead686b3119c8fcb05485d670",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/soc.svg": {
+    "mtime": 1796125018.6328635,
+    "seen": 1796125092.9410605,
+    "ast_hash": "667dbb5af1f76a01e13c8334ddbde24b",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/sol.svg": {
+    "mtime": 1796125018.6344135,
+    "seen": 1796125092.941061,
+    "ast_hash": "8f48b6e8a88f7b0aa4b6598aa7715465",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/spacehbit.svg": {
+    "mtime": 1796125018.6360247,
+    "seen": 1796125092.941062,
+    "ast_hash": "ac4456c2c115242117e5153ee53ca530",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/spank.svg": {
+    "mtime": 1796125018.637522,
+    "seen": 1796125092.941063,
+    "ast_hash": "ee576ddcaed82dde62991c78bd8268ed",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/sphtx.svg": {
+    "mtime": 1796125018.6391277,
+    "seen": 1796125092.9410636,
+    "ast_hash": "a9a8d8407d28201994b9200b18418e1f",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/srn.svg": {
+    "mtime": 1796125018.6408787,
+    "seen": 1796125092.9410646,
+    "ast_hash": "d81c354ce77b22a1e6ea20118236a11c",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/stak.svg": {
+    "mtime": 1796125018.6426632,
+    "seen": 1796125092.9410653,
+    "ast_hash": "f5991d3a922905d5a7cf686e8c51a840",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/start.svg": {
+    "mtime": 1796125018.6444144,
+    "seen": 1796125092.9410663,
+    "ast_hash": "2615a492682ca9d81b2af7a1371553e1",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/steem.svg": {
+    "mtime": 1796125018.6459584,
+    "seen": 1796125092.941067,
+    "ast_hash": "768b8fa1b7c1e33031e27b0ac6a9f8ec",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/storj.svg": {
+    "mtime": 1796125018.6473765,
+    "seen": 1796125092.941068,
+    "ast_hash": "e7581753a30e3d97e68dcd63bfafcd74",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/storm.svg": {
+    "mtime": 1796125018.6488056,
+    "seen": 1796125092.941069,
+    "ast_hash": "491fc2c36da92c93d3e3ce583af6b662",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/stox.svg": {
+    "mtime": 1796125018.650257,
+    "seen": 1796125092.9410696,
+    "ast_hash": "ecfc86a7abd64bb68f7d66214b4cc4ee",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/stq.svg": {
+    "mtime": 1796125018.6516821,
+    "seen": 1796125092.9410703,
+    "ast_hash": "899670d500760031ca8647647b35adc0",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/strat.svg": {
+    "mtime": 1796125018.6531217,
+    "seen": 1796125092.941071,
+    "ast_hash": "71875d94318ad7feef0c0b14dbeb24f4",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/stx.svg": {
+    "mtime": 1796125018.6544476,
+    "seen": 1796125092.9410715,
+    "ast_hash": "3c345d896ff9e9a129cff734e61b7f35",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/sub.svg": {
+    "mtime": 1796125018.656202,
+    "seen": 1796125092.9410725,
+    "ast_hash": "f496dbf5c59c3d2a93b76e9f4d4f33c6",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/sumo.svg": {
+    "mtime": 1796125018.657812,
+    "seen": 1796125092.9410732,
+    "ast_hash": "d36c9abd0e3dc3f716380187a07d22ec",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/sushi.svg": {
+    "mtime": 1796125018.6595151,
+    "seen": 1796125092.941074,
+    "ast_hash": "cfd02b507622652b6e5ea47072c82deb",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/sys.svg": {
+    "mtime": 1796125018.660885,
+    "seen": 1796125092.9410746,
+    "ast_hash": "2d64b25d0fc0d64fe6f1928ad4e70327",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/taas.svg": {
+    "mtime": 1796125018.6625314,
+    "seen": 1796125092.9410756,
+    "ast_hash": "3a1519ebab9eb16ac265d4d010427239",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/tau.svg": {
+    "mtime": 1796125018.6642115,
+    "seen": 1796125092.9410763,
+    "ast_hash": "d03d4ca275697d01c0b7f9e398ac458b",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/tbx.svg": {
+    "mtime": 1796125018.6655908,
+    "seen": 1796125092.941077,
+    "ast_hash": "a9812c0767c015da75d416a47693b26a",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/tel.svg": {
+    "mtime": 1796125018.6670284,
+    "seen": 1796125092.9410777,
+    "ast_hash": "dc1e5d3c26cec6358e361e4b4b8166a7",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/ten.svg": {
+    "mtime": 1796125018.6685917,
+    "seen": 1796125092.9410784,
+    "ast_hash": "ca11f84a9bda7af1c2fd94f79d3f5e99",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/tern.svg": {
+    "mtime": 1796125018.6702437,
+    "seen": 1796125092.9410794,
+    "ast_hash": "54662f6046d28fc938a5c304ca18f4a6",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/tgch.svg": {
+    "mtime": 1796125018.6717114,
+    "seen": 1796125092.9410799,
+    "ast_hash": "6bffcec3138afc3564171468742d159e",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/theta.svg": {
+    "mtime": 1796125018.673252,
+    "seen": 1796125092.9410806,
+    "ast_hash": "a505f47e4870e266a525970e3efac0a9",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/tix.svg": {
+    "mtime": 1796125018.6748242,
+    "seen": 1796125092.9410815,
+    "ast_hash": "e6105e5ca4c0742957dd0cd6403e3696",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/tkn.svg": {
+    "mtime": 1796125018.6763384,
+    "seen": 1796125092.9410825,
+    "ast_hash": "89521f2a0b5b127b6189794a321d75d5",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/tks.svg": {
+    "mtime": 1796125018.6780245,
+    "seen": 1796125092.9410832,
+    "ast_hash": "c5874a66e17fff60025ed969c5438020",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/tnb.svg": {
+    "mtime": 1796125018.679547,
+    "seen": 1796125092.9410837,
+    "ast_hash": "af3f37f6ab8ffc7474096588e99810ba",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/tnc.svg": {
+    "mtime": 1796125018.6807556,
+    "seen": 1796125092.9410844,
+    "ast_hash": "071f900cbf982428d3c7f10b93bd0d6a",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/tnt.svg": {
+    "mtime": 1796125018.6822028,
+    "seen": 1796125092.9410853,
+    "ast_hash": "32b44795f3eed87030c010e43de93d1b",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/tomo.svg": {
+    "mtime": 1796125018.6836636,
+    "seen": 1796125092.941086,
+    "ast_hash": "7b35ddd3d94a81e73cb74164a36bafd9",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/tpay.svg": {
+    "mtime": 1796125018.6847777,
+    "seen": 1796125092.9410868,
+    "ast_hash": "f389746abd957a35588879faee2e0e2c",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/trig.svg": {
+    "mtime": 1796125018.6862643,
+    "seen": 1796125092.9410875,
+    "ast_hash": "7374a4da3e2420ed5f3408d6c87f84e3",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/trtl.svg": {
+    "mtime": 1796125018.68782,
+    "seen": 1796125092.9410882,
+    "ast_hash": "1671411c590a7d53e2b8ff952c9b1a9c",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/trx.svg": {
+    "mtime": 1796125018.6895225,
+    "seen": 1796125092.941089,
+    "ast_hash": "6e61dfd0a444ac582c5abf4c384c4b5b",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/tusd.svg": {
+    "mtime": 1796125018.6907814,
+    "seen": 1796125092.9410899,
+    "ast_hash": "2ff5d895e5ad8af24aeb26fd4b984e75",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/tzc.svg": {
+    "mtime": 1796125018.6912794,
+    "seen": 1796125092.9410906,
+    "ast_hash": "226b270036d47359665ec7db6d2ab0b1",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/ubq.svg": {
+    "mtime": 1796125018.693641,
+    "seen": 1796125092.9410913,
+    "ast_hash": "126ad822299b4d36fef6b22b9d574e99",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/uma.svg": {
+    "mtime": 1796125018.6952987,
+    "seen": 1796125092.941092,
+    "ast_hash": "30e6901c9fc7e8bef4005863d8058d39",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/uni.svg": {
+    "mtime": 1796125018.6964908,
+    "seen": 1796125092.9410925,
+    "ast_hash": "a4880d7266ea7ae189b03aad2fc7b5d9",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/unity.svg": {
+    "mtime": 1796125018.697466,
+    "seen": 1796125092.9410934,
+    "ast_hash": "2cffd271eb68a97d6f62f48f8ccfccdf",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/usd.svg": {
+    "mtime": 1796125018.7005737,
+    "seen": 1796125092.9410942,
+    "ast_hash": "2e3b1da67c8e2a3584fd25459fc64c62",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/usdc.svg": {
+    "mtime": 1796125018.698945,
+    "seen": 1796125092.9410949,
+    "ast_hash": "1bc59a3a2071fd7c268ebdb58658e588",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/usdt.svg": {
+    "mtime": 1796125018.70173,
+    "seen": 1796125092.9410956,
+    "ast_hash": "f07b8f90c0eff1b76b402a2d34f0cdbe",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/utk.svg": {
+    "mtime": 1796125018.7033267,
+    "seen": 1796125092.9410965,
+    "ast_hash": "2e7276451aba8b863d4ed0dc1e8512d7",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/veri.svg": {
+    "mtime": 1796125018.7047904,
+    "seen": 1796125092.9410973,
+    "ast_hash": "4f540976ed65dc21b2d38bdaaf5c775c",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/vet.svg": {
+    "mtime": 1796125018.7058303,
+    "seen": 1796125092.9410977,
+    "ast_hash": "f37a730a1998e2c717432bebcf28f600",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/via.svg": {
+    "mtime": 1796125018.707256,
+    "seen": 1796125092.9410985,
+    "ast_hash": "872af59db703e597a795e7751c90aa2f",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/vib.svg": {
+    "mtime": 1796125018.710244,
+    "seen": 1796125092.9410992,
+    "ast_hash": "417ff242fc350a571623e1b410fa001c",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/vibe.svg": {
+    "mtime": 1796125018.708698,
+    "seen": 1796125092.9411001,
+    "ast_hash": "a348f668f4d0c059bacee7fcbfeb3ce9",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/vivo.svg": {
+    "mtime": 1796125018.7115915,
+    "seen": 1796125092.9411008,
+    "ast_hash": "4bcbd9e3643a33d23194c5207da357cd",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/vrc.svg": {
+    "mtime": 1796125018.7130916,
+    "seen": 1796125092.9411016,
+    "ast_hash": "acfd9c04a8906624f71101df465b56ba",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/vrsc.svg": {
+    "mtime": 1796125018.7148151,
+    "seen": 1796125092.9411023,
+    "ast_hash": "2d419c27134bbb3b27e158d0a05d0c8b",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/vtc.svg": {
+    "mtime": 1796125018.7164326,
+    "seen": 1796125092.9411032,
+    "ast_hash": "8a432efab3e1762e974ef3289505788a",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/vtho.svg": {
+    "mtime": 1796125018.7174714,
+    "seen": 1796125092.941104,
+    "ast_hash": "4423d8969d4aeee4ca74c46e8c4fd445",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/wabi.svg": {
+    "mtime": 1796125018.7189496,
+    "seen": 1796125092.9411047,
+    "ast_hash": "914312226ecb608fa3116b10ac36d3bc",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/wan.svg": {
+    "mtime": 1796125018.720555,
+    "seen": 1796125092.9411054,
+    "ast_hash": "c58949f86381eaaa81fb1b64f6c83ab3",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/waves.svg": {
+    "mtime": 1796125018.722094,
+    "seen": 1796125092.941106,
+    "ast_hash": "4b79230484324ff81796444f7de77bb5",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/wax.svg": {
+    "mtime": 1796125018.7235136,
+    "seen": 1796125092.941107,
+    "ast_hash": "e187c929b95b0c2ed7254b0b09b598ee",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/wbtc.svg": {
+    "mtime": 1796125018.7248986,
+    "seen": 1796125092.9411077,
+    "ast_hash": "6eaf8be6a72a14e2d687912ecd7bf08b",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/wgr.svg": {
+    "mtime": 1796125018.7263024,
+    "seen": 1796125092.9411085,
+    "ast_hash": "bd1572e4f54d45116def6e0c552b3868",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/wicc.svg": {
+    "mtime": 1796125018.7277079,
+    "seen": 1796125092.9411092,
+    "ast_hash": "eea25ca9e81e07c3bbe47f0323ba0bf4",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/wings.svg": {
+    "mtime": 1796125018.7287765,
+    "seen": 1796125092.9411097,
+    "ast_hash": "8b5815f9706d204413b6985dbea2aec6",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/wpr.svg": {
+    "mtime": 1796125018.729279,
+    "seen": 1796125092.9411106,
+    "ast_hash": "6a5f89bc4ce2b241dd2248467d3f5f1c",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/wtc.svg": {
+    "mtime": 1796125018.7314944,
+    "seen": 1796125092.9411113,
+    "ast_hash": "7de51d8454de5ac05457fc46948355a4",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/x.svg": {
+    "mtime": 1796125018.7638528,
+    "seen": 1796125092.941112,
+    "ast_hash": "bb8a528f545a48881dd5966142b96eab",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/xas.svg": {
+    "mtime": 1796125018.7328436,
+    "seen": 1796125092.9411128,
+    "ast_hash": "2e1a5a0300a4bb4e9873433d28a163c1",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/xbc.svg": {
+    "mtime": 1796125018.7338955,
+    "seen": 1796125092.9411137,
+    "ast_hash": "c97015c317ea338d28f575d29b63aaa1",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/xbp.svg": {
+    "mtime": 1796125018.7352648,
+    "seen": 1796125092.9411142,
+    "ast_hash": "d3b5a2a4dd8ed6fc86c30d227663ba46",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/xby.svg": {
+    "mtime": 1796125018.7366445,
+    "seen": 1796125092.941115,
+    "ast_hash": "3634f1a4059ed77184a95994995c939c",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/xcp.svg": {
+    "mtime": 1796125018.7380803,
+    "seen": 1796125092.9411156,
+    "ast_hash": "493868e3390f12495c34ec3124659161",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/xdn.svg": {
+    "mtime": 1796125018.7395992,
+    "seen": 1796125092.9411163,
+    "ast_hash": "d1bcab8025be38370b77683c396dc24d",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/xem.svg": {
+    "mtime": 1796125018.7412534,
+    "seen": 1796125092.9411173,
+    "ast_hash": "ae124a501d0dabd7445edbd687df7947",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/xin.svg": {
+    "mtime": 1796125018.7429132,
+    "seen": 1796125092.941118,
+    "ast_hash": "cd553933c811371c71b8dfbe105aceac",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/xlm.svg": {
+    "mtime": 1796125018.7445614,
+    "seen": 1796125092.9411187,
+    "ast_hash": "29ac2fa4e98cbd3cafe6d55bbee72938",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/xmcc.svg": {
+    "mtime": 1796125018.7460918,
+    "seen": 1796125092.9411194,
+    "ast_hash": "51b536e632dfe703b4f443b82d79562a",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/xmg.svg": {
+    "mtime": 1796125018.7474325,
+    "seen": 1796125092.9411201,
+    "ast_hash": "05e0b15e795ffc91a0fb14289cce6993",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/xmo.svg": {
+    "mtime": 1796125018.7490084,
+    "seen": 1796125092.9411209,
+    "ast_hash": "164decb6f6f447a97a84439bdd8ed137",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/xmr.svg": {
+    "mtime": 1796125018.7506483,
+    "seen": 1796125092.9411218,
+    "ast_hash": "26a14f1c0b5bfac8c7bad92258c341ec",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/xmy.svg": {
+    "mtime": 1796125018.7522469,
+    "seen": 1796125092.9411225,
+    "ast_hash": "ff9e8dd32b482aef4f2cd580d7145208",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/xp.svg": {
+    "mtime": 1796125018.7586024,
+    "seen": 1796125092.9411232,
+    "ast_hash": "066eb8f9f7fc3cf848ffdd0b6f1ce68c",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/xpa.svg": {
+    "mtime": 1796125018.753833,
+    "seen": 1796125092.9411242,
+    "ast_hash": "f2c7a06434e50bc0c6250af3ca96fb17",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/xpm.svg": {
+    "mtime": 1796125018.7549407,
+    "seen": 1796125092.9411247,
+    "ast_hash": "c7ac994e04b064b0696560ade5811b91",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/xpr.svg": {
+    "mtime": 1796125018.756718,
+    "seen": 1796125092.9411254,
+    "ast_hash": "a9c7312db35b85e9d57f845537895d72",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/xrp.svg": {
+    "mtime": 1796125018.7604222,
+    "seen": 1796125092.941126,
+    "ast_hash": "84ce7542e288e2bf98a4da4dbde2594e",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/xsg.svg": {
+    "mtime": 1796125018.7622445,
+    "seen": 1796125092.9411268,
+    "ast_hash": "5c2697a1ecf20623434cac06c69330e1",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/xtz.svg": {
+    "mtime": 1796125018.7655017,
+    "seen": 1796125092.9411278,
+    "ast_hash": "6b052c0e86977b4978c970914826f118",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/xuc.svg": {
+    "mtime": 1796125018.7670195,
+    "seen": 1796125092.9411285,
+    "ast_hash": "721b3ad5426aff37ac374c886a20e1bc",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/xvc.svg": {
+    "mtime": 1796125018.7686913,
+    "seen": 1796125092.9411345,
+    "ast_hash": "95c8612ca9b27b82a0897401f09253cc",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/xvg.svg": {
+    "mtime": 1796125018.770317,
+    "seen": 1796125092.9411352,
+    "ast_hash": "29f106ba6122462194509f0279ea1631",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/xzc.svg": {
+    "mtime": 1796125018.7719455,
+    "seen": 1796125092.941136,
+    "ast_hash": "2eeb3249688f8687d4444fb42d3826b4",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/yfi.svg": {
+    "mtime": 1796125018.7737396,
+    "seen": 1796125092.9411366,
+    "ast_hash": "1ac4b34e3479fbde19f9c01f91be0d73",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/yoyow.svg": {
+    "mtime": 1796125018.775523,
+    "seen": 1796125092.9411373,
+    "ast_hash": "9196885c667f458394136e355a612024",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/zcl.svg": {
+    "mtime": 1796125018.7765992,
+    "seen": 1796125092.9411383,
+    "ast_hash": "bce69aea2353cbd3e2c885c7eb304970",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/zec.svg": {
+    "mtime": 1796125018.7781231,
+    "seen": 1796125092.9411392,
+    "ast_hash": "b6d880e4979d09f4a6e2f3e866e96be1",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/zel.svg": {
+    "mtime": 1796125018.779676,
+    "seen": 1796125092.9411397,
+    "ast_hash": "8d71017631650cd845c3115c5a53aa57",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/zen.svg": {
+    "mtime": 1796125018.7807527,
+    "seen": 1796125092.9411404,
+    "ast_hash": "d1de8ac422e480268f63ccc9c1672c61",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/zest.svg": {
+    "mtime": 1796125018.7812786,
+    "seen": 1796125092.9411414,
+    "ast_hash": "2250e1e977ab8103ea55d386f9be6759",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/zil.svg": {
+    "mtime": 1796125018.7853053,
+    "seen": 1796125092.941142,
+    "ast_hash": "86c3735c510d5c92507442488d2a700d",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/zilla.svg": {
+    "mtime": 1796125018.78392,
+    "seen": 1796125092.9411428,
+    "ast_hash": "6c3ac6af783b9ae72679f422a84cb6c8",
+    "semantic_hash": ""
+  },
+  "apps/web/public/coins/zrx.svg": {
+    "mtime": 1796125018.7868905,
+    "seen": 1796125092.9411435,
+    "ast_hash": "bd8c8c3041d8635d495bb8c21add02d7",
     "semantic_hash": ""
   },
   "pnpm-lock.yaml": {

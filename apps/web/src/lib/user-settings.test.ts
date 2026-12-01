@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_SETTINGS, mergeOnSignIn, same, type Settings } from './user-settings';
+import { DEFAULT_SETTINGS, mergeOnSignIn, rebase, same, type Settings } from './user-settings';
 
 const preset = (id: string, name: string) => ({
   id,
@@ -54,5 +54,43 @@ describe('mergeOnSignIn', () => {
   it('signing in on an untouched device changes nothing on the account', () => {
     const account = { ...DEFAULT_SETTINGS, theme: 'light' as const, savedColors: ['#abcdef'] };
     expect(same(mergeOnSignIn(DEFAULT_SETTINGS, account), account)).toBe(true);
+  });
+});
+
+describe('rebase', () => {
+  it('a stale tab changing favorites keeps the templates saved elsewhere', () => {
+    const base = local({});
+    const server = local({
+      toolPresets: { 'trend-line': [preset('a', 'Red')] },
+      toolDefaultPresets: { 'trend-line': 'a' },
+    });
+    const stale = local({ favoriteTools: ['fib-retracement'] });
+    const next = rebase(stale, base, server);
+    expect(next.favoriteTools).toEqual(['fib-retracement']);
+    expect(next.toolPresets).toEqual(server.toolPresets);
+    expect(next.toolDefaultPresets).toEqual({ 'trend-line': 'a' });
+  });
+
+  it('merges templates per tool and keeps deletions made here', () => {
+    const base = local({
+      toolPresets: { 'trend-line': [preset('a', 'A')], ray: [preset('r', 'R')] },
+    });
+    const mine = local({ toolPresets: { 'trend-line': [preset('a', 'A'), preset('b', 'B')] } });
+    const server = local({
+      toolPresets: {
+        'trend-line': [preset('a', 'A')],
+        ray: [preset('r', 'R')],
+        arrow: [preset('x', 'X')],
+      },
+    });
+    const next = rebase(mine, base, server);
+    expect(Object.keys(next.toolPresets).sort()).toEqual(['arrow', 'trend-line']);
+    expect(next.toolPresets['trend-line']?.map((p) => p.id)).toEqual(['a', 'b']);
+  });
+
+  it('nothing changed here takes the account as is', () => {
+    const base = local({ theme: 'light' });
+    const server = local({ theme: 'dark', savedColors: ['#123456'] });
+    expect(same(rebase(base, base, server), server)).toBe(true);
   });
 });

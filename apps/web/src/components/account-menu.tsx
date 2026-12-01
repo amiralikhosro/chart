@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@repo/ui';
 import { authClient } from '@/lib/auth-client';
+import { settingsSync } from '@/lib/settings-sync';
 import { AuthDialog } from './auth-dialog';
 
 export function AccountMenu() {
@@ -67,7 +68,13 @@ export function AccountMenu() {
           </p>
           <button
             type="button"
-            onClick={() => void authClient.signOut()}
+            onClick={() =>
+              // Save a change still waiting on its debounce: after sign-out it can't be.
+              void settingsSync
+                .flush()
+                .catch(() => {})
+                .then(() => authClient.signOut())
+            }
             className="w-full rounded px-3 py-2 text-left text-sm hover:bg-surface-raised"
           >
             Sign out

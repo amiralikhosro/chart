@@ -3,6 +3,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useModal } from '@/lib/use-modal';
+import { CoinIcon } from '@/components/coin-icon';
 import { searchSymbols } from '@/lib/api';
 import { fetchExchanges } from '@/lib/markets-api';
 import { symbolOf } from '@/lib/format';
@@ -175,6 +176,7 @@ export function SymbolSearch() {
                 i === active ? 'bg-surface-raised' : ''
               }`}
             >
+              <CoinIcon ticker={s.ticker} size={20} />
               <span className="w-28 font-mono font-semibold">{symbolOf(s.ticker)}</span>
               <span className="flex-1 truncate text-fg-muted">{s.name}</span>
               {s.assetClass === 'futures' && (

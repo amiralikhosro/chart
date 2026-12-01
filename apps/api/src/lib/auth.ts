@@ -45,7 +45,9 @@ export function createAuth(db: Db | null, env: Env, deps: AuthDeps = {}) {
   const send = (mail: Mail) => {
     void mailer.send(mail).catch((e: unknown) => console.error('[mail] send failed', e));
   };
-  return betterAuth({
+  // Set once the instance exists: the sign-up hook below needs the plugin's endpoint.
+  let sendVerificationCode = (_email: string) => {};
+  const auth = betterAuth({
     secret: env.BETTER_AUTH_SECRET,
     baseURL: env.BETTER_AUTH_URL,
     trustedOrigins: env.webOrigins,
@@ -59,7 +61,11 @@ export function createAuth(db: Db | null, env: Env, deps: AuthDeps = {}) {
       maxPasswordLength: 128,
       revokeSessionsOnPasswordReset: true,
       onExistingUserSignUp: ({ user }) => {
-        send(existingAccountMail(user.email));
+        // An account that never finished verifying is someone signing up again (often after
+        // the first code expired): the UI now asks for a code, so send a fresh one. Without
+        // it no code exists and every entry is "That code isn't right".
+        if (user.emailVerified) send(existingAccountMail(user.email));
+        else sendVerificationCode(user.email);
         return Promise.resolve();
       },
     },
@@ -126,6 +132,12 @@ export function createAuth(db: Db | null, env: Env, deps: AuthDeps = {}) {
     advanced: { ipAddress: { ipAddressHeaders: ['x-client-ip'] } },
     // OAuth providers (Google, Apple, GitHub) are added in Phase 1.
   });
+  sendVerificationCode = (email) => {
+    auth.api
+      .sendVerificationOTP({ body: { email, type: 'email-verification' } })
+      .catch((e: unknown) => console.error('[auth] verification code failed', e));
+  };
+  return auth;
 }
 
 export type Auth = ReturnType<typeof createAuth>;

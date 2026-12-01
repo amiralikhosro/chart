@@ -20,6 +20,7 @@ import {
   type ScreenerColumn,
   useScreenerPrefs,
 } from '@/lib/screener-prefs';
+import { CoinIcon } from './coin-icon';
 import { UiIcon } from './ui-icons';
 
 const PAGE = 100;
@@ -44,16 +45,22 @@ const ALL_COLUMNS: Column[] = [
     label: 'Symbol',
     sort: 'name',
     cell: (r) => (
-      <Link href={symbolPath(r.ticker)} className="font-mono font-semibold hover:text-accent">
-        {r.base}
-        <span className="font-normal text-fg-muted">/USDT</span>
-        {r.market === 'perp' && (
-          <span className="ml-1.5 rounded bg-accent/15 px-1 font-sans text-2xs font-medium text-accent">
-            PERP
+      <Link
+        href={symbolPath(r.ticker)}
+        className="inline-flex items-center gap-2 font-mono font-semibold hover:text-accent"
+      >
+        <CoinIcon base={r.base} size={20} />
+        <span>
+          {r.base}
+          <span className="font-normal text-fg-muted">/USDT</span>
+          {r.market === 'perp' && (
+            <span className="ml-1.5 rounded bg-accent/15 px-1 font-sans text-2xs font-medium text-accent">
+              PERP
+            </span>
+          )}
+          <span className="ml-1.5 rounded bg-surface-raised px-1 font-sans text-2xs font-normal text-fg-muted">
+            {r.exchange}
           </span>
-        )}
-        <span className="ml-1.5 rounded bg-surface-raised px-1 font-sans text-2xs font-normal text-fg-muted">
-          {r.exchange}
         </span>
       </Link>
     ),

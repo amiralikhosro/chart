@@ -8,11 +8,18 @@ import { useShallow } from 'zustand/react/shallow';
 import { useWorkspace } from '@/lib/store';
 import { useToasts } from '@/lib/toasts';
 import { useLiveQuotes } from '@/lib/use-quotes';
+import { CoinIcon } from './coin-icon';
 import { UiIcon } from './ui-icons';
 
 export function Watchlist() {
   const { watchlist, ticker, setTicker, removeFromWatchlist, setSearchOpen } = useWorkspace(
-    useShallow((s) => ({ watchlist: s.watchlist, ticker: s.ticker, setTicker: s.setTicker, removeFromWatchlist: s.removeFromWatchlist, setSearchOpen: s.setSearchOpen })),
+    useShallow((s) => ({
+      watchlist: s.watchlist,
+      ticker: s.ticker,
+      setTicker: s.setTicker,
+      removeFromWatchlist: s.removeFromWatchlist,
+      setSearchOpen: s.setSearchOpen,
+    })),
   );
   const quote = useLiveQuotes(watchlist);
 
@@ -72,10 +79,11 @@ const WatchlistRow = memo(function WatchlistRow({
         type="button"
         onClick={() => onPick(t)}
         aria-current={active}
-        className={`grid w-full grid-cols-[1fr_auto_auto] items-center px-3 py-2 text-left text-sm hover:bg-surface-raised ${
+        className={`grid w-full grid-cols-[auto_1fr_auto_auto] items-center gap-x-2 px-3 py-2 text-left text-sm hover:bg-surface-raised ${
           active ? 'bg-surface-raised' : ''
         }`}
       >
+        <CoinIcon ticker={t} size={20} />
         <span className="flex min-w-0 flex-col leading-tight">
           <span className="truncate font-medium">{symbolOf(t).replace(/\.P$/, '')}</span>
           <span className="truncate text-2xs text-fg-muted">
@@ -199,7 +207,8 @@ function WatchlistPicker() {
       </form>
     );
   }
-  const small = 'grid h-8 min-w-8 place-items-center rounded px-1.5 text-xs text-fg-muted hover:bg-surface-raised hover:text-fg';
+  const small =
+    'grid h-8 min-w-8 place-items-center rounded px-1.5 text-xs text-fg-muted hover:bg-surface-raised hover:text-fg';
   return (
     <div className="flex min-w-0 items-center gap-0.5">
       <select

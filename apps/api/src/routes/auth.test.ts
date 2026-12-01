@@ -99,6 +99,7 @@ describe('auth: email verification', () => {
   it('signing up with a taken email looks the same and notifies the owner', async () => {
     const { post, mail } = await setup();
     await post('/sign-up/email', body);
+    await post('/email-otp/verify-email', { email: body.email, otp: DEV_OTP });
     (await mail()).length = 0;
     const dup = await post('/sign-up/email', { ...body, password: 'another pass 2' });
     expect(dup.statusCode).toBe(200);
@@ -106,6 +107,25 @@ describe('auth: email verification', () => {
     const sent = await mail();
     expect(sent).toHaveLength(1);
     expect(sent[0]!.subject).toMatch(/tried to create/);
+  });
+
+  it('signing up again before verifying sends a fresh code that works', async () => {
+    const { post, mail, store } = await setup();
+    await post('/sign-up/email', body);
+    // The first code expired (or was used up) before the person came back.
+    store.verification!.length = 0;
+    (await mail()).length = 0;
+
+    const again = await post('/sign-up/email', body);
+    expect(again.statusCode).toBe(200);
+    expect(again.json().token).toBeNull();
+    const sent = await mail();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.text).toContain(DEV_OTP);
+
+    const ok = await post('/email-otp/verify-email', { email: body.email, otp: DEV_OTP });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json().user.emailVerified).toBe(true);
   });
 
   it('resets a password with a mailed code and ends the old sessions', async () => {

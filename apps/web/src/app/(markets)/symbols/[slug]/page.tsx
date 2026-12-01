@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { PerformancePeriod, type SymbolOverview } from '@repo/types';
+import { CoinIcon } from '@/components/coin-icon';
 import { PriceHistory } from '@/components/price-history';
 import { chartPath, fetchDailyBars, fetchOverview, slugToTicker } from '@/lib/markets-api';
 
@@ -87,6 +88,7 @@ export default async function SymbolPage({ params }: Props) {
       </nav>
 
       <header className="flex flex-wrap items-end gap-x-6 gap-y-3">
+        <CoinIcon base={o.base} size={40} />
         <div>
           <h1 className="text-2xl font-semibold">
             {o.base} <span className="text-fg-muted">/ {o.quote}</span>

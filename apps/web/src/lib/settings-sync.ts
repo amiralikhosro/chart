@@ -8,11 +8,15 @@ import {
   applySettings,
   currentSettings,
   mergeOnSignIn,
+  rebase,
   same,
+  withDefaults,
   type Settings,
 } from './user-settings';
 
 const SAVE_MS = 1000;
+/** A tab coming back into view re-reads the account at most this often. */
+const REFRESH_MS = 5000;
 const Response = z.object({ settings: UserSettings.nullable(), updatedAt: z.string().nullable() });
 
 async function call(init: RequestInit = {}): Promise<SettingsResponse> {
@@ -34,15 +38,21 @@ export const settingsApi = {
  * Mirrors account preferences (see `user-settings.ts`) to the server while signed in.
  * On sign-in, what was set on this device before signing in is merged into the account
  * and saved; on sign-out the device returns to defaults so the next account starts clean.
- * Preferences are last-write-wins (no versions): they are small and edited by one person.
+ *
+ * Every save and every refresh re-reads the account and rebases this device's changes
+ * onto it (`rebase`): the server stores one document per user, so a blind PUT from a
+ * stale tab or another device would wipe templates and favorites saved elsewhere.
+ * Syncs run one at a time.
  */
 class SettingsSync {
   private userId: string | null = null;
   private generation = 0;
-  /** What the server holds (null until loaded): saves are skipped when nothing changed. */
+  /** What the server held at the last sync (null until loaded): the merge base. */
   private synced: Settings | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private stop: (() => void) | null = null;
+  private queue: Promise<void> = Promise.resolve();
+  private lastRefresh = 0;
 
   async setUser(userId: string | null): Promise<void> {
     if (userId === this.userId) return;
@@ -55,18 +65,14 @@ class SettingsSync {
       if (previous) applySettings(DEFAULT_SETTINGS);
       return;
     }
-    try {
-      const { settings } = await settingsApi.get();
-      if (gen !== this.generation) return;
-      const merged = mergeOnSignIn(currentSettings(), settings);
-      applySettings(merged);
-      // Nothing new from this device: the account already has exactly this.
-      if (settings && same(merged, settings)) this.synced = merged;
-      else await this.save(gen);
-    } catch {
-      // Offline or API down: keep the local settings; the next change retries the save.
-      if (gen === this.generation) this.synced = null;
-    }
+    await this.enqueue(gen);
+  }
+
+  /** Saves a pending change now (call before signing out: afterwards it can't be saved). */
+  async flush(): Promise<void> {
+    if (!this.timer) return this.queue;
+    this.cancel();
+    await this.enqueue(this.generation);
   }
 
   /** Start listening to settings changes (idempotent). */
@@ -91,16 +97,30 @@ class SettingsSync {
     const b = useScreenerPrefs.subscribe((s, p) => {
       if (s.columns !== p.columns || s.screens !== p.screens) onChange();
     });
+    // Pick up what other tabs and devices saved while this one was in the background.
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible' || !this.userId) return;
+      if (Date.now() - this.lastRefresh < REFRESH_MS) return;
+      this.lastRefresh = Date.now();
+      void this.enqueue(this.generation);
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onVisible);
     this.stop = () => {
       a();
       b();
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onVisible);
     };
   }
 
   private schedule(): void {
     if (this.timer) clearTimeout(this.timer);
     const gen = this.generation;
-    this.timer = setTimeout(() => void this.save(gen).catch(() => {}), SAVE_MS);
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      void this.enqueue(gen);
+    }, SAVE_MS);
   }
 
   private cancel(): void {
@@ -108,12 +128,32 @@ class SettingsSync {
     this.timer = null;
   }
 
-  private async save(gen: number): Promise<void> {
+  private enqueue(gen: number): Promise<void> {
+    this.queue = this.queue
+      .then(() => this.sync(gen))
+      .catch((err: unknown) => {
+        // Offline or API down: keep the local settings; the next change or focus retries.
+        console.warn('[settings] sync failed', err);
+      });
+    return this.queue;
+  }
+
+  /** Reads the account, merges this device's changes into it, applies and saves the result. */
+  private async sync(gen: number): Promise<void> {
     if (gen !== this.generation || !this.userId) return;
-    const now = currentSettings();
-    if (this.synced && same(now, this.synced)) return;
-    await settingsApi.put(now);
-    if (gen === this.generation) this.synced = now;
+    const { settings } = await settingsApi.get();
+    if (gen !== this.generation) return;
+    const server = withDefaults(settings);
+    // Read the stores only now: edits made during the request are included.
+    const local = currentSettings();
+    const next = this.synced ? rebase(local, this.synced, server) : mergeOnSignIn(local, settings);
+    if (!same(next, local)) applySettings(next);
+    if (settings && same(next, server)) {
+      this.synced = next;
+      return;
+    }
+    await settingsApi.put(next);
+    if (gen === this.generation) this.synced = next;
   }
 }
 

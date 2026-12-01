@@ -3,6 +3,7 @@ import { useWorkspace, type StudyInstance } from '@/lib/store';
 import { StudyChips } from './study-chips';
 import type { PaneRole } from '@/lib/second-timeframe';
 import { exchangeOf, formatPct, formatPrice, formatVolume, symbolOf } from '@/lib/format';
+import { CoinIcon } from './coin-icon';
 import { UiIcon } from './ui-icons';
 
 interface Props {
@@ -59,6 +60,7 @@ export function Legend({
             {role === 'secondary' ? '2nd TF' : 'Primary'}
           </span>
         )}
+        <CoinIcon ticker={ticker} size={16} className="mr-1.5 inline-block align-[-3px]" />
         {symbolOf(ticker)} · {interval}
         <span className="ml-1.5 font-normal text-fg-muted" data-testid="legend-exchange">
           {exchangeOf(ticker)}
