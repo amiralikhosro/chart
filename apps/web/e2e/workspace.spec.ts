@@ -1220,7 +1220,7 @@ test('more drawing tools: pitchfork, brush, callout text, drawing list and hide-
   await items.nth(1).getByRole('button', { name: 'Brush', exact: true }).click();
   await expect(page.getByRole('toolbar', { name: 'Drawing properties' })).toBeVisible();
   await page.getByRole('button', { name: 'Delete all' }).click();
-  await page.getByRole('button', { name: 'Confirm delete' }).click();
+  await page.getByRole('button', { name: 'Confirm', exact: true }).click();
   await expect.poll(async () => (await stored()).length).toBe(0);
   await expect(page.getByText(/No drawings on BTCUSDT/)).toBeVisible();
 

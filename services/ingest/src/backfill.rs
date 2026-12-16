@@ -31,11 +31,7 @@ fn now_secs() -> i64 {
 const REPAIR_LOOKBACK_SECS: i64 = 2 * 86_400;
 
 /// Pull `through_ts` back to just before the first hole so the next page loop re-fetches it.
-async fn rewind_through_if_gapped(
-    pool: &PgPool,
-    table: Table,
-    inst: &Instrument,
-) -> Result<()> {
+async fn rewind_through_if_gapped(pool: &PgPool, table: Table, inst: &Instrument) -> Result<()> {
     let step = table.step_ms() / 1000;
     let Some(through) = store::backfilled_through(pool, table, inst.id).await? else {
         return Ok(());

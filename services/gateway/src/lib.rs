@@ -324,10 +324,7 @@ async fn listen(
     hub: &Hub,
     cmds: &mut mpsc::UnboundedReceiver<RedisCmd>,
 ) -> redis::RedisResult<()> {
-    let (mut sink, mut messages) = redis::Client::open(url)?
-        .get_async_pubsub()
-        .await?
-        .split();
+    let (mut sink, mut messages) = redis::Client::open(url)?.get_async_pubsub().await?.split();
     // Commands queued while disconnected are superseded by the current topic set; any
     // sent after this drain describe changes made after the snapshot below (replaying
     // them is idempotent).
