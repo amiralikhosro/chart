@@ -31,7 +31,10 @@ describe('screenerSql', () => {
     const perp = screenerSql(q({ market: 'perp' }));
     expect(perp.text).toContain("AND s.asset_class = 'futures'");
     expect(perp.params).toEqual([100, 0]);
-    expect(screenerSql(q({ market: 'spot' })).text).toContain("s.asset_class <> 'futures'");
+    expect(screenerSql(q({ market: 'spot' })).text).toContain("s.asset_class = 'crypto'");
+    expect(screenerSql(q({ market: 'stock' })).text).toContain("s.asset_class IN ('stock', 'etf')");
+    expect(screenerSql(q({ market: 'forex' })).text).toContain("s.asset_class = 'forex'");
+    expect(screenerSql(q({ market: 'commodity' })).text).toContain("s.asset_class = 'commodity'");
     expect(screenerSql(q()).text).not.toContain('AND s.asset_class');
   });
 

@@ -89,7 +89,15 @@ export const Bar = z.object({
 });
 export type Bar = z.infer<typeof Bar>;
 
-export const AssetClass = z.enum(['crypto', 'stock', 'etf', 'forex', 'futures', 'index']);
+export const AssetClass = z.enum([
+  'crypto',
+  'stock',
+  'etf',
+  'forex',
+  'futures',
+  'index',
+  'commodity',
+]);
 export type AssetClass = z.infer<typeof AssetClass>;
 
 export const SymbolInfo = z.object({

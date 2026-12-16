@@ -2,9 +2,9 @@ import type { Metadata } from 'next';
 import { Heatmap } from '@/components/heatmap';
 
 export const metadata: Metadata = {
-  title: 'Crypto heatmap · Charting Platform',
+  title: 'Market heatmap · Charting Platform',
   description:
-    'The crypto market at a glance: pairs sized by 24h volume and colored by price change.',
+    'Crypto, stocks, and commodities at a glance: symbols sized by 24h volume and colored by price change.',
 };
 
 export default function HeatmapPage() {

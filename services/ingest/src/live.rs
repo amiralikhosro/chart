@@ -4,15 +4,14 @@
 //! Every (re)connect triggers a gap backfill; derived intervals publish again once the
 //! group's history is contiguous (backfill done) and their buckets are seeded from it.
 //!
-//! For the most liquid symbols the group also follows the venue's trade stream: trades move
+//! Where trades share the kline socket the group also follows the venue's trade stream: trades move
 //! the open 1m/1D bar between kline pushes (Binance spot klines come every ~2 s), and the
 //! changed bars are published every [`PUBLISH_EVERY`]. Klines stay authoritative: a closed
 //! kline replaces the bar; an open one is merged (extremes, volume, the trades' newer close).
 //! A trade starts the next bar only once the venue has closed the previous one.
 //!
-//! Those same trade streams also build native 1-second bars (`bars_1s`): trades alone open
-//! and close each second (no venue 1s kline). History exists only for trade-stream symbols
-//! and only for the retention window.
+//! Those same trades also build native 1-second bars (`seconds.rs`). Venues whose trades are
+//! not on the kline socket get them from a connection of their own (`trades.rs`).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -28,7 +27,8 @@ use tokio_tungstenite::tungstenite::Message;
 
 use crate::aggregate::{Aggregator, Derived, FROM_DAY};
 use crate::backfill::Backfiller;
-use crate::binance::Bar;
+use crate::binance::{Bar, Rest};
+use crate::seconds::Seconds;
 use crate::store::{self, Table};
 use crate::venue::{Trade, Venue, WsMsg};
 use crate::{Instrument, channel, proxy};
@@ -44,18 +44,19 @@ pub struct BarMsg<'a> {
 }
 
 /// Base-table writes are batched across symbols at this cadence.
-const FLUSH_EVERY: Duration = Duration::from_secs(1);
+pub const FLUSH_EVERY: Duration = Duration::from_secs(1);
 /// Trade-driven bar updates are coalesced and published at this cadence (per symbol, the
 /// latest state: highs and lows in between are kept in the bar).
-const PUBLISH_EVERY: Duration = Duration::from_millis(100);
+pub const PUBLISH_EVERY: Duration = Duration::from_millis(100);
 /// Client keepalive cadence for venues that need one (Bybit, OKX drop idle sockets).
-const HEARTBEAT_EVERY: Duration = Duration::from_secs(20);
+pub const HEARTBEAT_EVERY: Duration = Duration::from_secs(20);
 
 pub struct Group {
     pub name: String,
     pub venue: Venue,
     pub pool: PgPool,
     pub redis: ConnectionManager,
+    pub rest: Arc<Rest>,
     pub backfiller: Arc<Backfiller>,
     pub backfill_done: mpsc::UnboundedReceiver<u64>,
     /// Instruments by the venue's symbol spelling.
@@ -80,14 +81,8 @@ pub struct Group {
     traded: HashMap<(i32, bool), i64>,
     /// Bars changed by trades and not yet published.
     touched: HashSet<(i32, bool)>,
-    /// Open 1s bar per symbol (trade-stream symbols only).
-    open_1s: HashMap<i32, Bar>,
-    /// 1s bars awaiting DB write, keyed by (symbol, time).
-    dirty_1s: HashMap<(i32, i64), Bar>,
-    /// Symbols whose open 1s bar changed since the last publish tick.
-    touched_1s: HashSet<i32>,
-    /// 1s bars that just closed (publish with `closed: true` on the next tick).
-    closed_1s: Vec<(i32, Bar)>,
+    /// 1s bars of the trade-stream symbols.
+    seconds: Seconds,
 }
 
 impl Group {
@@ -96,6 +91,7 @@ impl Group {
         venue: Venue,
         pool: PgPool,
         redis: ConnectionManager,
+        rest: Arc<Rest>,
         backfiller: Arc<Backfiller>,
         backfill_done: mpsc::UnboundedReceiver<u64>,
     ) -> Self {
@@ -118,6 +114,7 @@ impl Group {
             venue,
             pool,
             redis,
+            rest,
             backfiller,
             backfill_done,
             by_symbol,
@@ -131,14 +128,15 @@ impl Group {
             tickers,
             traded: HashMap::new(),
             touched: HashSet::new(),
-            open_1s: HashMap::new(),
-            dirty_1s: HashMap::new(),
-            touched_1s: HashSet::new(),
-            closed_1s: Vec::new(),
+            seconds: Seconds::default(),
         }
     }
 
     pub async fn run(mut self) {
+        if self.venue.polls_rest() {
+            self.poll_rest().await;
+            return;
+        }
         let symbols: Vec<String> = self.by_symbol.keys().cloned().collect();
         let url = self.venue.ws_url(&symbols, &self.trade_natives);
         let subscribe = self.venue.subscribe_messages(&symbols, &self.trade_natives);
@@ -168,9 +166,7 @@ impl Group {
                     self.open_bars.clear();
                     self.traded.clear();
                     self.touched.clear();
-                    self.open_1s.clear();
-                    self.touched_1s.clear();
-                    self.closed_1s.clear();
+                    self.seconds.reset();
                     self.contiguous = false;
                     self.generation = self.backfiller.trigger();
                     if let Err(e) = self.consume(ws).await {
@@ -181,6 +177,69 @@ impl Group {
             }
             tokio::time::sleep(backoff).await;
             backoff = (backoff * 2).min(Duration::from_secs(60));
+        }
+    }
+
+    /// Poll the latest 1m (and, less often, 1D) bars for venues with no kline stream.
+    async fn poll_rest(&mut self) {
+        tracing::info!(
+            group = %self.name,
+            venue = self.venue.key(),
+            symbols = self.by_symbol.len(),
+            "polling live bars"
+        );
+        self.agg.reset();
+        self.open_bars.clear();
+        self.contiguous = false;
+        self.generation = self.backfiller.trigger();
+        let natives: Vec<String> = self.by_symbol.keys().cloned().collect();
+        let mut cycle = 0u32;
+        loop {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
+            let refresh_day = cycle.is_multiple_of(5);
+            for native in &natives {
+                self.poll_table(native, Table::Minute, "1m", 60, now).await;
+                if refresh_day {
+                    self.poll_table(native, Table::Day, "1D", 86_400, now).await;
+                }
+            }
+            cycle = cycle.wrapping_add(1);
+            while let Ok(covers) = self.backfill_done.try_recv() {
+                if covers >= self.generation && !self.contiguous {
+                    self.contiguous = true;
+                    self.agg.reset();
+                    tracing::info!(group = %self.name, "history contiguous; seeding derived intervals");
+                }
+            }
+            self.flush().await;
+            if self.contiguous {
+                self.seed_pending().await;
+            }
+            tokio::time::sleep(self.venue.poll_every()).await;
+        }
+    }
+
+    async fn poll_table(
+        &mut self,
+        native: &str,
+        table: Table,
+        interval: &'static str,
+        step: i64,
+        now: i64,
+    ) {
+        let start = (now - 3 * step).max(0) * 1000;
+        match self.venue.klines(&self.rest, native, table, start).await {
+            Ok((bars, _)) => {
+                for bar in bars {
+                    let closed = now >= bar.time + step;
+                    self.handle(native, interval, bar, closed).await;
+                }
+            }
+            Err(e) => {
+                tracing::debug!(group = %self.name, native, error = %e, "live poll failed");
+            }
         }
     }
 
@@ -215,7 +274,7 @@ impl Group {
                         None => anyhow::bail!("stream ended"),
                     }
                 }
-                _ = publish_tick.tick(), if !self.touched.is_empty() => {
+                _ = publish_tick.tick(), if self.needs_publish() => {
                     self.publish_touched().await;
                 }
                 Some(covers) = self.backfill_done.recv() => {
@@ -248,7 +307,8 @@ impl Group {
     }
 
     async fn flush(&mut self) {
-        if self.dirty.is_empty() && self.dirty_1s.is_empty() {
+        self.seconds.flush(&self.pool, &self.name).await;
+        if self.dirty.is_empty() {
             return;
         }
         let (mut minute, mut day) = (Vec::new(), Vec::new());
@@ -269,20 +329,6 @@ impl Group {
                 let is_minute = matches!(table, Table::Minute);
                 for (id, bar) in rows {
                     self.dirty.entry((id, is_minute, bar.time)).or_insert(bar);
-                }
-            }
-        }
-        if !self.dirty_1s.is_empty() {
-            let mut rows: Vec<(i32, Bar)> = self
-                .dirty_1s
-                .drain()
-                .map(|((id, _), bar)| (id, bar))
-                .collect();
-            rows.sort_by_key(|(id, b)| (*id, b.time));
-            if let Err(e) = store::upsert_bars_multi(&self.pool, Table::Second, &rows).await {
-                tracing::warn!(group = %self.name, error = %e, rows = rows.len(), "1s batch upsert failed; retrying next flush");
-                for (id, bar) in rows {
-                    self.dirty_1s.entry((id, bar.time)).or_insert(bar);
                 }
             }
         }
@@ -390,33 +436,14 @@ impl Group {
                     self.touched.insert(key);
                 }
             }
-            self.apply_trade_1s(id, t);
+            self.seconds.apply(id, t);
         }
     }
 
-    /// Fold a trade into the open 1s bar (or open a new one when the second advances).
-    fn apply_trade_1s(&mut self, id: i32, t: &Trade) {
-        let bucket = t.time_ms.div_euclid(1000);
-        let open = self.open_1s.get(&id).copied();
-        // Late trade for a second still in dirty: widen that historical bar.
-        if open.is_some_and(|b| b.time > bucket) {
-            if let Some(d) = self.dirty_1s.get_mut(&(id, bucket)) {
-                d.high = d.high.max(t.price);
-                d.low = d.low.min(t.price);
-                d.volume += t.qty;
-            }
-            return;
-        }
-        let (closed, next) = apply_second(open, t);
-        if let Some(prev) = closed {
-            self.dirty_1s.insert((id, prev.time), prev);
-            self.closed_1s.push((id, prev));
-        }
-        if let Some(next) = next {
-            self.open_1s.insert(id, next);
-            self.dirty_1s.insert((id, next.time), next);
-            self.touched_1s.insert(id);
-        }
+    /// 1s bars must publish even when the 1m/1D kline has not moved (minute boundary,
+    /// or the first trades before a kline arrives).
+    fn needs_publish(&self) -> bool {
+        !self.touched.is_empty() || self.seconds.needs_publish()
     }
 
     /// Publish (and store, aggregate) every bar trades changed since the last tick.
@@ -436,56 +463,7 @@ impl Group {
             self.stage(&mut pipe, id, &ticker, interval, bar, false);
         }
         self.send(pipe).await;
-        self.publish_1s().await;
-    }
-
-    /// Publish closed then open 1s updates; expire open bars whose second has passed.
-    /// One Redis pipeline for the whole tick — sequential PUBLISH per symbol would stall
-    /// the group under load (hundreds of trade-stream symbols × 10 Hz).
-    async fn publish_1s(&mut self) {
-        let now = now_secs();
-        let expired: Vec<(i32, Bar)> = self
-            .open_1s
-            .iter()
-            .filter(|(_, b)| b.time < now)
-            .map(|(&id, &b)| (id, b))
-            .collect();
-        for (id, bar) in expired {
-            self.open_1s.remove(&id);
-            self.touched_1s.remove(&id);
-            self.dirty_1s.insert((id, bar.time), bar);
-            self.closed_1s.push((id, bar));
-        }
-
-        let closed: Vec<(i32, Bar)> = std::mem::take(&mut self.closed_1s);
-        let ids: Vec<i32> = self.touched_1s.drain().collect();
-        if closed.is_empty() && ids.is_empty() {
-            return;
-        }
-
-        let mut pipe = redis::pipe();
-        let mut n = 0;
-        for (id, bar) in closed {
-            let Some(ticker) = self.tickers.get(&id) else {
-                continue;
-            };
-            enqueue_bar(&mut pipe, ticker, "1s", bar, true);
-            n += 1;
-        }
-        for id in ids {
-            let (Some(&bar), Some(ticker)) = (self.open_1s.get(&id), self.tickers.get(&id)) else {
-                continue;
-            };
-            enqueue_bar(&mut pipe, ticker, "1s", bar, false);
-            n += 1;
-        }
-        if n == 0 {
-            return;
-        }
-        let published: redis::RedisResult<()> = pipe.query_async(&mut self.redis).await;
-        if let Err(e) = published {
-            tracing::warn!(error = %e, count = n, "1s redis publish failed");
-        }
+        self.seconds.publish(&mut self.redis, &self.tickers).await;
     }
 
     async fn process(
@@ -546,7 +524,13 @@ struct Kline {
     closed: bool,
 }
 
-fn enqueue_bar(pipe: &mut redis::Pipeline, ticker: &str, interval: &str, bar: Bar, closed: bool) {
+pub fn enqueue_bar(
+    pipe: &mut redis::Pipeline,
+    ticker: &str,
+    interval: &str,
+    bar: Bar,
+    closed: bool,
+) {
     let msg = BarMsg {
         op: "bar",
         ticker,
@@ -558,44 +542,6 @@ fn enqueue_bar(pipe: &mut redis::Pipeline, ticker: &str, interval: &str, bar: Ba
         .arg(channel(ticker, interval))
         .arg(serde_json::to_string(&msg).unwrap_or_default())
         .ignore();
-}
-
-fn bar_from_trade(time: i64, t: &Trade) -> Bar {
-    Bar {
-        time,
-        open: t.price,
-        high: t.price,
-        low: t.price,
-        close: t.price,
-        volume: t.qty,
-    }
-}
-
-fn now_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs().cast_signed())
-}
-
-/// Advance (or update) a 1s bar from a trade. Returns `(closed_previous, new_open)`.
-/// Unlike 1m/1D, the trade clock alone closes seconds — no venue kline gate.
-fn apply_second(open: Option<Bar>, t: &Trade) -> (Option<Bar>, Option<Bar>) {
-    let bucket = t.time_ms.div_euclid(1000);
-    match open {
-        None => (None, Some(bar_from_trade(bucket, t))),
-        Some(bar) if bar.time == bucket => (
-            None,
-            Some(Bar {
-                high: bar.high.max(t.price),
-                low: bar.low.min(t.price),
-                close: t.price,
-                volume: bar.volume + t.qty,
-                ..bar
-            }),
-        ),
-        Some(bar) if bar.time < bucket => (Some(bar), Some(bar_from_trade(bucket, t))),
-        Some(_) => (None, None), // late trade for an earlier second
-    }
 }
 
 /// The open bar after a trade, or `None` when the trade doesn't belong to it: it is late
@@ -704,25 +650,5 @@ mod tests {
             merge_kline(ours, wide),
             bar(600, 10.1, 13.0, 7.0, 11.5, 9.0)
         );
-    }
-
-    #[test]
-    fn trades_open_and_advance_1s_bars() {
-        let (closed, open) = apply_second(None, &trade(100.0, 1.0, 1_000_500));
-        assert!(closed.is_none());
-        assert_eq!(open, Some(bar(1000, 100.0, 100.0, 100.0, 100.0, 1.0)));
-
-        let (closed, open) = apply_second(open, &trade(101.0, 0.5, 1_000_800));
-        assert!(closed.is_none());
-        assert_eq!(open, Some(bar(1000, 100.0, 101.0, 100.0, 101.0, 1.5)));
-
-        let (closed, open) = apply_second(open, &trade(99.0, 2.0, 1_001_100));
-        assert_eq!(closed, Some(bar(1000, 100.0, 101.0, 100.0, 101.0, 1.5)));
-        assert_eq!(open, Some(bar(1001, 99.0, 99.0, 99.0, 99.0, 2.0)));
-
-        // Late trade for an earlier second: ignored at the pure layer.
-        let (closed, open) = apply_second(open, &trade(50.0, 1.0, 1_000_200));
-        assert!(closed.is_none());
-        assert!(open.is_none());
     }
 }

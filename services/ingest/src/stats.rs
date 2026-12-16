@@ -96,7 +96,16 @@ const POLL_EVERY: Duration = Duration::from_secs(15);
 
 impl PolledStats {
     pub async fn run(self) {
-        let mut every = tokio::time::interval(POLL_EVERY);
+        let period = if matches!(
+            self.venue,
+            crate::venue::Venue::Yahoo | crate::venue::Venue::Dukascopy
+        ) {
+            // Each listed symbol is its own chart request.
+            Duration::from_secs(60)
+        } else {
+            POLL_EVERY
+        };
+        let mut every = tokio::time::interval(period);
         loop {
             every.tick().await;
             match self.venue.tickers(&self.rest).await {

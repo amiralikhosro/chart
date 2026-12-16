@@ -52,7 +52,9 @@ const ALL_COLUMNS: Column[] = [
         <CoinIcon base={r.base} size={20} />
         <span>
           {r.base}
-          <span className="font-normal text-fg-muted">/USDT</span>
+          {(r.assetClass === 'crypto' || r.assetClass === 'futures') && (
+            <span className="font-normal text-fg-muted">/{r.quote}</span>
+          )}
           {r.market === 'perp' && (
             <span className="ml-1.5 rounded bg-accent/15 px-1 font-sans text-2xs font-medium text-accent">
               PERP
@@ -271,14 +273,22 @@ export function Screener() {
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-3 px-4 py-4">
       <div className="flex flex-wrap items-baseline gap-3">
-        <h1 className="text-xl font-semibold">Crypto screener</h1>
+        <h1 className="text-xl font-semibold">Market screener</h1>
         <p className="text-sm text-fg-muted">
-          {data ? `${total} pairs` : 'Loading…'} ·{' '}
+          {data ? `${total} symbols` : 'Loading…'} ·{' '}
           {params.market === 'perp'
-            ? 'USDT perpetuals'
+            ? 'perpetuals'
             : params.market === 'spot'
-              ? 'USDT spot'
-              : 'USDT spot & perpetuals'}{' '}
+              ? 'crypto spot'
+              : params.market === 'stock'
+                ? 'stocks & ETFs'
+                : params.market === 'forex'
+                  ? 'forex'
+                  : params.market === 'index'
+                    ? 'indices'
+                    : params.market === 'commodity'
+                      ? 'commodities'
+                      : 'all markets'}{' '}
           · {params.exchange ?? 'all exchanges'} · updates every 5s
         </p>
         {mounted && (
@@ -351,9 +361,13 @@ export function Screener() {
             }
             className="h-8 rounded-md border border-border bg-bg px-1 text-sm"
           >
-            <option value="">Spot + perpetuals</option>
-            <option value="spot">Spot</option>
+            <option value="">All markets</option>
+            <option value="spot">Crypto spot</option>
             <option value="perp">Perpetuals</option>
+            <option value="stock">Stocks & ETFs</option>
+            <option value="forex">Forex</option>
+            <option value="index">Indices</option>
+            <option value="commodity">Commodities</option>
           </select>
           <select
             aria-label="Minimum relative volume"

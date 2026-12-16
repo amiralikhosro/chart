@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { Interval } from '@repo/types';
-import { INTERVAL_GROUPS } from '@/lib/intervals';
+import { hasSeconds, INTERVAL_GROUPS, NO_SECONDS } from '@/lib/intervals';
 import { useWorkspace } from '@/lib/store';
 import { UiIcon } from './ui-icons';
 
@@ -14,6 +14,7 @@ import { UiIcon } from './ui-icons';
 export function IntervalMenu({ quick }: { quick: readonly Interval[] }) {
   const interval = useWorkspace((s) => s.interval);
   const setInterval = useWorkspace((s) => s.setInterval);
+  const seconds = useWorkspace((s) => hasSeconds(s.ticker));
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
 
@@ -58,7 +59,12 @@ export function IntervalMenu({ quick }: { quick: readonly Interval[] }) {
         >
           {INTERVAL_GROUPS.map((g) => (
             <div key={g.label} role="group" aria-label={g.label} className="mb-1.5 last:mb-0">
-              <p className="px-1 pb-1 text-2xs font-medium text-fg-muted">{g.label}</p>
+              <p className="px-1 pb-1 text-2xs font-medium text-fg-muted">
+                {g.label}
+                {g.label === 'Seconds' && !seconds ? (
+                  <span className="ml-1 font-normal">· crypto only</span>
+                ) : null}
+              </p>
               <div className="grid grid-cols-4 gap-1">
                 {g.items.map((i) => (
                   <button
@@ -66,11 +72,13 @@ export function IntervalMenu({ quick }: { quick: readonly Interval[] }) {
                     type="button"
                     role="menuitemradio"
                     aria-checked={i === interval}
+                    disabled={i === '1s' && !seconds}
+                    title={i === '1s' && !seconds ? NO_SECONDS : undefined}
                     onClick={() => {
                       setInterval(i);
                       setOpen(false);
                     }}
-                    className={`h-8 rounded-md font-mono text-xs tabular-nums transition-colors duration-[var(--duration-ui)] ease-[var(--ease-out)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent ${
+                    className={`h-8 rounded-md disabled:pointer-events-none disabled:opacity-50 font-mono text-xs tabular-nums transition-colors duration-[var(--duration-ui)] ease-[var(--ease-out)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent ${
                       i === interval
                         ? 'bg-surface-raised text-accent ring-1 ring-inset ring-accent'
                         : 'text-fg-muted hover:bg-surface-raised hover:text-fg'

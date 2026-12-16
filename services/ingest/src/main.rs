@@ -7,6 +7,7 @@ use ingest::backfill::Backfiller;
 use ingest::binance::Rest;
 use ingest::live::Group;
 use ingest::stats::{PolledStats, StatsFeed};
+use ingest::trades::TradeFeed;
 use ingest::universe::{self, Tier};
 use ingest::venue::Venue;
 use ingest::{Instrument, store};
@@ -48,7 +49,7 @@ async fn main() -> Result<()> {
 
     let venues: Vec<Venue> = env(
         "INGEST_VENUES",
-        "binance,lbank,bybit,okx,binance-perp,bybit-perp,okx-perp,lbank-perp",
+        "binance,lbank,bybit,okx,binance-perp,bybit-perp,okx-perp,lbank-perp,coinbase,kraken,yahoo,dukascopy",
     )
     .split(',')
     .filter_map(|v| {
@@ -178,7 +179,38 @@ async fn select_universe(
 /// Base asset of a venue symbol (`BTCUSDT` / `GOLDUSDT.P` → `BTC` / `GOLD`).
 fn base_of(symbol: &str) -> &str {
     let s = symbol.strip_suffix(".P").unwrap_or(symbol);
-    s.strip_suffix(universe::QUOTE).unwrap_or(s)
+    s.strip_suffix(universe::QUOTE)
+        .or_else(|| s.strip_suffix("USD"))
+        .unwrap_or(s)
+}
+
+fn listing(venue: Venue, meta: &ingest::binance::SymbolMeta) -> (&str, &str, &str) {
+    let exchange = if meta.exchange.is_empty() {
+        venue.exchange()
+    } else {
+        meta.exchange.as_str()
+    };
+    let timezone = if meta.timezone.is_empty() {
+        venue.timezone()
+    } else {
+        meta.timezone.as_str()
+    };
+    let asset_class = if meta.asset_class.is_empty() {
+        venue.asset_class()
+    } else {
+        meta.asset_class.as_str()
+    };
+    (exchange, timezone, asset_class)
+}
+
+fn minute_days(venue: Venue, tier: Tier, deep: bool, top: i64, standard: i64) -> i64 {
+    if venue == Venue::Yahoo {
+        7
+    } else if tier == Tier::Top || deep {
+        top
+    } else {
+        standard
+    }
 }
 
 /// Registers a venue's universe and spawns its stream groups and stats feed.
@@ -193,62 +225,35 @@ async fn start_venue(
     day_days: i64,
     deep_bases: &std::collections::HashSet<String>,
 ) -> Result<usize> {
-    let exchange = venue.exchange();
     let rest = Arc::new(Rest::new(&venue.rest_base())?.paced(venue.pace()));
-    let tickers = venue.tickers(&rest).await.context("tickers")?;
-    let selected = select_universe(venue, &rest, &tickers).await?;
-
-    let mut instruments = Vec::with_capacity(selected.len());
-    let mut ids = HashMap::new();
-    // Trade streams for the most liquid symbols (`INGEST_TRADE_STREAMS_<VENUE>`, default 150).
-    let trade_limit = if venue.trade_streams() {
-        std::env::var(format!("INGEST_TRADE_STREAMS_{}", venue.key()))
-            .ok()
-            .and_then(|v| v.trim().parse::<usize>().ok())
-            .unwrap_or(150)
-    } else {
-        0
+    let trade_limit = trade_stream_limit(venue);
+    let (instruments, ids) = match load_rest_universe(venue, &rest).await {
+        Ok((tickers, selected)) => {
+            register_rest(
+                venue,
+                pool,
+                &selected,
+                &tickers,
+                trade_limit,
+                days_top,
+                days_standard,
+                deep_bases,
+            )
+            .await?
+        }
+        Err(e) => {
+            register_cached(
+                venue,
+                pool,
+                e,
+                trade_limit,
+                days_top,
+                days_standard,
+                deep_bases,
+            )
+            .await?
+        }
     };
-    for (index, (meta, tier)) in selected.iter().enumerate() {
-        let rank = i32::try_from(index + 1).unwrap_or(i32::MAX);
-        let id = store::upsert_symbol(
-            pool,
-            exchange,
-            meta,
-            *tier,
-            rank,
-            venue.timezone(),
-            venue.asset_class(),
-        )
-        .await?;
-        ids.insert(meta.symbol.clone(), id);
-        let deep = deep_bases.contains(base_of(&meta.symbol));
-        instruments.push(Instrument {
-            // Deep bases (BTC/gold/…) always follow trades so their 1s charts fill.
-            trades: venue.trade_streams() && (index < trade_limit || deep),
-            id,
-            ticker: format!("{exchange}:{}", meta.symbol),
-            symbol: meta.symbol.clone(),
-            native: meta.native.clone(),
-            venue,
-            // Deep bases (BTC/AAVE/XLM/gold) always get ≥1 month of 1m, spot and perp.
-            minute_days: if *tier == Tier::Top || deep {
-                days_top
-            } else {
-                days_standard
-            },
-        });
-    }
-    let tracked: Vec<i32> = ids.values().copied().collect();
-    let dropped = store::untrack_others(pool, exchange, venue.asset_class(), &tracked).await?;
-    let snapshot: Vec<_> = tickers
-        .iter()
-        .filter_map(|(sym, s)| ids.get(sym).map(|&id| (id, *s)))
-        .collect();
-    store::upsert_stats(pool, &snapshot).await?;
-    if dropped > 0 {
-        tracing::info!(venue = venue.key(), dropped, "symbols left the universe");
-    }
 
     for (n, chunk) in deal(&instruments, venue.group_size())
         .into_iter()
@@ -260,6 +265,7 @@ async fn start_venue(
             venue,
             pool.clone(),
             redis.clone(),
+            rest.clone(),
             backfiller,
             done,
         );
@@ -269,6 +275,26 @@ async fn start_venue(
             tokio::time::sleep(delay).await;
             group.run().await;
         });
+    }
+    if venue.separate_trades() {
+        let traded: Vec<Instrument> = instruments.iter().filter(|i| i.trades).cloned().collect();
+        for (n, chunk) in deal(&traded, venue.trade_group_size())
+            .into_iter()
+            .enumerate()
+        {
+            let feed = TradeFeed::new(
+                format!("{}-trades-{n}", venue.key().to_lowercase()),
+                venue,
+                pool.clone(),
+                redis.clone(),
+                &chunk,
+            );
+            let delay = Duration::from_millis(150 + 300 * u64::try_from(n).unwrap_or(0));
+            tasks.spawn(async move {
+                tokio::time::sleep(delay).await;
+                feed.run().await;
+            });
+        }
     }
     if venue == Venue::Binance {
         let ws_base = env("BINANCE_WS_URL", "wss://data-stream.binance.vision");
@@ -294,6 +320,135 @@ async fn start_venue(
     Ok(instruments.len())
 }
 
+/// Every symbol by default: 1s bars exist only where trades are followed.
+/// `INGEST_TRADE_STREAMS_<VENUE>` caps it to the N most traded.
+fn trade_stream_limit(venue: Venue) -> usize {
+    if !venue.trade_streams() {
+        return 0;
+    }
+    std::env::var(format!("INGEST_TRADE_STREAMS_{}", venue.key()))
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .unwrap_or(usize::MAX)
+}
+
+async fn load_rest_universe(
+    venue: Venue,
+    rest: &Rest,
+) -> Result<(
+    Vec<(String, universe::Stats)>,
+    Vec<(ingest::binance::SymbolMeta, universe::Tier)>,
+)> {
+    let tickers = venue.tickers(rest).await.context("tickers")?;
+    let selected = select_universe(venue, rest, &tickers).await?;
+    Ok((tickers, selected))
+}
+
+fn follows_trades(
+    venue: Venue,
+    index: usize,
+    trade_limit: usize,
+    symbol: &str,
+    deep_bases: &std::collections::HashSet<String>,
+) -> bool {
+    venue.trade_streams() && (index < trade_limit || deep_bases.contains(base_of(symbol)))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn register_rest(
+    venue: Venue,
+    pool: &sqlx::PgPool,
+    selected: &[(ingest::binance::SymbolMeta, universe::Tier)],
+    tickers: &[(String, universe::Stats)],
+    trade_limit: usize,
+    days_top: i64,
+    days_standard: i64,
+    deep_bases: &std::collections::HashSet<String>,
+) -> Result<(Vec<Instrument>, HashMap<String, i32>)> {
+    let mut instruments = Vec::with_capacity(selected.len());
+    let mut ids = HashMap::new();
+    for (index, (meta, tier)) in selected.iter().enumerate() {
+        let rank = i32::try_from(index + 1).unwrap_or(i32::MAX);
+        let (exchange, timezone, asset_class) = listing(venue, meta);
+        let id =
+            store::upsert_symbol(pool, exchange, meta, *tier, rank, timezone, asset_class).await?;
+        ids.insert(meta.symbol.clone(), id);
+        let deep = deep_bases.contains(base_of(&meta.symbol));
+        instruments.push(Instrument {
+            // Deep bases (BTC/gold/…) always follow trades so their 1s charts fill.
+            trades: follows_trades(venue, index, trade_limit, &meta.symbol, deep_bases),
+            contract: meta.contract,
+            id,
+            ticker: format!("{exchange}:{}", meta.symbol),
+            symbol: meta.symbol.clone(),
+            native: meta.native.clone(),
+            venue,
+            // Deep bases (BTC/AAVE/XLM/gold) always get ≥1 month of 1m, spot and perp.
+            // Yahoo only keeps about a week of 1-minute bars.
+            minute_days: minute_days(venue, *tier, deep, days_top, days_standard),
+        });
+    }
+    let tracked: Vec<i32> = ids.values().copied().collect();
+    let dropped = if venue == Venue::Yahoo {
+        store::untrack_exchanges(pool, ingest::providers::LISTED_EXCHANGES, &tracked).await?
+    } else {
+        store::untrack_others(pool, venue.exchange(), venue.asset_class(), &tracked).await?
+    };
+    let snapshot: Vec<_> = tickers
+        .iter()
+        .filter_map(|(sym, s)| ids.get(sym).map(|&id| (id, *s)))
+        .collect();
+    store::upsert_stats(pool, &snapshot).await?;
+    if dropped > 0 {
+        tracing::info!(venue = venue.key(), dropped, "symbols left the universe");
+    }
+    Ok((instruments, ids))
+}
+
+/// REST geo-blocks (Bybit 403, Binance futures 451) must not keep the venue down: the
+/// public WebSocket is often still reachable, and 1s bars only exist while those
+/// trade streams run.
+async fn register_cached(
+    venue: Venue,
+    pool: &sqlx::PgPool,
+    rest_err: anyhow::Error,
+    trade_limit: usize,
+    days_top: i64,
+    days_standard: i64,
+    deep_bases: &std::collections::HashSet<String>,
+) -> Result<(Vec<Instrument>, HashMap<String, i32>)> {
+    let cached = store::load_tracked(pool, venue).await?;
+    if cached.is_empty() {
+        return Err(rest_err);
+    }
+    tracing::warn!(
+        venue = venue.key(),
+        error = format!("{rest_err:#}"),
+        tracked = cached.len(),
+        "REST universe unavailable; streaming last tracked symbols"
+    );
+    let mut instruments = Vec::with_capacity(cached.len());
+    let mut ids = HashMap::new();
+    for (index, row) in cached.iter().enumerate() {
+        let symbol = row.symbol().to_owned();
+        ids.insert(symbol.clone(), row.id);
+        let deep = deep_bases.contains(base_of(&symbol));
+        instruments.push(Instrument {
+            // OKX swap trades are in contracts, whose size only the REST universe knows.
+            trades: venue != Venue::OkxPerp
+                && follows_trades(venue, index, trade_limit, &symbol, deep_bases),
+            contract: 1.0,
+            id: row.id,
+            ticker: row.ticker.clone(),
+            native: venue.stream_native(&symbol, &row.base, &row.quote),
+            symbol,
+            venue,
+            minute_days: minute_days(venue, row.tier, deep, days_top, days_standard),
+        });
+    }
+    Ok((instruments, ids))
+}
+
 /// Splits volume-ranked instruments into groups of at most `size`, dealt round-robin so every
 /// connection carries some liquid symbols: a group of only dead pairs can go quiet past the
 /// idle timeout on venues that never answer client pings (`LBank` spot).
@@ -316,6 +471,8 @@ mod tests {
         assert_eq!(base_of("GOLDUSDT.P"), "GOLD");
         assert_eq!(base_of("AAVEUSDT.P"), "AAVE");
         assert_eq!(base_of("UGOLDUSDT"), "UGOLD");
+        assert_eq!(base_of("BTCUSD"), "BTC");
+        assert_eq!(base_of("ETHUSD.P"), "ETH");
     }
 
     #[test]
@@ -323,6 +480,7 @@ mod tests {
         let insts: Vec<Instrument> = (0..7)
             .map(|i| Instrument {
                 trades: false,
+                contract: 1.0,
                 id: i,
                 ticker: format!("X:S{i}"),
                 symbol: format!("S{i}"),

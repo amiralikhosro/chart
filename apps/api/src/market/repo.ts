@@ -10,9 +10,12 @@ import {
   type Quote,
   type ScreenerQuery,
   type ScreenerResponse,
+  type ScreenerRow,
   type SymbolInfo,
   type SymbolOverview,
 } from '@repo/types';
+
+type SymbolMarket = NonNullable<ScreenerQuery['market']>;
 import { continuousPage, densifyStep } from './continuous';
 import { createDepthSource } from './depth';
 import { PERIOD_SQL, screenerSql } from './screener';
@@ -20,8 +23,13 @@ import { secondsPage } from './seconds';
 import { barsSql } from './sql';
 
 export interface MarketRepo {
-  /** Tracked symbols first, then by ticker; `exchange` narrows to one venue. */
-  searchSymbols(q: string, limit: number, exchange?: string): Promise<SymbolInfo[]>;
+  /** Tracked symbols first, then by ticker; `exchange` and `market` narrow the list. */
+  searchSymbols(
+    q: string,
+    limit: number,
+    exchange?: string,
+    market?: SymbolMarket,
+  ): Promise<SymbolInfo[]>;
   bars(query: BarsQuery, nowSeconds: number): Promise<BarsResponse | null>;
   quotes(tickers: string[]): Promise<Quote[]>;
   screener(query: ScreenerQuery): Promise<ScreenerResponse>;
@@ -59,22 +67,78 @@ type BarRow = Record<keyof Bar, string | number>;
 
 export function createMarketRepo(sql: Sql, depthSource = createDepthSource()): MarketRepo {
   return {
-    async searchSymbols(q, limit, exchange) {
+    async searchSymbols(q, limit, exchange, market) {
       const pattern = `%${q.replace(/[%_\\]/g, '\\$&')}%`;
+      const ex = exchange ?? null;
+      const mkt = market ?? null;
+      // An empty query on every market would otherwise be the crypto volume leaders.
+      // Take a slice of each market so stocks, gold and oil are in the opening list.
+      if (!q && !market) {
+        const per = Math.max(1, Math.ceil(limit / 6));
+        const rows = await sql<SymbolRow[]>`
+          WITH ranked AS (
+            SELECT id, ticker, name, exchange, asset_class, timezone, price_precision,
+              CASE
+                WHEN asset_class IN ('stock', 'etf') THEN 0
+                WHEN asset_class = 'commodity' THEN 1
+                WHEN asset_class = 'index' THEN 2
+                WHEN asset_class = 'forex' THEN 3
+                WHEN asset_class = 'crypto' THEN 4
+                ELSE 5
+              END AS bucket,
+              row_number() OVER (
+                PARTITION BY CASE
+                  WHEN asset_class IN ('stock', 'etf') THEN 0
+                  WHEN asset_class = 'commodity' THEN 1
+                  WHEN asset_class = 'index' THEN 2
+                  WHEN asset_class = 'forex' THEN 3
+                  WHEN asset_class = 'crypto' THEN 4
+                  ELSE 5
+                END
+                ORDER BY (tier IS NOT NULL) DESC,
+                  CASE
+                    WHEN asset_class IN ('stock', 'etf')
+                      AND exchange IN ('NASDAQ', 'NYSE', 'AMEX', 'ARCA', 'BATS') THEN 0
+                    ELSE 1
+                  END,
+                  volume_rank NULLS LAST, ticker
+              ) AS rn
+            FROM market.symbols
+            WHERE (${ex}::text IS NULL OR exchange = ${ex})
+          )
+          SELECT id, ticker, name, exchange, asset_class, timezone, price_precision
+          FROM ranked
+          WHERE rn <= ${per}
+          ORDER BY rn, bucket, ticker
+          LIMIT ${limit}`;
+        return rows.map(toInfo);
+      }
       const rows = await sql<SymbolRow[]>`
         SELECT id, ticker, name, exchange, asset_class, timezone, price_precision
         FROM market.symbols
-        WHERE (ticker ILIKE ${pattern} OR name ILIKE ${pattern})
-          AND (${exchange ?? null}::text IS NULL OR exchange = ${exchange ?? null})
-        ORDER BY (split_part(ticker, ':', 2) ILIKE ${`${q}%`}) DESC,
+        WHERE (ticker ILIKE ${pattern} OR name ILIKE ${pattern} OR base ILIKE ${pattern})
+          AND (${ex}::text IS NULL OR exchange = ${ex})
+          AND (
+            ${mkt}::text IS NULL
+            OR (${mkt} = 'perp' AND asset_class = 'futures')
+            OR (${mkt} = 'spot' AND asset_class = 'crypto')
+            OR (${mkt} = 'stock' AND asset_class IN ('stock', 'etf'))
+            OR (${mkt} = 'forex' AND asset_class = 'forex')
+            OR (${mkt} = 'index' AND asset_class = 'index')
+            OR (${mkt} = 'commodity' AND asset_class = 'commodity')
+          )
+        ORDER BY (upper(split_part(ticker, ':', 2)) = upper(${q})) DESC,
+                 (split_part(ticker, ':', 2) ILIKE ${`${q}%`}) DESC,
+                 (upper(split_part(ticker, ':', 2)) = upper(${q}) AND exchange = 'DUKASCOPY') DESC,
+                 (asset_class IN ('stock', 'etf', 'forex', 'index', 'commodity')) DESC,
                  (tier IS NOT NULL) DESC, volume_rank NULLS LAST, ticker
         LIMIT ${limit}`;
       return rows.map(toInfo);
     },
 
     async bars({ ticker, interval, to, limit }, nowSeconds) {
-      const [sym] = await sql<{ id: number }[]>`
-        SELECT id FROM market.symbols WHERE ticker = ${ticker}`;
+      const [sym] = await sql<{ id: number; asset_class: string }[]>`
+        SELECT id, asset_class FROM market.symbols WHERE ticker = ${ticker}`;
       if (!sym) return null;
       const q = barsSql(interval);
       // q.table is one of two constants from barsSql, never user input.
@@ -92,9 +156,18 @@ export function createMarketRepo(sql: Sql, depthSource = createDepthSource()): M
         const page = await secondsPage(sql, sym.id, first, upper, limit);
         return { ticker, interval, ...page };
       }
-      // Fixed-step intervals (1m…12h, 1D): fill quiet slots so downtime / illiquid holes
-      // don't chart as false gaps vs continuous exchange candles. 3D/1W/months stay raw.
-      const step = densifyStep(interval, intervalSeconds(interval) ?? q.stepSeconds);
+      // Fixed-step crypto intervals (1m…12h, 1D): fill quiet slots so downtime / illiquid
+      // holes don't chart as false gaps. Session markets (stocks, ETFs, forex, indices,
+      // commodity futures) are closed overnight and on weekends, so their missing slots stay empty.
+      const session =
+        sym.asset_class === 'stock' ||
+        sym.asset_class === 'etf' ||
+        sym.asset_class === 'forex' ||
+        sym.asset_class === 'index' ||
+        sym.asset_class === 'commodity';
+      const step = session
+        ? null
+        : densifyStep(interval, intervalSeconds(interval) ?? q.stepSeconds);
       if (step != null) {
         const page = await continuousPage(sql, sym.id, interval, first, upper, limit, step);
         return { ticker, interval, ...page };
@@ -150,6 +223,8 @@ export function createMarketRepo(sql: Sql, depthSource = createDepthSource()): M
           exchange: String(r.exchange),
           name: String(r.name),
           base: String(r.base),
+          quote: String(r.quote),
+          assetClass: String(r.asset_class) as ScreenerRow['assetClass'],
           pricePrecision: Number(r.price_precision),
           rank: num(r.volume_rank),
           market: r.perp ? 'perp' : 'spot',

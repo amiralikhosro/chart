@@ -95,13 +95,13 @@ pub fn parse_exchange_info(body: &str) -> anyhow::Result<Vec<SymbolMeta>> {
                 .find(|f| f["filterType"] == "PRICE_FILTER")
                 .and_then(|f| f["tickSize"].as_str())
                 .unwrap_or("0.01");
-            SymbolMeta {
-                precision: precision_from_tick(tick),
-                native: s.symbol.clone(),
-                symbol: s.symbol,
-                base: s.base_asset,
-                quote: s.quote_asset,
-            }
+            SymbolMeta::crypto(
+                s.symbol.clone(),
+                s.symbol,
+                s.base_asset,
+                s.quote_asset,
+                precision_from_tick(tick),
+            )
         })
         .collect())
 }
@@ -235,13 +235,7 @@ mod tests {
 
     #[test]
     fn ranks_by_quote_volume_and_tiers() {
-        let meta = |s: &str| SymbolMeta {
-            symbol: s.into(),
-            native: s.into(),
-            base: s.into(),
-            quote: QUOTE.into(),
-            precision: 2,
-        };
+        let meta = |s: &str| SymbolMeta::crypto(s.into(), s.into(), s.into(), QUOTE.into(), 2);
         let stats = |q: f64| Stats {
             price: 1.0,
             open: 1.0,

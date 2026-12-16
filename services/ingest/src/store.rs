@@ -5,7 +5,9 @@ use sqlx::PgPool;
 
 use crate::aggregate::{Derived, Seed};
 use crate::binance::{Bar, SymbolMeta};
+use crate::providers::LISTED_EXCHANGES;
 use crate::universe::{Stats, Tier};
+use crate::venue::Venue;
 
 #[derive(Debug, Clone, Copy)]
 pub enum Table {
@@ -69,7 +71,9 @@ pub async fn upsert_symbol(
     .bind(exchange)
     .bind(&meta.base)
     .bind(&meta.quote)
-    .bind(if asset_class == "futures" {
+    .bind(if !meta.name.is_empty() {
+        meta.name.clone()
+    } else if asset_class == "futures" {
         format!("{} / {} perpetual", meta.base, meta.quote)
     } else {
         format!("{} / {}", meta.base, meta.quote)
@@ -82,6 +86,103 @@ pub async fn upsert_symbol(
     .fetch_one(pool)
     .await?;
     Ok(id)
+}
+
+/// Last successfully tracked symbol, used when a venue's REST universe is unreachable
+/// (geo-block, timeout) so live streams — including 1s trade bars — can still start.
+#[derive(Debug, Clone)]
+pub struct CachedSymbol {
+    pub id: i32,
+    pub ticker: String,
+    pub base: String,
+    pub quote: String,
+    pub tier: Tier,
+}
+
+impl CachedSymbol {
+    /// Our symbol (`BTCUSDT`, `BTCUSDT.P`, `AAPL`) from the stored ticker.
+    #[must_use]
+    pub fn symbol(&self) -> &str {
+        self.ticker
+            .split_once(':')
+            .map_or(self.ticker.as_str(), |(_, s)| s)
+    }
+}
+
+/// Tracked symbols of a venue, volume-ranked. Listed markets span several exchanges.
+pub async fn load_tracked(pool: &PgPool, venue: Venue) -> Result<Vec<CachedSymbol>> {
+    let rows = if venue == Venue::Yahoo {
+        sqlx::query_as::<_, CachedRow>(
+            "SELECT id, ticker, base, quote, tier
+             FROM market.symbols
+             WHERE exchange = ANY($1) AND tier IS NOT NULL
+             ORDER BY volume_rank NULLS LAST, ticker",
+        )
+        .bind(
+            LISTED_EXCHANGES
+                .iter()
+                .map(|e| (*e).to_owned())
+                .collect::<Vec<_>>(),
+        )
+        .fetch_all(pool)
+        .await?
+    } else {
+        sqlx::query_as::<_, CachedRow>(
+            "SELECT id, ticker, base, quote, tier
+             FROM market.symbols
+             WHERE exchange = $1 AND asset_class = $2 AND tier IS NOT NULL
+             ORDER BY volume_rank NULLS LAST, ticker",
+        )
+        .bind(venue.exchange())
+        .bind(venue.asset_class())
+        .fetch_all(pool)
+        .await?
+    };
+    Ok(rows
+        .into_iter()
+        .filter_map(CachedRow::into_cached)
+        .collect())
+}
+
+#[derive(sqlx::FromRow)]
+struct CachedRow {
+    id: i32,
+    ticker: String,
+    base: String,
+    quote: String,
+    tier: Option<String>,
+}
+
+impl CachedRow {
+    fn into_cached(self) -> Option<CachedSymbol> {
+        let tier = match self.tier.as_deref() {
+            Some("top") => Tier::Top,
+            Some("standard") => Tier::Standard,
+            _ => return None,
+        };
+        Some(CachedSymbol {
+            id: self.id,
+            ticker: self.ticker,
+            base: self.base,
+            quote: self.quote,
+            tier,
+        })
+    }
+}
+
+/// Listed-market symbols (stocks, ETFs, forex, indices, commodities) live on several exchanges.
+/// Anything on those exchanges that this pass did not select leaves the universe.
+pub async fn untrack_exchanges(pool: &PgPool, exchanges: &[&str], tracked: &[i32]) -> Result<u64> {
+    let owned: Vec<String> = exchanges.iter().map(|e| (*e).to_owned()).collect();
+    let r = sqlx::query(
+        "UPDATE market.symbols SET tier = NULL, volume_rank = NULL
+         WHERE exchange = ANY($1) AND tier IS NOT NULL AND id <> ALL($2)",
+    )
+    .bind(&owned)
+    .bind(tracked)
+    .execute(pool)
+    .await?;
+    Ok(r.rows_affected())
 }
 
 /// Symbols of `exchange` not in `tracked` stop being tracked (and leave the screener).
@@ -190,6 +291,8 @@ pub async fn upsert_bars_multi(pool: &PgPool, table: Table, rows: &[(i32, Bar)])
 
 /// Seeds for derived buckets: aggregates the stored source bars in `[start, boundary)`
 /// for each `(symbol, interval, boundary)`. One query per source table.
+/// LATERAL keeps this one index range scan per key: as a plain join + GROUP BY the planner
+/// hash-joins whole chunks and spills gigabytes of temp files to disk.
 pub async fn seeds(
     pool: &PgPool,
     table: Table,
@@ -200,11 +303,15 @@ pub async fn seeds(
     }
     let t = table.name();
     let sql = format!(
-        "SELECT u.k::int, first(b.open, b.ts), max(b.high), min(b.low), last(b.close, b.ts), sum(b.volume)
+        "SELECT u.k::int, a.*
          FROM UNNEST($1::int[], $2::bigint[], $3::bigint[]) WITH ORDINALITY AS u(id, s, e, k)
-         JOIN {t} b ON b.symbol_id = u.id
-           AND b.ts >= to_timestamp(u.s::double precision) AND b.ts < to_timestamp(u.e::double precision)
-         GROUP BY u.k"
+         CROSS JOIN LATERAL (
+           SELECT first(b.open, b.ts), max(b.high), min(b.low), last(b.close, b.ts), sum(b.volume)
+           FROM {t} b
+           WHERE b.symbol_id = u.id
+             AND b.ts >= to_timestamp(u.s::double precision) AND b.ts < to_timestamp(u.e::double precision)
+           HAVING count(*) > 0
+         ) a"
     );
     let starts: Vec<i64> = keys
         .iter()

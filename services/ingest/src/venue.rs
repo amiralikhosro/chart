@@ -20,6 +20,7 @@ use serde_json::Value;
 
 use crate::aggregate::days_from_civil;
 use crate::binance::{self, Bar, Rest, SymbolMeta, precision_from_tick};
+use crate::providers;
 use crate::store::Table;
 use crate::universe::{self, QUOTE, Stats};
 
@@ -37,6 +38,17 @@ pub enum Venue {
     OkxPerp,
     /// `LBank` USDT perpetuals (crypto, gold, silver, stocks), via its V3 API.
     LbankPerp,
+    /// Coinbase Exchange spot, USD quotes (`COINBASE:BTCUSD`). Live bars are polled:
+    /// the public feed has trades, not klines.
+    Coinbase,
+    /// Kraken spot, USD quotes (`KRAKEN:BTCUSD`). OHLC history is the latest ~720 bars.
+    Kraken,
+    /// Listed stocks, ETFs, forex, indices and commodity futures. Each symbol keeps
+    /// its own exchange (`NASDAQ:AAPL`, `FOREX:EURUSD`, `COMEX:XAUUSD`, `NYMEX:OIL`).
+    Yahoo,
+    /// Dukascopy spot bid candles (`DUKASCOPY:XAUUSD`). Public `.bi5` files, no API key.
+    /// Live bars are polled: the archive publishes ticks, not a kline socket.
+    Dukascopy,
 }
 
 /// A parsed stream message.
@@ -68,7 +80,7 @@ pub struct Trade {
     pub time_ms: i64,
 }
 
-pub const ALL: [Venue; 8] = [
+pub const ALL: [Venue; 12] = [
     Venue::Binance,
     Venue::Lbank,
     Venue::Bybit,
@@ -77,6 +89,10 @@ pub const ALL: [Venue; 8] = [
     Venue::BybitPerp,
     Venue::OkxPerp,
     Venue::LbankPerp,
+    Venue::Coinbase,
+    Venue::Kraken,
+    Venue::Yahoo,
+    Venue::Dukascopy,
 ];
 
 /// One perpetual's funding: rate per interval (0.0001 = 0.01%) and the next funding time.
@@ -86,7 +102,7 @@ pub struct Funding {
     pub next_ms: Option<i64>,
 }
 
-fn num(v: &Value) -> Option<f64> {
+pub(crate) fn num(v: &Value) -> Option<f64> {
     match v {
         Value::Number(n) => n.as_f64(),
         Value::String(s) => s.parse().ok(),
@@ -94,7 +110,7 @@ fn num(v: &Value) -> Option<f64> {
     }
 }
 
-fn int(v: &Value) -> Option<i64> {
+pub(crate) fn int(v: &Value) -> Option<i64> {
     match v {
         Value::Number(n) => n.as_i64(),
         Value::String(s) => s.parse().ok(),
@@ -103,8 +119,19 @@ fn int(v: &Value) -> Option<i64> {
 }
 
 /// `2026-11-29T21:26:00.000` in UTC+8 → UNIX seconds.
-#[allow(clippy::many_single_char_names)]
 fn utc8(s: &str) -> Option<i64> {
+    Some(utc8_ms(s)?.div_euclid(1000))
+}
+
+/// `2026-11-29T21:26:00.123` in UTC+8 → UNIX milliseconds.
+pub(crate) fn utc8_ms(s: &str) -> Option<i64> {
+    Some(utc_ms(s)? - 8 * 3_600_000)
+}
+
+/// `2026-11-29T21:26:00.123456Z` (UTC, any number of decimals) → UNIX milliseconds.
+#[allow(clippy::many_single_char_names)]
+pub(crate) fn utc_ms(s: &str) -> Option<i64> {
+    let s = s.trim_end_matches('Z');
     let (date, time) = s.split_once('T')?;
     let mut d = date.split('-').map(|x| x.parse::<i64>().ok());
     let (y, m, day) = (d.next()??, d.next()??, d.next()??);
@@ -113,12 +140,13 @@ fn utc8(s: &str) -> Option<i64> {
         t.next()?.parse::<i64>().ok()?,
         t.next()?.parse::<i64>().ok()?,
     );
-    let ss = t
+    let (ss, frac) = t
         .next()
-        .and_then(|x| x.split('.').next()?.parse::<i64>().ok())
-        .unwrap_or(0);
+        .map_or(("0", ""), |x| x.split_once('.').unwrap_or((x, "")));
+    let ss = ss.parse::<i64>().ok()?;
+    let ms = format!("{frac:0<3}").get(..3)?.parse::<i64>().ok()?;
     let days = days_from_civil(y, u32::try_from(m).ok()?, u32::try_from(day).ok()?);
-    Some(days * 86_400 + hh * 3600 + mm * 60 + ss - 8 * 3600)
+    Some((days * 86_400 + hh * 3600 + mm * 60 + ss) * 1000 + ms)
 }
 
 fn now_ms() -> i64 {
@@ -129,13 +157,13 @@ fn now_ms() -> i64 {
 
 fn meta(base: &str, native: String, precision: u8, suffix: &str) -> SymbolMeta {
     let base = base.to_uppercase();
-    SymbolMeta {
-        symbol: format!("{base}{QUOTE}{suffix}"),
+    SymbolMeta::crypto(
+        format!("{base}{QUOTE}{suffix}"),
         native,
         base,
-        quote: QUOTE.into(),
+        QUOTE.into(),
         precision,
-    }
+    )
 }
 
 impl Venue {
@@ -149,8 +177,35 @@ impl Venue {
             "bybit-perp" | "bybit_perp" => Self::BybitPerp,
             "okx-perp" | "okx_perp" => Self::OkxPerp,
             "lbank-perp" | "lbank_perp" => Self::LbankPerp,
+            "coinbase" => Self::Coinbase,
+            "kraken" => Self::Kraken,
+            "yahoo" | "listed" => Self::Yahoo,
+            "dukascopy" => Self::Dukascopy,
             _ => return None,
         })
+    }
+
+    /// Venue spelling of a stored symbol, used when REST is down and streams restart
+    /// from `market.symbols` (which keeps our ticker, not the venue's native id).
+    #[must_use]
+    pub fn stream_native(self, symbol: &str, base: &str, quote: &str) -> String {
+        let stripped = symbol.strip_suffix(self.suffix()).unwrap_or(symbol);
+        match self {
+            Self::Lbank => format!(
+                "{}_{}",
+                base.to_ascii_lowercase(),
+                quote.to_ascii_lowercase()
+            ),
+            Self::Okx | Self::Coinbase | Self::Kraken => format!("{base}-{quote}"),
+            Self::OkxPerp => format!("{base}-{quote}-SWAP"),
+            Self::Yahoo
+            | Self::Dukascopy
+            | Self::Binance
+            | Self::BinancePerp
+            | Self::Bybit
+            | Self::BybitPerp
+            | Self::LbankPerp => stripped.to_owned(),
+        }
     }
 
     /// Exchange prefix of tickers (`LBANK:BTCUSDT`); perps share their exchange's.
@@ -160,6 +215,10 @@ impl Venue {
             Self::Lbank | Self::LbankPerp => "LBANK",
             Self::Bybit | Self::BybitPerp => "BYBIT",
             Self::Okx | Self::OkxPerp => "OKX",
+            Self::Coinbase => "COINBASE",
+            Self::Kraken => "KRAKEN",
+            Self::Yahoo => "YAHOO",
+            Self::Dukascopy => "DUKASCOPY",
         }
     }
 
@@ -199,7 +258,29 @@ impl Venue {
 
     /// `market.symbols.asset_class` of the venue's symbols.
     pub fn asset_class(self) -> &'static str {
-        if self.is_perp() { "futures" } else { "crypto" }
+        if self.is_perp() {
+            "futures"
+        } else if self == Self::Yahoo {
+            // Per-symbol class is on `SymbolMeta`; this is only the venue fallback.
+            "stock"
+        } else if self == Self::Dukascopy {
+            "commodity"
+        } else {
+            "crypto"
+        }
+    }
+
+    /// Live 1m/1D bars come from REST polls, not a kline WebSocket.
+    pub fn polls_rest(self) -> bool {
+        matches!(
+            self,
+            Self::Coinbase | Self::Kraken | Self::Yahoo | Self::Dukascopy
+        )
+    }
+
+    /// How often a REST-polled venue refreshes live bars.
+    pub fn poll_every(self) -> std::time::Duration {
+        std::time::Duration::from_secs(if self == Self::Dukascopy { 30 } else { 2 })
     }
 
     /// Bybit's `category` parameter.
@@ -225,10 +306,19 @@ impl Venue {
             Self::LbankPerp => env("LBANK_V3_REST_URL", "https://openapi.lbank.com"),
             Self::Bybit | Self::BybitPerp => env("BYBIT_REST_URL", "https://api.bybit.com"),
             Self::Okx | Self::OkxPerp => env("OKX_REST_URL", "https://www.okx.com"),
+            Self::Coinbase => env("COINBASE_REST_URL", "https://api.exchange.coinbase.com"),
+            Self::Kraken => env("KRAKEN_REST_URL", "https://api.kraken.com"),
+            Self::Yahoo => env("YAHOO_REST_URL", "https://query1.finance.yahoo.com"),
+            // The public datafeed answers over HTTP. HTTPS to this host times out on
+            // some networks, including the one this stack runs on.
+            Self::Dukascopy => env(
+                "DUKASCOPY_REST_URL",
+                "http://datafeed.dukascopy.com/datafeed",
+            ),
         }
     }
 
-    fn ws_base(self) -> String {
+    pub(crate) fn ws_base(self) -> String {
         let env = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.to_owned());
         match self {
             Self::Binance => env("BINANCE_WS_URL", "wss://data-stream.binance.vision"),
@@ -246,6 +336,8 @@ impl Venue {
                 "wss://stream.bybit.com/v5/public/linear",
             ),
             Self::Okx | Self::OkxPerp => env("OKX_WS_URL", "wss://ws.okx.com/ws/v5/business"),
+            // Polled over REST; `run` never opens these.
+            Self::Coinbase | Self::Kraken | Self::Yahoo | Self::Dukascopy => String::new(),
         }
     }
 
@@ -257,7 +349,10 @@ impl Venue {
             Self::LbankPerp => 120, // V3: 10 requests / s per IP
             Self::Bybit => 60,      // 600 requests / 5 s per IP, kept well below
             // History candles: 20 requests / 2 s per IP, shared by OKX spot and swaps.
-            Self::Okx => 250,
+            Self::Okx | Self::Yahoo => 250,
+            Self::Dukascopy => 800,
+            Self::Coinbase => 150,
+            Self::Kraken => 400,
             _ => 0, // Binance: paced by its request-weight header
         })
     }
@@ -267,7 +362,8 @@ impl Venue {
     pub fn default_sizes(self) -> (usize, usize) {
         match self {
             Self::Binance => (300, 50),
-            Self::Lbank | Self::LbankPerp => (usize::MAX, 20),
+            Self::Lbank | Self::LbankPerp | Self::Yahoo | Self::Dukascopy => (usize::MAX, 20),
+            Self::Coinbase | Self::Kraken => (150, 30),
             _ => (100, 20),
         }
     }
@@ -276,6 +372,7 @@ impl Venue {
     pub fn group_size(self) -> usize {
         match self.spot() {
             Self::Lbank | Self::Bybit | Self::LbankPerp => 50,
+            Self::Coinbase | Self::Kraken | Self::Yahoo | Self::Dukascopy => 20,
             _ => 100,
         }
     }
@@ -365,6 +462,10 @@ impl Venue {
                     ))
                     .await?,
             )?)?,
+            Self::Coinbase => providers::coinbase_universe(&rest.get("/products").await?)?,
+            Self::Kraken => providers::kraken_universe(&rest.get("/0/public/AssetPairs").await?)?,
+            Self::Yahoo => providers::listed_universe(),
+            Self::Dukascopy => crate::dukascopy::universe(),
         })
     }
 
@@ -381,6 +482,16 @@ impl Venue {
                 let rows = lbank_v3_list(&rest.post_json(LBANK_TICKERS, LBANK_LINEAR).await?)?;
                 return Ok(rows.iter().filter_map(|r| self.ticker_row(r)).collect());
             }
+            Self::Coinbase => {
+                return providers::coinbase_stats(&rest.get("/products/stats").await?);
+            }
+            Self::Kraken => {
+                let pairs = rest.get("/0/public/AssetPairs").await?;
+                let tickers = rest.get("/0/public/Ticker").await?;
+                return providers::kraken_tickers(&pairs, &tickers);
+            }
+            Self::Yahoo => return yahoo_tickers(rest).await,
+            Self::Dukascopy => return crate::dukascopy::tickers(rest).await,
             _ => {}
         }
         let (path, list) = match self {
@@ -467,7 +578,12 @@ impl Venue {
                     quote_volume: num(&r["u"])?,
                 },
             )),
-            Self::Binance | Self::BinancePerp => None,
+            Self::Binance
+            | Self::BinancePerp
+            | Self::Coinbase
+            | Self::Kraken
+            | Self::Yahoo
+            | Self::Dukascopy => None,
         }
     }
 
@@ -603,19 +719,20 @@ impl Venue {
                 bars.reverse();
                 Ok((bars, (end < now_ms()).then_some(end)))
             }
+            Self::Coinbase => coinbase_klines(rest, native, minute, start_ms, step).await,
+            Self::Kraken => kraken_klines(rest, native, minute, start_ms).await,
+            Self::Yahoo => yahoo_klines(rest, native, minute, start_ms).await,
+            Self::Dukascopy => crate::dukascopy::klines(rest, native, minute, start_ms).await,
         }
     }
 
     // ------------------------------------------------------------------ WebSocket
 
-    /// Venues whose trade streams we follow for the most liquid symbols. Binance futures
-    /// klines already push every 250 ms; OKX trades live on another endpoint than its
-    /// candles (a second connection) and its candles push about every second.
+    /// Venues with a public trade stream, which is what 1s bars are built from: every crypto
+    /// venue. Listed markets and Dukascopy publish no live trades. Some venues need a
+    /// connection of their own for it (`separate_trades`).
     pub fn trade_streams(self) -> bool {
-        matches!(
-            self,
-            Self::Binance | Self::Bybit | Self::BybitPerp | Self::LbankPerp
-        )
+        !matches!(self, Self::Yahoo | Self::Dukascopy)
     }
 
     /// URL to connect to (Binance subscribes through the URL itself). `trades`: symbols
@@ -885,7 +1002,12 @@ fn okx_swaps(v: &Value) -> Result<Vec<SymbolMeta>> {
             let inst = i["instId"].as_str()?;
             let base = inst.strip_suffix("-USDT-SWAP")?;
             let tick = i["tickSz"].as_str().unwrap_or("0.01");
-            Some(meta(base, inst.to_owned(), precision_from_tick(tick), ".P"))
+            // Trade sizes are in contracts (0.01 BTC each): without the size, skip the swap.
+            let contract = num(&i["ctVal"])? * num(&i["ctMult"]).unwrap_or(1.0);
+            Some(SymbolMeta {
+                contract,
+                ..meta(base, inst.to_owned(), precision_from_tick(tick), ".P")
+            })
         })
         .filter(|m| universe::eligible_base(&m.base))
         .collect())
@@ -1039,6 +1161,95 @@ fn okx_bar(r: &Value, perp: bool) -> Option<Bar> {
     })
 }
 
+async fn coinbase_klines(
+    rest: &Rest,
+    native: &str,
+    minute: bool,
+    start_ms: i64,
+    step: i64,
+) -> Result<(Vec<Bar>, Option<i64>)> {
+    let gran = if minute { 60 } else { 86_400 };
+    // Coinbase returns at most 300 candles per request.
+    let end = (start_ms + 300 * step).min(now_ms() + step);
+    let path = format!(
+        "/products/{native}/candles?granularity={gran}&start={}&end={}",
+        providers::iso_utc(start_ms / 1000),
+        providers::iso_utc(end / 1000)
+    );
+    let mut bars = providers::coinbase_candles(&rest.get(&path).await?)?;
+    bars.retain(|b| b.time * 1000 >= start_ms);
+    let next = (end < now_ms()).then_some(end);
+    Ok((bars, next))
+}
+
+async fn kraken_klines(
+    rest: &Rest,
+    native: &str,
+    minute: bool,
+    start_ms: i64,
+) -> Result<(Vec<Bar>, Option<i64>)> {
+    let interval = if minute { 1 } else { 1440 };
+    let body = rest
+        .get(&format!("/0/public/OHLC?pair={native}&interval={interval}"))
+        .await?;
+    let mut bars = providers::kraken_ohlc(&body)?;
+    bars.retain(|b| b.time * 1000 >= start_ms);
+    // The endpoint only ever returns the latest ~720 bars, so there is no older page.
+    Ok((bars, None))
+}
+
+async fn yahoo_klines(
+    rest: &Rest,
+    native: &str,
+    minute: bool,
+    start_ms: i64,
+) -> Result<(Vec<Bar>, Option<i64>)> {
+    let now = now_ms();
+    // 1-minute history is only about a week.
+    let start = if minute {
+        start_ms.max(now - 7 * 86_400_000)
+    } else {
+        start_ms
+    };
+    let window = if minute { 86_400_000 } else { 800 * 86_400_000 };
+    let end = (start + window).min(now + 60_000);
+    let interval = if minute { "1m" } else { "1d" };
+    let path = format!(
+        "/v8/finance/chart/{}?interval={interval}&period1={}&period2={}&includePrePost=false",
+        providers::yahoo_symbol(native),
+        start / 1000,
+        end / 1000
+    );
+    let chart = providers::yahoo_chart(&rest.get(&path).await?)?;
+    let mut bars = chart.bars;
+    bars.retain(|b| b.time * 1000 >= start_ms);
+    let next = (end < now).then_some(end.max(start_ms + 1));
+    Ok((bars, next))
+}
+
+async fn yahoo_tickers(rest: &Rest) -> Result<Vec<(String, Stats)>> {
+    let mut out = Vec::new();
+    for row in providers::LISTED {
+        let path = format!(
+            "/v8/finance/chart/{}?interval=1d&range=5d",
+            providers::yahoo_symbol(row.native)
+        );
+        match rest
+            .get(&path)
+            .await
+            .and_then(|body| providers::yahoo_chart(&body))
+        {
+            Ok(chart) => {
+                if let Some(stats) = chart.stats {
+                    out.push((row.symbol.to_owned(), stats));
+                }
+            }
+            Err(e) => tracing::debug!(symbol = row.symbol, error = %e, "yahoo ticker skipped"),
+        }
+    }
+    Ok(out)
+}
+
 fn rows(list: &Value, f: impl Fn(&Value) -> Option<Bar>) -> Result<Vec<Bar>> {
     Ok(list
         .as_array()
@@ -1155,11 +1366,12 @@ mod tests {
         );
 
         let swaps = serde_json::json!({"data": [
-            {"instId":"ETH-USDT-SWAP","state":"live","settleCcy":"USDT","ctType":"linear","tickSz":"0.01"},
+            {"instId":"ETH-USDT-SWAP","state":"live","settleCcy":"USDT","ctType":"linear","tickSz":"0.01","ctVal":"0.1","ctMult":"1"},
             {"instId":"BTC-USD-SWAP","state":"live","settleCcy":"BTC","ctType":"inverse","tickSz":"0.1"}
         ]});
         let metas = okx_swaps(&swaps).unwrap();
         assert_eq!(metas.len(), 1);
+        assert!((metas[0].contract - 0.1).abs() < 1e-12);
         assert_eq!(
             (metas[0].symbol.as_str(), metas[0].base.as_str()),
             ("ETHUSDT.P", "ETH")
@@ -1357,6 +1569,10 @@ mod tests {
         let okx = serde_json::json!({"instId":"SOL-USDT","last":"70","open24h":"60","high24h":"71","low24h":"59","vol24h":"10","volCcy24h":"700"});
         assert_eq!(Venue::Okx.ticker_row(&okx).unwrap().0, "SOLUSDT");
         assert_eq!(Venue::parse(" LBank "), Some(Venue::Lbank));
+        assert_eq!(Venue::parse("dukascopy"), Some(Venue::Dukascopy));
+        assert_eq!(Venue::Dukascopy.exchange(), "DUKASCOPY");
+        assert!(Venue::Dukascopy.polls_rest());
+        assert_eq!(ALL.len(), 12);
     }
 
     #[test]
@@ -1402,6 +1618,45 @@ mod tests {
                 ],
             }
         );
-        assert!(!Venue::Okx.trade_streams() && Venue::Binance.trade_streams());
+        assert!(!Venue::Yahoo.trade_streams() && Venue::Binance.trade_streams());
+        assert!(Venue::Okx.separate_trades() && !Venue::Binance.separate_trades());
+        assert!(Venue::BinancePerp.trade_streams());
+        let perp = Venue::BinancePerp.ws_url(&["BTCUSDT".into()], &["BTCUSDT".into()]);
+        assert!(
+            perp.contains("/market/stream?streams=") && perp.ends_with("btcusdt@aggTrade"),
+            "{perp}"
+        );
+        assert_eq!(
+            Venue::BinancePerp.parse_ws(msg),
+            Venue::Binance.parse_ws(msg)
+        );
+    }
+
+    #[test]
+    fn stream_native_matches_each_venue_spelling() {
+        assert_eq!(
+            Venue::Bybit.stream_native("BTCUSDT", "BTC", "USDT"),
+            "BTCUSDT"
+        );
+        assert_eq!(
+            Venue::BybitPerp.stream_native("BTCUSDT.P", "BTC", "USDT"),
+            "BTCUSDT"
+        );
+        assert_eq!(
+            Venue::Binance.stream_native("ETHUSDT", "ETH", "USDT"),
+            "ETHUSDT"
+        );
+        assert_eq!(
+            Venue::Lbank.stream_native("BTCUSDT", "BTC", "USDT"),
+            "btc_usdt"
+        );
+        assert_eq!(
+            Venue::LbankPerp.stream_native("GOLDUSDT.P", "GOLD", "USDT"),
+            "GOLDUSDT"
+        );
+        assert_eq!(
+            Venue::OkxPerp.stream_native("BTCUSDT.P", "BTC", "USDT"),
+            "BTC-USDT-SWAP"
+        );
     }
 }

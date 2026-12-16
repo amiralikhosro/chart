@@ -18,6 +18,41 @@ const METRICS: { key: Metric; label: string; scale: number }[] = [
 ];
 const COUNTS = [50, 100, 200, 300] as const;
 
+type HeatMarket = 'spot' | 'perp' | 'stock' | 'commodity';
+
+const CRYPTO_EXCHANGES = new Set(['LBANK', 'BINANCE', 'BYBIT', 'OKX', 'COINBASE', 'KRAKEN']);
+const STOCK_EXCHANGES = new Set([
+  'NASDAQ',
+  'NYSE',
+  'AMEX',
+  'ARCA',
+  'BATS',
+  'HKEX',
+  'SIX',
+  'TSE',
+  'XETRA',
+]);
+const COMMODITY_EXCHANGES = new Set(['COMEX', 'NYMEX', 'DUKASCOPY']);
+
+function exchangesFor(market: HeatMarket): Set<string> {
+  if (market === 'stock') return STOCK_EXCHANGES;
+  if (market === 'commodity') return COMMODITY_EXCHANGES;
+  return CRYPTO_EXCHANGES;
+}
+
+function defaultExchange(market: HeatMarket): string {
+  if (market === 'stock') return 'NASDAQ';
+  if (market === 'commodity') return 'COMEX';
+  return 'BINANCE';
+}
+
+const MARKET_COPY: Record<HeatMarket, { title: string; volume: string }> = {
+  spot: { title: 'Crypto heatmap', volume: '24h volume (USDT)' },
+  perp: { title: 'Perpetual heatmap', volume: '24h volume (USDT)' },
+  stock: { title: 'Stocks heatmap', volume: '24h volume' },
+  commodity: { title: 'Commodities heatmap', volume: '24h volume' },
+};
+
 /**
  * Diverging fill: neutral gray at 0, toward up/down hues with |change|. A sqrt ramp makes
  * small moves visible without saturating everything.
@@ -50,13 +85,22 @@ export function Heatmap() {
   const [metric, setMetric] = useState<Metric>('changePct');
   // One exchange at a time: the same coin on several venues would appear several times.
   const [exchange, setExchange] = useState('BINANCE');
-  // Spot or perpetuals: mixing both would show each coin twice.
-  const [market, setMarket] = useState<'spot' | 'perp'>('spot');
+  // One market at a time: spot and perpetuals of the same coin would appear twice.
+  const [market, setMarket] = useState<HeatMarket>('spot');
   const exchanges = useQuery({
     queryKey: ['exchanges'],
     queryFn: ({ signal }) => fetchExchanges(signal),
     staleTime: 300_000,
   });
+  const venueIds = exchangesFor(market);
+  const venues = (exchanges.data ?? [{ id: defaultExchange(market), symbols: 0 }]).filter((x) =>
+    venueIds.has(x.id),
+  );
+  const copy = MARKET_COPY[market];
+
+  useEffect(() => {
+    if (!venueIds.has(exchange)) setExchange(defaultExchange(market));
+  }, [market, exchange, venueIds]);
   const [hover, setHover] = useState<{ row: ScreenerRow; x: number; y: number } | null>(null);
   const [ref, size] = useSize<HTMLDivElement>();
   const { scale, label } = METRICS.find((m) => m.key === metric)!;
@@ -85,9 +129,9 @@ export function Heatmap() {
     <div className="flex min-h-0 flex-1 flex-col gap-3 px-4 py-4">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <div>
-          <h1 className="text-xl font-semibold">Crypto heatmap</h1>
+          <h1 className="text-xl font-semibold">{copy.title}</h1>
           <p className="text-sm text-fg-muted">
-            Tile size: 24h volume (USDT) · color: {label} change
+            Tile size: {copy.volume} · color: {label} change
           </p>
         </div>
         <div role="group" aria-label="Color by" className="flex gap-1">
@@ -122,7 +166,7 @@ export function Heatmap() {
           onChange={(e) => setExchange(e.target.value)}
           className="h-8 rounded-md border border-border bg-bg px-1 text-sm"
         >
-          {(exchanges.data ?? [{ id: 'BINANCE', symbols: 0 }]).map((x) => (
+          {(venues.length ? venues : [{ id: defaultExchange(market), symbols: 0 }]).map((x) => (
             <option key={x.id} value={x.id}>
               {x.id}
             </option>
@@ -131,11 +175,17 @@ export function Heatmap() {
         <select
           aria-label="Market"
           value={market}
-          onChange={(e) => setMarket(e.target.value as 'spot' | 'perp')}
+          onChange={(e) => {
+            const next = e.target.value as HeatMarket;
+            setMarket(next);
+            if (!exchangesFor(next).has(exchange)) setExchange(defaultExchange(next));
+          }}
           className="h-8 rounded-md border border-border bg-bg px-1 text-sm"
         >
           <option value="spot">Spot</option>
           <option value="perp">Perpetuals</option>
+          <option value="stock">Stocks & ETFs</option>
+          <option value="commodity">Commodities</option>
         </select>
         <Legend scale={scale} />
       </div>
@@ -253,7 +303,9 @@ function HoverCard({
       style={{ left, top, width: W }}
     >
       <div className="mb-1.5 flex items-baseline justify-between">
-        <span className="font-mono text-sm font-semibold">{r.base}/USDT</span>
+        <span className="font-mono text-sm font-semibold">
+          {r.assetClass === 'crypto' || r.assetClass === 'futures' ? `${r.base}/${r.quote}` : r.base}
+        </span>
         <span className="tabular-nums">{formatPrice(r.price, r.pricePrecision)}</span>
       </div>
       {line('24h', chg(r.changePct))}

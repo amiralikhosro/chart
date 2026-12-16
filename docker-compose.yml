@@ -27,7 +27,7 @@ x-app-env: &app-env
 x-ingest-env: &ingest-env
   DATABASE_URL: postgres://app:app@postgres:5432/app
   REDIS_URL: redis://redis:6379
-  INGEST_VENUES: ${INGEST_VENUES:-binance,lbank,bybit,okx,binance-perp,bybit-perp,okx-perp,lbank-perp}
+  INGEST_VENUES: ${INGEST_VENUES:-binance,lbank,bybit,okx,binance-perp,bybit-perp,okx-perp,lbank-perp,coinbase,kraken,yahoo,dukascopy}
   INGEST_MAX_SYMBOLS: ${INGEST_MAX_SYMBOLS:-300}
   INGEST_TOP: ${INGEST_TOP:-50}
   BACKFILL_1M_DAYS: ${BACKFILL_1M_DAYS:-30}

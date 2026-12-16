@@ -252,7 +252,7 @@ test('deep link: /?symbol= opens that symbol, then leaves a clean URL; nav reach
   const nav = page.getByRole('navigation', { name: 'Main' });
   await expect(nav.getByRole('link', { name: 'Chart' })).toHaveAttribute('aria-current', 'page');
   await nav.getByRole('link', { name: 'Screener' }).click();
-  await expect(page.getByRole('heading', { name: 'Crypto screener' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Market screener' })).toBeVisible();
   await expect(page.getByText('No pairs match these filters.')).toBeVisible();
 });
 
@@ -657,6 +657,14 @@ test('drawing workflow: context menu, undo/redo, notes, rename and groups, short
   await page.keyboard.press('Control+y');
   await expect.poll(async () => (await stored()).length).toBe(2);
   await page.keyboard.press('Control+z');
+  await expect.poll(async () => (await stored()).length).toBe(1);
+
+  // Time zone and watchlist are <select>s. Focus stays there after a change, and
+  // Ctrl+Z still undoes the drawing (those controls have no text undo of their own).
+  await page.getByRole('combobox', { name: 'Time zone' }).focus();
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => (await stored()).length).toBe(0);
+  await page.keyboard.press('Control+y');
   await expect.poll(async () => (await stored()).length).toBe(1);
 
   // A note on the line (Note tab of its settings).

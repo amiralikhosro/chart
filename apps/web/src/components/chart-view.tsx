@@ -1,6 +1,7 @@
 'use client';
 
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { hasSeconds, NO_SECONDS } from '@/lib/intervals';
 import { barCloseTime, intervalKind } from '@/lib/time-zone';
 import { drawingHistory } from '@/lib/drawing-history';
 import { toolDefaultsOf } from '@/lib/drawing-presets';
@@ -75,7 +76,6 @@ function themeFromCss(el: HTMLElement): { theme: ChartTheme; palette: Palette } 
     },
   };
 }
-
 
 // Prop-less overlays read the store themselves: memoized so the per-frame legend/crosshair
 // state of ChartView doesn't re-render them.
@@ -654,8 +654,12 @@ export function ChartView({ id }: { id: string }) {
         </p>
       )}
       {feedState.status === 'ready' && feedState.bars === 0 && (
-        <p className="pointer-events-none absolute inset-0 grid place-items-center text-sm text-fg-muted">
-          No data yet for this interval
+        <p className="pointer-events-none absolute inset-0 grid place-items-center px-6 text-center text-sm text-fg-muted">
+          {interval === '1s'
+            ? hasSeconds(ticker)
+              ? 'No trades yet. 1-second bars are built from live trades and appear with the next one.'
+              : `${NO_SECONDS}.`
+            : 'No data yet for this interval'}
         </p>
       )}
     </div>
