@@ -88,6 +88,14 @@ pub async fn instrument(
     Ok(total)
 }
 
+/// The venue refuses this location altogether (Binance 451, Bybit's `CloudFront` 403): every
+/// symbol would fail the same way and retrying cannot help.
+fn location_blocked(e: &anyhow::Error) -> bool {
+    let text = e.to_string();
+    text.contains("-> 451")
+        || (text.contains("-> 403") && text.contains("block access from your country"))
+}
+
 /// Symbols backfilled concurrently per group (the REST client caps requests globally).
 const CONCURRENCY: usize = 6;
 
@@ -165,21 +173,34 @@ impl Backfiller {
             let mut failures = 0;
             let started = std::time::Instant::now();
             let mut bars = 0;
+            let blocked = Arc::new(AtomicBool::new(false));
             // Daily first: cheap, and makes 1D/1W/1M usable at once.
             for table in [Table::Day, Table::Minute] {
                 // Owned clones: borrowed items make the spawned future's closure
                 // higher-ranked, which `tokio::spawn` can't prove Send for.
                 let (rest, pool, day_days) = (self.rest.clone(), self.pool.clone(), self.day_days);
+                let stop = blocked.clone();
                 let results: Vec<_> = futures_util::stream::iter(self.insts.clone())
                     .map(move |inst| {
-                        let (rest, pool) = (rest.clone(), pool.clone());
+                        let (rest, pool, stop) = (rest.clone(), pool.clone(), stop.clone());
                         async move {
+                            if stop.load(Ordering::SeqCst) {
+                                return (inst, Ok(0));
+                            }
                             let days = match table {
                                 Table::Day => day_days,
                                 Table::Minute => inst.minute_days,
                                 Table::Second => 0, // 1s is trade-built; never REST-backfilled
                             };
                             let r = instrument(&rest, &pool, &inst, table, days).await;
+                            if let Err(e) = &r
+                                && location_blocked(e)
+                            {
+                                if !stop.swap(true, Ordering::SeqCst) {
+                                    tracing::warn!(ticker = %inst.ticker, error = %e, "venue blocks this location; history backfill skipped, live streams continue");
+                                }
+                                return (inst, Ok(0));
+                            }
                             (inst, r)
                         }
                     })
@@ -224,5 +245,23 @@ impl Backfiller {
                 break;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::location_blocked;
+
+    #[test]
+    fn only_geo_blocks_stop_a_backfill() {
+        let blocked = |m: &'static str| location_blocked(&anyhow::anyhow!(m));
+        assert!(blocked(
+            "GET https://x -> 451 Unavailable For Legal Reasons: {}"
+        ));
+        assert!(blocked(
+            "GET https://x -> 403 Forbidden: configured to block access from your country"
+        ));
+        assert!(!blocked("GET https://x -> 403 Forbidden: bad signature"));
+        assert!(!blocked("GET https://x -> 500 Internal Server Error"));
     }
 }

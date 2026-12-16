@@ -4,12 +4,14 @@
 #![allow(clippy::missing_errors_doc)] // internal service crate
 
 pub mod aggregate;
+pub mod archive;
 pub mod backfill;
 pub mod binance;
 pub mod dukascopy;
 pub mod live;
 pub mod providers;
 pub mod proxy;
+pub mod quotes;
 pub mod seconds;
 pub mod stats;
 pub mod store;

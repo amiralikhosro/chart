@@ -34,7 +34,7 @@ impl Table {
     }
     pub fn binance_interval(self) -> &'static str {
         match self {
-            // 1s is trade-built only; never fetched as venue klines.
+            // 1s is built from trades or tick files; never fetched as venue klines.
             Self::Second => "1s",
             Self::Minute => "1m",
             Self::Day => "1d",
@@ -384,6 +384,97 @@ pub async fn upsert_bars(pool: &PgPool, table: Table, symbol_id: i32, bars: &[Ba
         .execute(pool)
         .await?;
     Ok(())
+}
+
+/// The 1m rows of `[from, to)` as one bar starting at `from`. The volume is at least that of a
+/// stored 1D row there, so the bar passes the volume guard of [`upsert_bars_multi`].
+pub async fn minutes_as_bar(
+    pool: &PgPool,
+    symbol_id: i32,
+    from: i64,
+    to: i64,
+) -> Result<Option<Bar>> {
+    let row: Option<(f64, f64, f64, f64, f64)> = sqlx::query_as(
+        "SELECT first(open, ts), max(high), min(low), last(close, ts),
+                greatest(sum(volume), CASE WHEN $3 - $2 = 86400 THEN
+                  (SELECT volume FROM market.bars_1d
+                   WHERE symbol_id = $1 AND ts = to_timestamp($2::double precision)) END)
+         FROM market.bars_1m
+         WHERE symbol_id = $1 AND ts >= to_timestamp($2::double precision)
+           AND ts < to_timestamp($3::double precision)
+         HAVING count(*) > 0",
+    )
+    .bind(symbol_id)
+    .bind(from)
+    .bind(to)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|(open, high, low, close, volume)| Bar {
+        time: from,
+        open,
+        high,
+        low,
+        close,
+        volume,
+    }))
+}
+
+/// Stored 1m bars per symbol and UTC day (days since the epoch) over the last `days`.
+pub async fn minutes_per_day(
+    pool: &PgPool,
+    ids: &[i32],
+    days: i64,
+) -> Result<std::collections::HashMap<(i32, i64), i64>> {
+    let rows: Vec<(i32, i64, i64)> = sqlx::query_as(
+        "SELECT symbol_id, extract(epoch FROM time_bucket('1 day', ts))::bigint / 86400, count(*)
+         FROM market.bars_1m
+         WHERE symbol_id = ANY($1) AND ts > now() - $2 * INTERVAL '1 day'
+         GROUP BY 1, 2",
+    )
+    .bind(ids)
+    .bind(i32::try_from(days)?)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(|(id, d, n)| ((id, d), n)).collect())
+}
+
+/// 24h stats from stored 1m bars, for venues without a ticker endpoint.
+pub async fn stats_from_minutes(pool: &PgPool, ids: &[i32]) -> Result<Vec<(i32, Stats)>> {
+    let rows: Vec<(i32, f64, f64, f64, f64, f64)> = sqlx::query_as(
+        "SELECT symbol_id, last(close, ts), first(open, ts), max(high), min(low), sum(volume)
+         FROM market.bars_1m
+         WHERE symbol_id = ANY($1) AND ts > now() - INTERVAL '24 hours'
+         GROUP BY symbol_id",
+    )
+    .bind(ids)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, price, open, high, low, volume)| {
+            let stats = Stats {
+                price,
+                open,
+                high,
+                low,
+                volume,
+                quote_volume: volume * price,
+            };
+            (id, stats)
+        })
+        .collect())
+}
+
+/// UTC hours (UNIX seconds) in which a symbol has 1s bars from tick files. Bars built from
+/// live quotes have no volume and don't count.
+pub async fn stored_second_hours(pool: &PgPool, symbol_id: i32) -> Result<Vec<i64>> {
+    Ok(sqlx::query_scalar(
+        "SELECT DISTINCT extract(epoch FROM time_bucket('1 hour', ts))::bigint
+         FROM market.bars_1s WHERE symbol_id = $1 AND volume > 0",
+    )
+    .bind(symbol_id)
+    .fetch_all(pool)
+    .await?)
 }
 
 /// Open time (UNIX seconds) of the newest bar backfill has confirmed contiguous history through.

@@ -51,6 +51,9 @@ pub const PUBLISH_EVERY: Duration = Duration::from_millis(100);
 /// Client keepalive cadence for venues that need one (Bybit, OKX drop idle sockets).
 pub const HEARTBEAT_EVERY: Duration = Duration::from_secs(20);
 
+/// How often bars built from quotes pick up what Dukascopy's files changed.
+const QUOTE_REFRESH: Duration = Duration::from_secs(600);
+
 pub struct Group {
     pub name: String,
     pub venue: Venue,
@@ -83,6 +86,8 @@ pub struct Group {
     touched: HashSet<(i32, bool)>,
     /// 1s bars of the trade-stream symbols.
     seconds: Seconds,
+    /// Newest spot quote per symbol (Dukascopy).
+    quoted: HashMap<i32, Trade>,
 }
 
 impl Group {
@@ -129,10 +134,15 @@ impl Group {
             traded: HashMap::new(),
             touched: HashSet::new(),
             seconds: Seconds::default(),
+            quoted: HashMap::new(),
         }
     }
 
     pub async fn run(mut self) {
+        if self.venue == Venue::Dukascopy {
+            self.follow_quotes().await;
+            return;
+        }
         if self.venue.polls_rest() {
             self.poll_rest().await;
             return;
@@ -178,6 +188,115 @@ impl Group {
             tokio::time::sleep(backoff).await;
             backoff = (backoff * 2).min(Duration::from_secs(60));
         }
+    }
+
+    /// Dukascopy: live bars come from a spot quote feed (`quotes.rs`); its own files arrive
+    /// after each hour and replace them in the DB (`dukascopy::run_seconds`).
+    async fn follow_quotes(&mut self) {
+        let (tx, mut rx) = mpsc::channel(256);
+        // Dropped (and so aborted) with this group.
+        let mut feed = tokio::task::JoinSet::new();
+        feed.spawn(crate::quotes::run(tx));
+        self.generation = self.backfiller.trigger();
+        // The file host is slow and drops requests: a backfill pass can take many minutes.
+        // Larger live bars start from what is stored, and every refresh corrects them.
+        self.contiguous = true;
+        let mut flush = tokio::time::interval(FLUSH_EVERY);
+        let mut publish = tokio::time::interval(PUBLISH_EVERY);
+        publish.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut refresh = tokio::time::interval(QUOTE_REFRESH);
+        refresh.tick().await;
+        loop {
+            tokio::select! {
+                quote = rx.recv() => {
+                    let Some((native, q)) = quote else {
+                        tracing::error!(group = %self.name, "spot quote feed ended");
+                        return;
+                    };
+                    self.on_quote(native, &q).await;
+                }
+                _ = publish.tick(), if self.needs_publish() => self.publish_touched().await,
+                Some(covers) = self.backfill_done.recv() => {
+                    if covers >= self.generation {
+                        self.reload_from_db().await;
+                    }
+                }
+                _ = refresh.tick() => self.reload_from_db().await,
+                _ = flush.tick() => {
+                    self.flush().await;
+                    if self.contiguous {
+                        self.seed_pending().await;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Dukascopy's files may have rewritten stored bars: start running bars over from them.
+    async fn reload_from_db(&mut self) {
+        self.flush().await;
+        let open: Vec<((i32, bool), Bar)> = self
+            .open_bars
+            .iter()
+            .map(|(&k, &(bar, _))| (k, bar))
+            .collect();
+        for (key, bar) in open {
+            if let Some(stored) = self.stored_bar(key, bar.time).await {
+                self.open_bars
+                    .insert(key, (merge_kline(bar, stored), false));
+            }
+        }
+        self.agg.reset();
+    }
+
+    /// The running bar as stored: the 1m row, or the day so far from its 1m rows.
+    async fn stored_bar(&self, (id, is_minute): (i32, bool), time: i64) -> Option<Bar> {
+        let period = if is_minute { 60 } else { 86_400 };
+        match store::minutes_as_bar(&self.pool, id, time, time + period).await {
+            Ok(bar) => bar,
+            Err(e) => {
+                tracing::warn!(group = %self.name, error = %e, "stored bar lookup failed");
+                None
+            }
+        }
+    }
+
+    /// A quote moves the running 1s, 1m and 1D bars and opens the next ones.
+    async fn on_quote(&mut self, native: &str, q: &Trade) {
+        let Some(inst) = self.by_symbol.get(native) else {
+            return;
+        };
+        let (id, ticker) = (inst.id, inst.ticker.clone());
+        for (interval, is_minute, period) in [("1m", true, 60), ("1D", false, 86_400)] {
+            let key = (id, is_minute);
+            let secs = q.time_ms.div_euclid(1000);
+            let bucket = secs - secs.rem_euclid(period);
+            let running = match self.open_bars.get(&key).copied() {
+                Some((bar, _)) if bar.time > bucket => continue,
+                Some((bar, _)) if bar.time == bucket => Some(bar),
+                Some((bar, _)) => {
+                    self.process(id, &ticker, interval, bar, true).await;
+                    None
+                }
+                // First quote since the start: the bar may be partly stored already.
+                None => self.stored_bar(key, bucket).await,
+            };
+            let start = Bar {
+                time: bucket,
+                open: q.price,
+                high: q.price,
+                low: q.price,
+                close: q.price,
+                volume: 0.0,
+            };
+            let next = apply_trade(running.unwrap_or(start), false, period, q).unwrap_or(start);
+            self.open_bars.insert(key, (next, false));
+            self.touched.insert(key);
+        }
+        if let Some(open) = second_open(self.quoted.insert(id, *q), q) {
+            self.seconds.apply(id, &open);
+        }
+        self.seconds.apply(id, q);
     }
 
     /// Poll the latest 1m (and, less often, 1D) bars for venues with no kline stream.
@@ -544,6 +663,17 @@ pub fn enqueue_bar(
         .ignore();
 }
 
+/// The feed is sampled about once a second, so one second holds one quote and would draw as a
+/// dash. A new second therefore opens at the quote before it, unless that one is old.
+fn second_open(prev: Option<Trade>, q: &Trade) -> Option<Trade> {
+    let prev = prev?;
+    let second = q.time_ms.div_euclid(1000) * 1000;
+    (prev.time_ms < second && q.time_ms - prev.time_ms <= 5_000).then_some(Trade {
+        time_ms: second,
+        ..prev
+    })
+}
+
 /// The open bar after a trade, or `None` when the trade doesn't belong to it: it is late
 /// (bar closed), or in a later bar the venue hasn't closed the current one for yet.
 /// `period` is the bar length in seconds (60, or 86 400 for UTC days).
@@ -634,6 +764,16 @@ mod tests {
         assert!(
             apply_trade(day, false, 86_400, &trade(2.0, 1.0, 86_400_000 + 3_600_000)).is_some()
         );
+    }
+
+    #[test]
+    fn a_quoted_second_opens_at_the_previous_quote() {
+        let q = trade(101.0, 0.0, 10_400);
+        let open = second_open(Some(trade(100.0, 0.0, 9_200)), &q).unwrap();
+        assert_eq!((open.price, open.time_ms), (100.0, 10_000));
+        assert!(second_open(Some(trade(100.0, 0.0, 10_100)), &q).is_none()); // same second
+        assert!(second_open(Some(trade(100.0, 0.0, 1_000)), &q).is_none()); // old
+        assert!(second_open(None, &q).is_none());
     }
 
     #[test]

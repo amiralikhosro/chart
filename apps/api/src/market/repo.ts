@@ -151,20 +151,21 @@ export function createMarketRepo(sql: Sql, depthSource = createDepthSource()): M
       if (first == null || upper <= first) {
         return { ticker, interval, bars: [], noMoreData: true };
       }
-      // 1s bars are trade-built (no row for a quiet second): page by time window and fill.
-      if (interval === '1s') {
-        const page = await secondsPage(sql, sym.id, first, upper, limit);
-        return { ticker, interval, ...page };
-      }
-      // Fixed-step crypto intervals (1m…12h, 1D): fill quiet slots so downtime / illiquid
-      // holes don't chart as false gaps. Session markets (stocks, ETFs, forex, indices,
-      // commodity futures) are closed overnight and on weekends, so their missing slots stay empty.
       const session =
         sym.asset_class === 'stock' ||
         sym.asset_class === 'etf' ||
         sym.asset_class === 'forex' ||
         sym.asset_class === 'index' ||
         sym.asset_class === 'commodity';
+      // 1s bars are trade-built (no row for a quiet second): page by time window and fill.
+      // Spot metals and oil get theirs up to an hour late: real bars only, ending at the last one.
+      if (interval === '1s' && !session) {
+        const page = await secondsPage(sql, sym.id, first, upper, limit);
+        return { ticker, interval, ...page };
+      }
+      // Fixed-step crypto intervals (1m…12h, 1D): fill quiet slots so downtime / illiquid
+      // holes don't chart as false gaps. Session markets (stocks, ETFs, forex, indices,
+      // commodity futures) are closed overnight and on weekends, so their missing slots stay empty.
       const step = session
         ? null
         : densifyStep(interval, intervalSeconds(interval) ?? q.stepSeconds);

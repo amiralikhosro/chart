@@ -90,12 +90,7 @@ describe('ChartFeed', () => {
     await feed.start();
     reconnect();
     await vi.waitFor(() => expect(chart.setBars).toHaveBeenCalledTimes(2));
-    expect(chart.setBars).toHaveBeenLastCalledWith([
-      bar(60),
-      bar(120, 7),
-      bar(180),
-      bar(240),
-    ]);
+    expect(chart.setBars).toHaveBeenLastCalledWith([bar(60), bar(120, 7), bar(180), bar(240)]);
   });
 
   it('replaces the history when the gap is longer than one resync page', async () => {
@@ -236,6 +231,38 @@ describe('ChartFeed', () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+
+    it('shows delayed 1s bars as they are and polls for the next published hour', async () => {
+      vi.useFakeTimers();
+      try {
+        const { chart, deps } = setup1s([real(100, 50)], () => 4_000_000);
+        const feed = new ChartFeed(chart, deps, 'DUKASCOPY:BRENT', '1s');
+        await feed.start();
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(chart.updateBar).not.toHaveBeenCalled(); // no flat bars up to now
+        const next = [real(3_700, 51), real(3_702, 52)];
+        deps.fetchBars = vi.fn(async () => ({
+          ticker: 'T',
+          interval: '1s' as const,
+          bars: next,
+          noMoreData: false,
+        }));
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(chart.setBars).toHaveBeenLastCalledWith(next);
+        feed.dispose();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('appends live spot gold as quoted, without flat bars in between', async () => {
+      const { chart, deps, push } = setup1s([real(100, 50)], () => 0);
+      const feed = new ChartFeed(chart, deps, 'DUKASCOPY:XAUUSD', '1s');
+      await feed.start();
+      push(real(104, 52));
+      expect(chart.updateBar.mock.calls.map(([b]) => b.time)).toEqual([104]);
+      feed.dispose();
     });
 
     it('fills quiet 1m slots when live jumps over a downtime hole', async () => {

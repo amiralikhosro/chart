@@ -27,7 +27,12 @@ export interface DensifyOptions {
    * `from + k*step`. Default `1`.
    */
   step?: number;
+  /** Gaps longer than this (seconds) are missing data, not quiet: they stay empty. */
+  maxGap?: number;
 }
+
+/** Longest gap that is still filled flat; beyond it a flat line would be an invented price. */
+export const maxQuietGap = (step: number): number => Math.max(86_400, 3 * step);
 
 /**
  * Turn sparse bars (a slot without a trade has no row) into a continuous series over
@@ -37,7 +42,7 @@ export interface DensifyOptions {
  */
 export function densifyBars(
   bars: readonly Bar[],
-  { from, to, seedClose = null, step = 1 }: DensifyOptions,
+  { from, to, seedClose = null, step = 1, maxGap = Infinity }: DensifyOptions,
 ): Bar[] {
   if (step < 1) return [];
   const out: Bar[] = [];
@@ -45,14 +50,14 @@ export function densifyBars(
   let cursor = from;
   for (const b of bars) {
     if (b.time < cursor && prev !== null) continue; // duplicate / out-of-window: keep the first
-    if (prev !== null) {
+    if (prev !== null && b.time - cursor <= maxGap) {
       for (let t = cursor; t < b.time; t += step) out.push(flatBar(t, prev));
     }
     out.push(b);
     prev = b.close;
     cursor = b.time + step;
   }
-  if (prev !== null) {
+  if (prev !== null && to - cursor <= maxGap) {
     for (let t = cursor; t < to; t += step) out.push(flatBar(t, prev));
   }
   return out;

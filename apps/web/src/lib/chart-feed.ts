@@ -1,6 +1,7 @@
 import {
   flatBars,
   intervalSeconds,
+  maxQuietGap,
   type Bar,
   type BarUpdate,
   type BarsResponse,
@@ -8,6 +9,7 @@ import {
 } from '@repo/types';
 import type { ChartCore } from '@repo/chart-core';
 import type { FetchBarsArgs } from './api';
+import { delayedSeconds, spotSeconds } from './intervals';
 
 export interface FeedDeps {
   fetchBars(args: FetchBarsArgs): Promise<BarsResponse>;
@@ -22,7 +24,10 @@ export type FeedState =
   | { status: 'ready'; bars: number; noMoreData: boolean }
   | { status: 'error'; message: string };
 
-type Sink = Pick<ChartCore, 'setBars' | 'prependBars' | 'updateBar' | 'fitContent' | 'onNearStart'> & {
+type Sink = Pick<
+  ChartCore,
+  'setBars' | 'prependBars' | 'updateBar' | 'fitContent' | 'onNearStart'
+> & {
   dropOldestBars?(count: number): void;
 };
 
@@ -31,6 +36,8 @@ const PAGE = 1000;
 const PAGE_1S = 500;
 /** Cap retained 1s bars so scrolling/live doesn't grow the chart without bound. */
 const MAX_1S_BARS = 3_600;
+/** Delayed 1s bars are not streamed: look for a newly published hour this often. */
+const DELAYED_POLL_MS = 60_000;
 /** After reconnect, retry history merge while ingest gap-backfill may still be running. */
 const RESYNC_RETRIES = [0, 2_000, 5_000, 15_000, 30_000];
 
@@ -77,7 +84,11 @@ export class ChartFeed {
       this.chart.setBars(res.bars);
       this.chart.fitContent();
       this.loaded = true;
-      if (this.step === 1) this.startQuietClock();
+      if (this.step === 1) {
+        // Spot markets close: no flat bars up to now.
+        if (delayedSeconds(this.ticker)) this.startDelayedPoll();
+        else if (!spotSeconds(this.ticker)) this.startQuietClock();
+      }
       for (const b of this.pending) this.onLive(b);
       this.pending = [];
       this.emitReady();
@@ -204,7 +215,8 @@ export class ChartFeed {
     }
     // Carry the last close across quiet slots so a sparse live tip never opens a hole
     // the history page would have densified (1s trade-built; 1m+ after downtime catch-up).
-    if (last && this.step != null && this.step > 0 && bar.time > last.time + this.step) {
+    const sparse = this.step === 1 && spotSeconds(this.ticker);
+    if (last && !sparse && this.step != null && this.step > 0 && bar.time > last.time + this.step) {
       this.fillQuiet(last, bar.time);
     }
     this.bars.push(bar);
@@ -216,8 +228,9 @@ export class ChartFeed {
   private fillQuiet(last: Bar, end: number) {
     const step = this.step ?? 1;
     const start = last.time + step;
-    const from =
-      this.interval === '1s' ? Math.max(start, end - MAX_1S_BARS * step) : start;
+    // Nothing for days is missing data, not a quiet market.
+    if (this.interval !== '1s' && end - start > maxQuietGap(step)) return;
+    const from = this.interval === '1s' ? Math.max(start, end - MAX_1S_BARS * step) : start;
     for (const f of flatBars(last.close, from, end, step)) {
       this.bars.push(f);
       this.chart.updateBar(f);
@@ -231,6 +244,11 @@ export class ChartFeed {
    */
   private startQuietClock() {
     const id = setInterval(() => this.tick(), 1000);
+    this.cleanups.push(() => clearInterval(id));
+  }
+
+  private startDelayedPoll() {
+    const id = setInterval(() => void this.resyncOnce(), DELAYED_POLL_MS);
     this.cleanups.push(() => clearInterval(id));
   }
 

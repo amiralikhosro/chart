@@ -14,9 +14,26 @@ export const INTERVAL_GROUPS: { label: string; items: Interval[] }[] = [
 /** Exchanges whose live trades ingest follows (`Venue::trade_streams`); 1s bars come from them. */
 const TRADE_EXCHANGES = new Set(['BINANCE', 'BYBIT', 'OKX', 'LBANK', 'COINBASE', 'KRAKEN']);
 
-/** Whether a symbol can have 1s bars: every coin can; stocks, forex and spot metals can't. */
-export function hasSeconds(ticker: string): boolean {
-  return TRADE_EXCHANGES.has(ticker.split(':', 1)[0] ?? '');
+const exchangeOf = (ticker: string) => ticker.split(':', 1)[0] ?? '';
+
+/**
+ * Spot metals and oil: a market with closing hours, so seconds without a quote stay empty
+ * instead of being filled flat (the API returns them the same way).
+ */
+export function spotSeconds(ticker: string): boolean {
+  return exchangeOf(ticker) === 'DUKASCOPY';
 }
+
+/** Spot symbols with no live quotes: their bars come from files published after each hour. */
+export function delayedSeconds(ticker: string): boolean {
+  return ticker === 'DUKASCOPY:BRENT';
+}
+
+/** Whether a symbol can have 1s bars: coins, spot metals and oil can; stocks and forex can't. */
+export function hasSeconds(ticker: string): boolean {
+  return TRADE_EXCHANGES.has(exchangeOf(ticker)) || spotSeconds(ticker);
+}
+
+export const DELAYED_SECONDS = '1-second bars of this market arrive after each hour ends, not live';
 
 export const NO_SECONDS = '1-second bars need live trades, which this market does not publish';

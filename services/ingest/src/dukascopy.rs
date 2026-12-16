@@ -4,6 +4,7 @@
 //! Trading Station token, so spot gold is this feed rather than a broker login.
 //! Files are LZMA `.bi5`. Candle months in the path are zero-based (January = `00`).
 //! The current UTC day often has ticks before its minute file is published.
+//! Files come out after each hour ends; live bars are built from `quotes.rs`.
 
 use std::io::Cursor;
 
@@ -11,6 +12,7 @@ use anyhow::{Context, Result, bail};
 
 use crate::aggregate::{civil_from_days, days_from_civil};
 use crate::binance::{Bar, Rest, SymbolMeta};
+use crate::store::{self, Table};
 
 /// One spot instrument. `scale` turns the integer price into a quote.
 pub struct Spot {
@@ -252,7 +254,7 @@ fn fold_ticks(ticks: &[Tick], step_ms: i64) -> Vec<Bar> {
     bars
 }
 
-fn fold_days(bars: &[Bar]) -> Vec<Bar> {
+pub(crate) fn fold_days(bars: &[Bar]) -> Vec<Bar> {
     let mut days: Vec<Bar> = Vec::new();
     for bar in bars {
         let time = bar.time.div_euclid(86_400) * 86_400;
@@ -303,6 +305,76 @@ async fn minutes_of_day(
     let mut bars = fold_ticks(&ticks, 60_000);
     bars.retain(|b| b.time * 1000 >= from_ms && b.time * 1000 < to_ms);
     Ok(bars)
+}
+
+/// Ticks of one UTC hour. `None`: the hour's file is not published (yet).
+async fn ticks_of_hour(rest: &Rest, native: &str, hour_ms: i64) -> Result<Option<Vec<Tick>>> {
+    let scale = spot(native)?.scale;
+    let (year, month, day, hour) = parts(hour_ms);
+    let Some(bytes) = fetch(rest, &tick_path(native, year, month, day, hour)).await? else {
+        return Ok(None);
+    };
+    Ok(Some(decode_ticks(&bytes, hour_ms, scale)?))
+}
+
+/// 1m first: 1s rows mark the hour as done. Both replace bars built from live quotes.
+async fn store_hour(pool: &sqlx::PgPool, id: i32, ticks: &[Tick]) -> Result<()> {
+    store::upsert_bars(pool, Table::Minute, id, &fold_ticks(ticks, 60_000)).await?;
+    store::upsert_bars(pool, Table::Second, id, &fold_ticks(ticks, 1_000)).await
+}
+
+/// Hours of 1s history kept filled: just inside the 3-day retention of `bars_1s`.
+const SECONDS_HOURS: i64 = 70;
+/// An hour still unpublished after this long was a closed session.
+const GIVE_UP_HOURS: i64 = 6;
+
+/// Finished UTC hours to have 1s bars for, newest first (the chart opens at the newest).
+fn finished_hours(now_ms: i64) -> impl Iterator<Item = i64> {
+    let current = now_ms.div_euclid(3_600_000);
+    (1..=SECONDS_HOURS).map(move |n| (current - n) * 3_600_000)
+}
+
+/// Fills `bars_1s` (and `bars_1m`) from the hourly tick files. An hour is published only after
+/// it ends; until then the bars come from live quotes (`quotes.rs`), except Brent's.
+pub async fn run_seconds(
+    rest: std::sync::Arc<Rest>,
+    pool: sqlx::PgPool,
+    instruments: Vec<crate::Instrument>,
+) {
+    let mut done = std::collections::HashSet::new();
+    for inst in &instruments {
+        match store::stored_second_hours(&pool, inst.id).await {
+            // One hour is one upsert statement: any row means the whole hour is there.
+            Ok(hours) => done.extend(hours.into_iter().map(|h| (inst.id, h * 1000))),
+            Err(e) => tracing::warn!(ticker = %inst.ticker, error = %e, "1s hours lookup failed"),
+        }
+    }
+    loop {
+        let now = now_ms();
+        for hour_ms in finished_hours(now) {
+            for inst in &instruments {
+                if done.contains(&(inst.id, hour_ms)) {
+                    continue;
+                }
+                let stored = match ticks_of_hour(&rest, &inst.native, hour_ms).await {
+                    Ok(Some(ticks)) => store_hour(&pool, inst.id, &ticks).await.map(|()| true),
+                    Ok(None) => Ok(now - hour_ms > GIVE_UP_HOURS * 3_600_000),
+                    Err(e) => Err(e),
+                };
+                match stored {
+                    Ok(true) => {
+                        done.insert((inst.id, hour_ms));
+                    }
+                    Ok(false) => {}
+                    Err(e) => {
+                        tracing::warn!(ticker = %inst.ticker, hour_ms, error = %e, "1s hour failed; retrying");
+                    }
+                }
+            }
+        }
+        done.retain(|(_, h)| now - h <= (SECONDS_HOURS + 1) * 3_600_000);
+        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+    }
 }
 
 async fn days_of_month(
@@ -385,58 +457,6 @@ pub async fn klines(
     Ok((bars, next))
 }
 
-/// 24h stats from the latest minute bars.
-pub async fn tickers(rest: &Rest) -> Result<Vec<(String, crate::universe::Stats)>> {
-    let start = now_ms() - 86_400_000;
-    let mut out = Vec::new();
-    for row in SPOTS {
-        let mut bars = Vec::new();
-        let mut cursor = start;
-        loop {
-            match klines(rest, row.native, true, cursor).await {
-                Ok((page, next)) => {
-                    bars.extend(page);
-                    match next {
-                        Some(n) if n > cursor => cursor = n,
-                        _ => break,
-                    }
-                }
-                Err(e) => {
-                    tracing::debug!(symbol = row.symbol, error = %e, "dukascopy ticker skipped");
-                    bars.clear();
-                    break;
-                }
-            }
-        }
-        let Some(first) = bars.first() else {
-            continue;
-        };
-        let Some(last) = bars.last() else {
-            continue;
-        };
-        let mut high = first.high;
-        let mut low = first.low;
-        let mut volume = 0.0;
-        for bar in &bars {
-            high = high.max(bar.high);
-            low = low.min(bar.low);
-            volume += bar.volume;
-        }
-        out.push((
-            row.symbol.to_owned(),
-            crate::universe::Stats {
-                price: last.close,
-                open: first.open,
-                high,
-                low,
-                volume,
-                quote_volume: volume * last.close,
-            },
-        ));
-    }
-    Ok(out)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -517,6 +537,14 @@ mod tests {
         assert!((bars[0].high - 3657.200).abs() < 1e-9);
         assert!((bars[0].close - 3657.200).abs() < 1e-9);
         assert!((bars[1].close - 3656.800).abs() < 1e-9);
+    }
+
+    #[test]
+    fn seconds_cover_finished_hours_only_newest_first() {
+        let hour = 3_600_000;
+        let hours: Vec<i64> = finished_hours(100 * hour + 5).collect();
+        assert_eq!(hours[..2], [99 * hour, 98 * hour]);
+        assert_eq!(hours.len(), 70);
     }
 
     #[test]

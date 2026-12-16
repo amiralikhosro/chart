@@ -226,7 +226,12 @@ pub struct Rest {
     /// next one may start.
     pace: Duration,
     next_slot: tokio::sync::Mutex<tokio::time::Instant>,
+    /// Files that kept answering an empty 200, and when: not asked for again for a while,
+    /// because their retries hold up everything else on this client.
+    empty: std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>,
 }
+
+const EMPTY_TTL: Duration = Duration::from_secs(3600);
 
 /// Binance allows 6000 request weight per minute per IP; slow down well before it.
 const WEIGHT_SOFT_LIMIT: u64 = 4000;
@@ -243,6 +248,7 @@ impl Rest {
             permits: Semaphore::new(12),
             pace: Duration::ZERO,
             next_slot: tokio::sync::Mutex::new(tokio::time::Instant::now()),
+            empty: std::sync::Mutex::default(),
         })
     }
 
@@ -283,6 +289,12 @@ impl Rest {
         } else {
             format!("{}{path_and_query}", self.base)
         };
+        if let Ok(mut empty) = self.empty.lock() {
+            empty.retain(|_, at| at.elapsed() < EMPTY_TTL);
+            if empty.contains_key(&url) {
+                return Ok(None);
+            }
+        }
         let _permit = self.permits.acquire().await?;
         for attempt in 0..5u32 {
             self.wait_turn().await;
@@ -304,6 +316,9 @@ impl Rest {
                         }
                         Ok(false) => {
                             tracing::warn!(url = %url, "empty body; treating as unpublished");
+                            if let Ok(mut empty) = self.empty.lock() {
+                                empty.insert(url, std::time::Instant::now());
+                            }
                             return Ok(None);
                         }
                         Err(_) => bail!(

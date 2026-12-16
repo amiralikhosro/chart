@@ -131,25 +131,46 @@ fi
 load_dotenv .env
 
 # LBank WS tunnels break behind local HTTPS proxies that reset ~2 min; keep them direct.
+# Spot gold/silver/oil quotes (Swissquote) also answer directly, without the VPN.
 # Also exclude local infra so docker Postgres/Redis never go through the proxy.
-LBANK_NO_PROXY="lbkex.net,lbkex.com,lbank.com,openapi.lbank.com,lbkperp.lbank.com,localhost,127.0.0.1"
+LBANK_NO_PROXY="swissquote.com,lbkex.net,lbkex.com,lbank.com,openapi.lbank.com,lbkperp.lbank.com,localhost,127.0.0.1"
 export NO_PROXY="${NO_PROXY:+$NO_PROXY,}$LBANK_NO_PROXY"
 export no_proxy="$NO_PROXY"
 
+# Whether something accepts connections on a local port.
+port_open() {
+  (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null
+}
+
+# A local proxy that is not running (VPN app switched or stopped) would fail every request.
+PROXY="${HTTPS_PROXY:-${https_proxy:-}}"
+if [[ "$PROXY" =~ ^http://(127\.0\.0\.1|localhost):([0-9]+)/?$ ]] && ! port_open "${BASH_REMATCH[2]}"; then
+  log "warning: nothing listens on HTTPS_PROXY=$PROXY; looking for another local proxy"
+  unset HTTPS_PROXY https_proxy
+fi
+
 # Prefer an HTTP proxy already set in the environment/.env; else auto-detect common local inbounds.
 if [[ -z "${HTTPS_PROXY:-}${https_proxy:-}" ]]; then
-  if ss -ltn 2>/dev/null | rg -q '127\.0\.0\.1:10809\s'; then
+  if port_open 10809; then
     export HTTPS_PROXY="http://127.0.0.1:10809"
     log "HTTPS_PROXY=$HTTPS_PROXY (local VPN HTTP inbound)"
-  elif ss -ltn 2>/dev/null | rg -q '127\.0\.0\.1:20170\s'; then
+  elif port_open 20170; then
     export HTTPS_PROXY="http://127.0.0.1:20170"
     log "HTTPS_PROXY=$HTTPS_PROXY (v2rayA detected)"
+  else
+    log "no local proxy found; connecting directly"
   fi
 else
   export HTTPS_PROXY="${HTTPS_PROXY:-$https_proxy}"
   log "HTTPS_PROXY=$HTTPS_PROXY"
 fi
-export https_proxy="${HTTPS_PROXY:-${https_proxy:-}}"
+if [[ -n "${HTTPS_PROXY:-}" ]]; then export https_proxy="$HTTPS_PROXY"; fi
+
+# Editor sandboxes point cargo at /tmp (often RAM with a quota): build in the repo instead.
+if [[ "${CARGO_TARGET_DIR:-}" == /tmp/* ]]; then
+  log "ignoring temporary CARGO_TARGET_DIR=$CARGO_TARGET_DIR"
+  unset CARGO_TARGET_DIR
+fi
 
 LAN="$(lan_ip || true)"
 if [[ -z "$LAN" ]]; then
