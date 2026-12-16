@@ -16,6 +16,8 @@ const SymbolsQuery = z.object({
     .string()
     .regex(/^[A-Z0-9_]{2,20}$/)
     .optional(),
+  /** Same market filter as the screener. */
+  market: ScreenerQuery.shape.market,
 });
 
 const QuotesQuery = z.object({
@@ -45,8 +47,8 @@ export function marketRoutes(
     const parsed = SymbolsQuery.safeParse(req.query);
     if (!parsed.success) return reply.code(400).send(badRequest(parsed.error));
     reply.header('cache-control', 'public, max-age=60');
-    const { q, limit, exchange } = parsed.data;
-    return { symbols: await repo.searchSymbols(q, limit, exchange) };
+    const { q, limit, exchange, market } = parsed.data;
+    return { symbols: await repo.searchSymbols(q, limit, exchange, market) };
   });
 
   app.get('/v1/bars', async (req, reply) => {

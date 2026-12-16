@@ -180,6 +180,41 @@ pub struct SymbolMeta {
     pub base: String,
     pub quote: String,
     pub precision: u8,
+    /// Display name. Empty means ingest generates `BASE / QUOTE`.
+    pub name: String,
+    /// Listing exchange. Empty means the venue's own exchange prefix.
+    pub exchange: String,
+    /// `market.symbols.asset_class`. Empty means the venue default.
+    pub asset_class: String,
+    /// IANA session zone. Empty means the venue default.
+    pub timezone: String,
+    /// Base units per traded unit on the trade stream (OKX swaps trade contracts), else 1.
+    pub contract: f64,
+}
+
+impl SymbolMeta {
+    /// A crypto pair whose name, exchange, class and timezone come from the venue.
+    #[must_use]
+    pub fn crypto(
+        symbol: String,
+        native: String,
+        base: String,
+        quote: String,
+        precision: u8,
+    ) -> Self {
+        Self {
+            symbol,
+            native,
+            base,
+            quote,
+            precision,
+            name: String::new(),
+            exchange: String::new(),
+            asset_class: String::new(),
+            timezone: String::new(),
+            contract: 1.0,
+        }
+    }
 }
 
 pub struct Rest {
@@ -236,6 +271,71 @@ impl Rest {
     /// endpoints span hosts).
     pub async fn get(&self, path_and_query: &str) -> Result<String> {
         self.request(path_and_query, None).await
+    }
+
+    /// `GET` a binary body. `Ok(None)` is a missing file: HTTP 404, or an empty 200
+    /// after retries (Dukascopy omits hours that have not been published, and some
+    /// unpublished hours answer 200 with zero bytes instead of 404).
+    pub async fn get_bytes(&self, path_and_query: &str) -> Result<Option<Vec<u8>>> {
+        let url = if path_and_query.starts_with("https://") || path_and_query.starts_with("http://")
+        {
+            path_and_query.to_owned()
+        } else {
+            format!("{}{path_and_query}", self.base)
+        };
+        let _permit = self.permits.acquire().await?;
+        for attempt in 0..5u32 {
+            self.wait_turn().await;
+            match self.http.get(&url).send().await {
+                Ok(r) if r.status().is_success() => {
+                    let bytes = r.bytes().await?.to_vec();
+                    // Dukascopy sometimes answers 200 with an HTML or JSON error page.
+                    // Those are not LZMA (`0x5d` properties); retry instead of decoding them.
+                    match lzma_or_missing(&bytes) {
+                        Ok(true) => return Ok(Some(bytes)),
+                        other if attempt < 4 => {
+                            tracing::warn!(
+                                attempt,
+                                len = bytes.len(),
+                                empty = matches!(other, Ok(false)),
+                                "non-lzma body; retrying"
+                            );
+                            tokio::time::sleep(Duration::from_secs(2u64.pow(attempt))).await;
+                        }
+                        Ok(false) => {
+                            tracing::warn!(url = %url, "empty body; treating as unpublished");
+                            return Ok(None);
+                        }
+                        Err(_) => bail!(
+                            "GET {url}: expected an LZMA body, got {} bytes",
+                            bytes.len()
+                        ),
+                    }
+                }
+                Ok(r) if r.status().as_u16() == 404 => return Ok(None),
+                Ok(r) if r.status().as_u16() == 429 || r.status().as_u16() == 418 => {
+                    let wait = r
+                        .headers()
+                        .get("retry-after")
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(|v| v.parse::<u64>().ok())
+                        .unwrap_or(30);
+                    tracing::warn!(wait, host = %self.base, "rate limited; backing off");
+                    tokio::time::sleep(Duration::from_secs(wait)).await;
+                }
+                Ok(r) if r.status().is_server_error() && attempt < 4 => {
+                    tracing::warn!(status = %r.status(), attempt, "server error; retrying");
+                    tokio::time::sleep(Duration::from_secs(2u64.pow(attempt))).await;
+                }
+                Ok(r) => bail!("GET {url} -> {}", r.status()),
+                Err(e) if attempt < 4 => {
+                    tracing::warn!(error = %e, attempt, "request failed; retrying");
+                    tokio::time::sleep(Duration::from_secs(2u64.pow(attempt))).await;
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+        bail!("GET {url}: retries exhausted")
     }
 
     /// `POST` a JSON body (`LBank`'s V3 API: market data is POST and wants an `ex-timestamp`
@@ -367,15 +467,27 @@ impl Rest {
                     .find(|f| f["filterType"] == "PRICE_FILTER")
                     .and_then(|f| f["tickSize"].as_str())
                     .unwrap_or("0.01");
-                SymbolMeta {
-                    precision: precision_from_tick(tick),
-                    native: s.symbol.clone(),
-                    symbol: s.symbol,
-                    base: s.base_asset,
-                    quote: s.quote_asset,
-                }
+                SymbolMeta::crypto(
+                    s.symbol.clone(),
+                    s.symbol,
+                    s.base_asset,
+                    s.quote_asset,
+                    precision_from_tick(tick),
+                )
             })
             .collect())
+    }
+}
+
+/// Successful Dukascopy bodies are LZMA (`0x5d`). An empty 200 is an unpublished
+/// file. Anything else is an HTML or JSON error page.
+fn lzma_or_missing(bytes: &[u8]) -> Result<bool> {
+    if bytes.first() == Some(&0x5d) {
+        Ok(true)
+    } else if bytes.is_empty() {
+        Ok(false)
+    } else {
+        bail!("non-lzma body")
     }
 }
 
@@ -428,5 +540,20 @@ mod tests {
         assert_eq!(precision_from_tick("0.01000000"), 2);
         assert_eq!(precision_from_tick("0.00001000"), 5);
         assert_eq!(precision_from_tick("1.00000000"), 0);
+    }
+
+    #[test]
+    fn lzma_or_missing_accepts_lzma_properties() {
+        assert!(lzma_or_missing(&[0x5d, 0x00]).unwrap());
+    }
+
+    #[test]
+    fn lzma_or_missing_treats_empty_body_as_unpublished() {
+        assert!(!lzma_or_missing(&[]).unwrap());
+    }
+
+    #[test]
+    fn lzma_or_missing_rejects_html_error_page() {
+        assert!(lzma_or_missing(b"<html>503</html>").is_err());
     }
 }

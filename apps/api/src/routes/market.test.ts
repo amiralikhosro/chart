@@ -129,9 +129,12 @@ describe('market routes', () => {
     const r = repo();
     const a = await app(r);
     expect((await a.inject('/v1/symbols?q=btc&exchange=OKX')).statusCode).toBe(200);
-    expect(r.searchSymbols).toHaveBeenCalledWith('btc', 20, 'OKX');
+    expect(r.searchSymbols).toHaveBeenCalledWith('btc', 20, 'OKX', undefined);
     expect((await a.inject('/v1/symbols?q=btc')).statusCode).toBe(200);
-    expect(r.searchSymbols).toHaveBeenLastCalledWith('btc', 20, undefined);
+    expect(r.searchSymbols).toHaveBeenLastCalledWith('btc', 20, undefined, undefined);
+    expect((await a.inject('/v1/symbols?q=aapl&market=stock')).statusCode).toBe(200);
+    expect(r.searchSymbols).toHaveBeenLastCalledWith('aapl', 20, undefined, 'stock');
+    expect((await a.inject('/v1/symbols?market=bonds')).statusCode).toBe(400);
     expect((await a.inject('/v1/symbols?exchange=okx;drop')).statusCode).toBe(400);
   });
 

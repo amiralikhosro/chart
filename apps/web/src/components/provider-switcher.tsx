@@ -3,6 +3,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { fetchQuotes, searchSymbols } from '@/lib/api';
+import { baseOfTicker } from '@/lib/coin-icon';
 import { exchangeOf, formatPct, formatPrice, symbolOf } from '@/lib/format';
 import { useWorkspace } from '@/lib/store';
 import { UiIcon } from './ui-icons';
@@ -18,14 +19,27 @@ export function ProviderSwitcher() {
   const root = useRef<HTMLDivElement>(null);
   const symbol = symbolOf(ticker);
   // Spot and perpetual of the same pair belong together (`BTCUSDT`, `BTCUSDT.P`).
+  // USD and USDT crypto quotes of one base are the same market on different venues.
   const pair = symbol.replace(/\.P$/, '');
+  const crypto = ['BINANCE', 'LBANK', 'BYBIT', 'OKX', 'COINBASE', 'KRAKEN'].includes(
+    exchangeOf(ticker),
+  );
+  const query = crypto ? baseOfTicker(ticker) : pair;
 
   const listings = useQuery({
-    queryKey: ['listings', pair],
-    queryFn: ({ signal }) => searchSymbols(pair, signal, undefined, 50),
+    queryKey: ['listings', query],
+    queryFn: ({ signal }) => searchSymbols(query, signal, undefined, 50),
     select: (rows) =>
       rows
-        .filter((s) => symbolOf(s.ticker).replace(/\.P$/, '') === pair)
+        .filter((s) => {
+          if (crypto) {
+            return (
+              (s.assetClass === 'crypto' || s.assetClass === 'futures') &&
+              baseOfTicker(s.ticker) === query
+            );
+          }
+          return symbolOf(s.ticker).replace(/\.P$/, '') === pair;
+        })
         // Spot first, then perpetuals; exchanges in search order within each.
         .sort((a, b) => Number(a.assetClass === 'futures') - Number(b.assetClass === 'futures')),
     staleTime: 300_000,

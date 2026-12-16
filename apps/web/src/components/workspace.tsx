@@ -6,6 +6,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { Button } from '@repo/ui';
 import type { Interval } from '@repo/types';
 import { exchangeOf, symbolOf } from '@/lib/format';
+import { hasSeconds, NO_SECONDS } from '@/lib/intervals';
 import { SHORTCUTS } from '@/lib/shortcuts';
 import { useDocumentTitle } from '@/lib/use-document-title';
 import { cloneDrawing, copyDrawing, pasteDrawing, stepDrawingHistory } from '@/lib/drawing-actions';
@@ -41,17 +42,15 @@ const ChartView = dynamic(() => import('./chart-view').then((m) => m.ChartView),
 const ScriptEditor = dynamic(() => import('./script-editor').then((m) => m.ScriptEditor), {
   ssr: false,
 });
-const DrawingSettings = dynamic(
-  () => import('./drawing-settings').then((m) => m.DrawingSettings),
-  { ssr: false },
-);
+const DrawingSettings = dynamic(() => import('./drawing-settings').then((m) => m.DrawingSettings), {
+  ssr: false,
+});
 const SeriesSettings = dynamic(() => import('./series-settings').then((m) => m.SeriesSettings), {
   ssr: false,
 });
-const ShortcutsDialog = dynamic(
-  () => import('./shortcuts-dialog').then((m) => m.ShortcutsDialog),
-  { ssr: false },
-);
+const ShortcutsDialog = dynamic(() => import('./shortcuts-dialog').then((m) => m.ShortcutsDialog), {
+  ssr: false,
+});
 const AlertDialog = dynamic(() => import('./alert-dialog').then((m) => m.AlertDialog), {
   ssr: false,
 });
@@ -91,16 +90,15 @@ export function Workspace() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
-      if (t?.closest('input, textarea, select, [contenteditable="true"]')) return;
+      // Text fields keep the browser's own undo. A focused <select> (time zone, watchlist)
+      // has no text undo, so Ctrl/⌘+Z still steps the drawing history.
+      const textField = t?.closest(
+        'textarea, [contenteditable="true"], input:not([type]), input[type="text"], input[type="search"], input[type="password"], input[type="email"], input[type="url"], input[type="tel"], input[type="number"]',
+      );
+      if (textField) return;
       const s = useWorkspace.getState();
       const chart = s.chart;
       if (!chart) return;
-      // Alt+letter picks a drawing tool (e.code: Alt changes e.key on macOS).
-      if (e.altKey && !e.ctrlKey && !e.metaKey && SHORTCUTS[e.code]) {
-        e.preventDefault();
-        s.setActiveTool(SHORTCUTS[e.code]!);
-        return;
-      }
       // Undo / redo drawing changes on this symbol.
       const mod = e.ctrlKey || e.metaKey;
       const undo = mod && !e.shiftKey && e.key.toLowerCase() === 'z';
@@ -109,6 +107,13 @@ export function Workspace() {
       if (undo || redo) {
         e.preventDefault();
         stepDrawingHistory(undo ? 'undo' : 'redo');
+        return;
+      }
+      if (t?.closest('input, select')) return;
+      // Alt+letter picks a drawing tool (e.code: Alt changes e.key on macOS).
+      if (e.altKey && !e.ctrlKey && !e.metaKey && SHORTCUTS[e.code]) {
+        e.preventDefault();
+        s.setActiveTool(SHORTCUTS[e.code]!);
         return;
       }
       // Copy / paste / duplicate drawings (text selections keep the browser's copy).
@@ -197,6 +202,8 @@ export function Workspace() {
               key={i}
               variant="ghost"
               aria-pressed={i === interval}
+              disabled={i === '1s' && !hasSeconds(ticker)}
+              title={i === '1s' && !hasSeconds(ticker) ? NO_SECONDS : undefined}
               // Compact: the whole toolbar fits one row on a laptop screen.
               className={`px-2! font-mono tabular-nums ${
                 i === interval ? 'bg-surface-raised text-fg ring-1 ring-inset ring-border' : ''

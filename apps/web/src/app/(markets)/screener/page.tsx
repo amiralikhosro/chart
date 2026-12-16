@@ -3,9 +3,9 @@ import { Suspense } from 'react';
 import { Screener } from '@/components/screener';
 
 export const metadata: Metadata = {
-  title: 'Crypto screener · Charting Platform',
+  title: 'Market screener · Charting Platform',
   description:
-    'Screen every actively traded USDT crypto pair by price, 24h, weekly and monthly change, volatility and volume, live.',
+    'Screen crypto, stocks, ETFs, forex, indices and commodities by price, change, volatility and volume, live.',
 };
 
 export default function ScreenerPage() {

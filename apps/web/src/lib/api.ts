@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { BarsResponse, Quote, SymbolInfo, type Interval } from '@repo/types';
+import { BarsResponse, Quote, SymbolInfo, type Interval, type ScreenerQuery } from '@repo/types';
 import { API_URL } from './config';
 
 async function get<T>(path: string, schema: z.ZodType<T>, signal?: AbortSignal): Promise<T> {
@@ -22,9 +22,16 @@ export function fetchBars({ ticker, interval, to, limit = 1000, signal }: FetchB
   return get(`/v1/bars?${q}`, BarsResponse, signal);
 }
 
-export function searchSymbols(q: string, signal?: AbortSignal, exchange?: string, limit = 20) {
+export function searchSymbols(
+  q: string,
+  signal?: AbortSignal,
+  exchange?: string,
+  limit = 20,
+  market?: ScreenerQuery['market'],
+) {
   const params = new URLSearchParams({ q, limit: String(limit) });
   if (exchange) params.set('exchange', exchange);
+  if (market) params.set('market', market);
   return get(`/v1/symbols?${params}`, z.object({ symbols: z.array(SymbolInfo) }), signal).then(
     (r) => r.symbols,
   );

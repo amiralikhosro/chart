@@ -73,6 +73,23 @@ export function depthRequest(
         url: `https://www.okx.com/api/v5/market/books?instId=${base}-${quote}&sz=${LEVELS}`,
         read: (b) => [levels(body(b).data?.[0]?.bids), levels(body(b).data?.[0]?.asks)],
       };
+    case 'COINBASE':
+      return {
+        url: `https://api.exchange.coinbase.com/products/${base}-${quote}/book?level=2`,
+        read: (b) => [levels(body(b).bids), levels(body(b).asks)],
+      };
+    case 'KRAKEN': {
+      const pair = `${base === 'BTC' ? 'XBT' : base === 'DOGE' ? 'XDG' : base}${quote}`;
+      return {
+        url: `https://api.kraken.com/0/public/Depth?pair=${pair}&count=${LEVELS}`,
+        read: (b) => {
+          const book = Object.values(body(b).result ?? {})[0] as
+            | { bids?: unknown; asks?: unknown }
+            | undefined;
+          return [levels(book?.bids), levels(book?.asks)];
+        },
+      };
+    }
     default:
       return null;
   }

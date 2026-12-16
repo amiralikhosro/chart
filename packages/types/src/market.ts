@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Bar, Interval } from './core';
+import { AssetClass, Bar, Interval } from './core';
 
 export const BarsQuery = z.object({
   ticker: z.string().min(1),
@@ -74,8 +74,8 @@ export const ScreenerQuery = z.object({
   maxChange: optNum,
   /** Minimum 24h quote volume (USDT). */
   minVolume: optNum,
-  /** Spot pairs or perpetual swaps; both when omitted. */
-  market: z.enum(['spot', 'perp']).optional(),
+  /** Spot pairs, perpetuals, stocks (and ETFs), forex, indices, or commodities; all when omitted. */
+  market: z.enum(['spot', 'perp', 'stock', 'forex', 'index', 'commodity']).optional(),
   /** Minimum relative volume (24h vs the 30-day daily average). */
   minRelVolume: optNum,
   sort: ScreenerSort.default('volume'),
@@ -90,6 +90,8 @@ export const ScreenerRow = z.object({
   exchange: z.string(),
   name: z.string(),
   base: z.string(),
+  quote: z.string(),
+  assetClass: AssetClass,
   pricePrecision: z.number().int(),
   /** Rank by 24h quote volume when ingest last started (1 = most traded). */
   rank: z.number().int().nullable(),

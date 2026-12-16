@@ -10,6 +10,8 @@ function row(base: string, i: number, changePct: number) {
     exchange: 'BINANCE',
     name: `${base} / USDT`,
     base,
+    quote: 'USDT',
+    assetClass: 'crypto' as const,
     pricePrecision: 2,
     rank: i + 1,
     market: 'spot' as 'spot' | 'perp',
@@ -73,7 +75,7 @@ const bodyRows = (page: Page) => page.locator('tbody tr');
 test('screener: sortable live table, presets and search kept in the URL', async ({ page }) => {
   const requests = await mockScreener(page);
   await page.goto('/screener');
-  await expect(page.getByRole('heading', { name: 'Crypto screener' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Market screener' })).toBeVisible();
   await expect(bodyRows(page)).toHaveCount(4);
   await expect(bodyRows(page).first()).toContainText('BTC/USDT');
   await expect(bodyRows(page).first()).toContainText('+1.50%');

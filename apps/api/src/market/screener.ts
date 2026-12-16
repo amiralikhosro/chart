@@ -52,12 +52,16 @@ export function screenerSql(q: ScreenerQuery): { text: string; params: (string |
   const where: string[] = ['s.tier IS NOT NULL'];
   if (q.q) {
     const pattern = p(`%${q.q.replace(/[%_\\]/g, '\\$&')}%`);
-    where.push(`(s.ticker ILIKE ${pattern} OR s.name ILIKE ${pattern})`);
+    where.push(`(s.ticker ILIKE ${pattern} OR s.name ILIKE ${pattern} OR s.base ILIKE ${pattern})`);
   }
   if (q.exchange) where.push(`s.exchange = ${p(q.exchange)}`);
   // A closed set → literal SQL.
   if (q.market === 'perp') where.push(`s.asset_class = 'futures'`);
-  if (q.market === 'spot') where.push(`s.asset_class <> 'futures'`);
+  if (q.market === 'spot') where.push(`s.asset_class = 'crypto'`);
+  if (q.market === 'stock') where.push(`s.asset_class IN ('stock', 'etf')`);
+  if (q.market === 'forex') where.push(`s.asset_class = 'forex'`);
+  if (q.market === 'index') where.push(`s.asset_class = 'index'`);
+  if (q.market === 'commodity') where.push(`s.asset_class = 'commodity'`);
   if (q.minPrice !== undefined) where.push(`st.price >= ${p(q.minPrice)}`);
   if (q.maxPrice !== undefined) where.push(`st.price <= ${p(q.maxPrice)}`);
   if (q.minChange !== undefined) where.push(`st.change_pct_24h >= ${p(q.minChange)}`);
@@ -68,7 +72,7 @@ export function screenerSql(q: ScreenerQuery): { text: string; params: (string |
   const dir = q.dir === 'asc' ? 'ASC' : 'DESC';
   const text = `
     WITH rows AS (
-      SELECT s.ticker, s.exchange, s.name, s.base, s.price_precision, s.volume_rank,
+      SELECT s.ticker, s.exchange, s.name, s.base, s.quote, s.asset_class, s.price_precision, s.volume_rank,
              s.asset_class = 'futures' AS perp, st.funding_rate,
              st.price, st.change_pct_24h AS change_pct, st.high_24h AS high, st.low_24h AS low,
              st.volume_24h AS volume, st.quote_volume_24h AS quote_volume,

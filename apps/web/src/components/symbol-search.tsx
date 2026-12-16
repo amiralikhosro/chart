@@ -2,6 +2,7 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useId, useRef, useState } from 'react';
+import type { ScreenerQuery } from '@repo/types';
 import { useModal } from '@/lib/use-modal';
 import { CoinIcon } from '@/components/coin-icon';
 import { searchSymbols } from '@/lib/api';
@@ -19,6 +20,8 @@ export function SymbolSearch() {
   const [q, setQ] = useState('');
   // Provider filter; '' = every exchange.
   const [exchange, setExchange] = useState('');
+  // Market filter; '' = a mix of markets so stocks and commodities are visible.
+  const [market, setMarket] = useState<ScreenerQuery['market']>();
   const exchanges = useQuery({
     queryKey: ['exchanges'],
     queryFn: ({ signal }) => fetchExchanges(signal),
@@ -34,8 +37,8 @@ export function SymbolSearch() {
   useModal(dialogRef, () => setSearchOpen(false), searchOpen);
 
   const results = useQuery({
-    queryKey: ['symbols', q, exchange],
-    queryFn: ({ signal }) => searchSymbols(q, signal, exchange || undefined, 30),
+    queryKey: ['symbols', q, exchange, market],
+    queryFn: ({ signal }) => searchSymbols(q, signal, exchange || undefined, 30, market),
     enabled: searchOpen,
     placeholderData: (prev) => prev,
   });
@@ -139,6 +142,42 @@ export function SymbolSearch() {
         />
         <div
           role="tablist"
+          aria-label="Market"
+          className="flex gap-1 overflow-x-auto border-b border-border px-3 py-1.5"
+        >
+          {(
+            [
+              ['', 'All'],
+              ['stock', 'Stocks'],
+              ['commodity', 'Commodities'],
+              ['forex', 'Forex'],
+              ['index', 'Indices'],
+              ['spot', 'Crypto'],
+              ['perp', 'Perps'],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id || 'all-markets'}
+              type="button"
+              role="tab"
+              aria-selected={(market ?? '') === id}
+              onClick={() => {
+                setMarket(id || undefined);
+                setActive(0);
+                inputRef.current?.focus();
+              }}
+              className={`shrink-0 rounded-full border px-2.5 py-0.5 text-xs ${
+                (market ?? '') === id
+                  ? 'border-accent bg-accent/15 text-fg'
+                  : 'border-border text-fg-muted hover:text-fg'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <div
+          role="tablist"
           aria-label="Provider"
           className="flex gap-1 overflow-x-auto border-b border-border px-3 py-1.5"
         >
@@ -179,9 +218,19 @@ export function SymbolSearch() {
               <CoinIcon ticker={s.ticker} size={20} />
               <span className="w-28 font-mono font-semibold">{symbolOf(s.ticker)}</span>
               <span className="flex-1 truncate text-fg-muted">{s.name}</span>
-              {s.assetClass === 'futures' && (
+              {s.assetClass !== 'crypto' && (
                 <span className="rounded bg-accent/15 px-1.5 py-0.5 text-2xs font-medium text-accent">
-                  PERP
+                  {s.assetClass === 'futures'
+                    ? 'PERP'
+                    : s.assetClass === 'stock'
+                      ? 'STOCK'
+                      : s.assetClass === 'etf'
+                        ? 'ETF'
+                        : s.assetClass === 'forex'
+                          ? 'FX'
+                          : s.assetClass === 'commodity'
+                            ? 'FUT'
+                            : 'INDEX'}
                 </span>
               )}
               <span className="rounded bg-surface-raised px-1.5 py-0.5 text-2xs font-medium text-fg-muted">
