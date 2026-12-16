@@ -22,6 +22,11 @@ pnpm broker                   # paper-trading broker (fills simulated orders on 
 pnpm dev                      # web :3000, api :4000
 ```
 
+## Docker / Oracle Cloud
+
+- Local full stack: `pnpm docker:up` (see `docker-compose.yml`).
+- Public VM (production + Resend mail): copy `.env.production.example` → `.env`, set `PUBLIC_HOST` / `RESEND_API_KEY` / `BETTER_AUTH_SECRET`, then `bash scripts/oci-bootstrap.sh`. Guide: [`docs/deploy-oracle.md`](docs/deploy-oracle.md).
+
 ## Features
 
 - Live crypto charts from four exchanges — Binance (300 most traded USDT pairs), LBank (every USDT pair, plus its perpetuals: crypto, gold `LBANK:GOLDUSDT.P`, silver and stocks), Bybit and OKX (100 each), all from their public market-data APIs (no keys): 1m–1M intervals, candles / bars / line / area / Heikin Ashi, plus time-independent Renko, line break, Kagi, Point & Figure and range bars (Rust/WASM, box size from ATR(14))

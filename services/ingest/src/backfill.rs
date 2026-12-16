@@ -1,6 +1,8 @@
 //! Gap-filling backfill: from the last bar backfill confirmed (re-fetching it, since it may
 //! have been in progress) up to now, or `days` back on first run. Progress is persisted per
-//! page so an interrupted backfill resumes instead of leaving a hole.
+//! page so an interrupted backfill resumes instead of leaving a hole. Before each pass,
+//! recent history is scanned for holes so a `through_ts` that jumped past empty venue
+//! windows (or a failed page) is rewound and the gap is filled from the exchange again.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -21,6 +23,42 @@ fn now_ms() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
+fn now_secs() -> i64 {
+    now_ms() / 1000
+}
+
+/// How far behind `through_ts` to scan for holes left by skipped empty REST windows.
+const REPAIR_LOOKBACK_SECS: i64 = 2 * 86_400;
+
+/// Pull `through_ts` back to just before the first hole so the next page loop re-fetches it.
+async fn rewind_through_if_gapped(
+    pool: &PgPool,
+    table: Table,
+    inst: &Instrument,
+) -> Result<()> {
+    let step = table.step_ms() / 1000;
+    let Some(through) = store::backfilled_through(pool, table, inst.id).await? else {
+        return Ok(());
+    };
+    let from = (through - REPAIR_LOOKBACK_SECS).max(0);
+    let Some(before_gap) =
+        store::first_gap_before(pool, table, inst.id, from, through + step, step).await?
+    else {
+        return Ok(());
+    };
+    if before_gap < through {
+        store::set_backfilled_through(pool, table, inst.id, before_gap).await?;
+        tracing::warn!(
+            ticker = %inst.ticker,
+            table = table.name(),
+            through,
+            rewind_to = before_gap,
+            "rewound backfill past hole; re-fetching from exchange"
+        );
+    }
+    Ok(())
+}
+
 pub async fn instrument(
     rest: &Rest,
     pool: &PgPool,
@@ -28,6 +66,8 @@ pub async fn instrument(
     table: Table,
     days: i64,
 ) -> Result<usize> {
+    // Repair first: downtime + empty venue pages can leave `through_ts` past a hole.
+    rewind_through_if_gapped(pool, table, inst).await?;
     let mut start = match store::backfilled_through(pool, table, inst.id).await? {
         Some(t) => t * 1000,
         None => now_ms() - days * 86_400_000,
@@ -44,6 +84,10 @@ pub async fn instrument(
             Some(n) if n > start => start = n,
             _ => break,
         }
+        // Caught up with wall clock.
+        if start / 1000 >= now_secs() {
+            break;
+        }
     }
     Ok(total)
 }
@@ -52,7 +96,7 @@ pub async fn instrument(
 const CONCURRENCY: usize = 6;
 
 /// Retries of a backfill pass that had failures before its coverage is reported anyway.
-const MAX_FAILED_PASSES: u32 = 3;
+const MAX_FAILED_PASSES: u32 = 5;
 const RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Backfills one connection group's instruments. A trigger while a pass is running queues

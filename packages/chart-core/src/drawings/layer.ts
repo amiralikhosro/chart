@@ -296,7 +296,8 @@ export class DrawingLayer implements Primitive {
     }
     for (const lab of mergePriceAxisLabels(candidates)) {
       const { y, text, color } = lab;
-      this.priceTags.push({ coordinate: y, text, color, textColor: '#ffffff' });
+      // Pinned: stay on the drawing's y even when the axis is crowded/collapsed.
+      this.priceTags.push({ coordinate: y, text, color, textColor: '#ffffff', pinned: true });
     }
 
     // Time labels + span band: active placement or the primary selection only.

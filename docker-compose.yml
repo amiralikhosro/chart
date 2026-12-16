@@ -1,0 +1,172 @@
+# Full local stack: Postgres/Timescale + Redis + web + api + gateway + ingest (+ alerts/broker).
+# Usage:
+#   docker compose --env-file .env up -d --build
+# Browser URLs stay on localhost; containers talk to postgres/redis by service name.
+name: charting
+
+x-app-env: &app-env
+  DATABASE_URL: postgres://app:app@postgres:5432/app
+  REDIS_URL: redis://redis:6379
+  WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:3000}
+  BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET}
+  BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:4000}
+  API_PORT: "4000"
+  GATEWAY_PORT: "4100"
+  NODE_ENV: ${NODE_ENV:-development}
+  RESEND_API_KEY: ${RESEND_API_KEY:-}
+  MAIL_FROM: ${MAIL_FROM:-Charting <onboarding@resend.dev>}
+  NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4000}
+  NEXT_PUBLIC_GATEWAY_URL: ${NEXT_PUBLIC_GATEWAY_URL:-ws://localhost:4100/ws}
+  VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+  VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+  VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:alerts@localhost}
+  ALERTS_ALLOW_PRIVATE_WEBHOOKS: ${ALERTS_ALLOW_PRIVATE_WEBHOOKS:-false}
+  ALERTS_WEBHOOK_USE_PROXY: ${ALERTS_WEBHOOK_USE_PROXY:-false}
+  RUN_DB_MIGRATE: ${RUN_DB_MIGRATE:-0}
+
+x-ingest-env: &ingest-env
+  DATABASE_URL: postgres://app:app@postgres:5432/app
+  REDIS_URL: redis://redis:6379
+  INGEST_VENUES: ${INGEST_VENUES:-binance,lbank,bybit,okx,binance-perp,bybit-perp,okx-perp,lbank-perp}
+  INGEST_MAX_SYMBOLS: ${INGEST_MAX_SYMBOLS:-300}
+  INGEST_TOP: ${INGEST_TOP:-50}
+  BACKFILL_1M_DAYS: ${BACKFILL_1M_DAYS:-30}
+  BACKFILL_1M_DAYS_STANDARD: ${BACKFILL_1M_DAYS_STANDARD:-7}
+  BACKFILL_1D_DAYS: ${BACKFILL_1D_DAYS:-2600}
+  BINANCE_REST_URL: ${BINANCE_REST_URL:-https://data-api.binance.vision}
+  BINANCE_WS_URL: ${BINANCE_WS_URL:-wss://data-stream.binance.vision}
+  # Reach the host VPN/proxy (Clash etc.) from containers on Docker Desktop.
+  HTTPS_PROXY: ${HTTPS_PROXY:-http://host.docker.internal:10809}
+  HTTP_PROXY: ${HTTP_PROXY:-http://host.docker.internal:10809}
+  NO_PROXY: ${NO_PROXY:-lbkex.net,lbkex.com,lbank.com,openapi.lbank.com,lbkperp.lbank.com,localhost,127.0.0.1,postgres,redis,api,web,gateway,ingest,alerts,broker}
+
+services:
+  postgres:
+    image: timescale/timescaledb:latest-pg17
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+      POSTGRES_DB: app
+    ports: ['5432:5432']
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/10-init.sql:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U app -d app']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:8-alpine
+    command: ['redis-server', '--appendonly', 'yes']
+    ports: ['6379:6379']
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  api:
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile.node
+      target: api
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4000}
+        NEXT_PUBLIC_GATEWAY_URL: ${NEXT_PUBLIC_GATEWAY_URL:-ws://localhost:4100/ws}
+    environment:
+      <<: *app-env
+    ports: ['4000:4000']
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile.node
+      target: web
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4000}
+        NEXT_PUBLIC_GATEWAY_URL: ${NEXT_PUBLIC_GATEWAY_URL:-ws://localhost:4100/ws}
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      HOSTNAME: 0.0.0.0
+    ports: ['3000:3000']
+    depends_on:
+      - api
+    restart: unless-stopped
+
+  gateway:
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile.rust
+      target: gateway
+    environment:
+      REDIS_URL: redis://redis:6379
+      GATEWAY_PORT: "4100"
+    ports: ['4100:4100']
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  ingest:
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile.rust
+      target: ingest
+    environment:
+      <<: *ingest-env
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  alerts:
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile.rust
+      target: alerts
+    environment:
+      <<: *app-env
+      HTTPS_PROXY: ${HTTPS_PROXY:-http://host.docker.internal:10809}
+      NO_PROXY: ${NO_PROXY:-localhost,127.0.0.1,postgres,redis,api}
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    profiles: ['full']
+
+  broker:
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile.rust
+      target: broker
+    environment:
+      <<: *app-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    profiles: ['full']
+
+volumes:
+  pgdata:
+  redisdata:

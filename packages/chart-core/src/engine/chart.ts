@@ -1228,8 +1228,12 @@ export class ChartEngine implements ChartApi {
   }
 }
 
-/** Spread tags vertically so none overlap, keeping each as close to its value as possible. */
-export function layoutTags<T extends { coordinate: number; note?: string }>(
+/**
+ * Spread tags vertically so none overlap, keeping each as close to its value as possible.
+ * `pinned` tags (drawing price levels) stay on their coordinate so a crowded / collapsed
+ * scale never drifts the label off the drawing line; other tags pack around them.
+ */
+export function layoutTags<T extends { coordinate: number; note?: string; pinned?: boolean }>(
   tags: readonly T[],
   height: number,
 ): (T & { y: number })[] {
@@ -1237,17 +1241,34 @@ export function layoutTags<T extends { coordinate: number; note?: string }>(
     .map((t) => ({ ...t, y: t.coordinate, h: t.note ? LABEL_H * 2 - 2 : LABEL_H }))
     .filter((t) => t.y > -LABEL_H && t.y < height + LABEL_H)
     .sort((a, b) => a.y - b.y);
-  // Push down from the top, then back up from the bottom edge.
-  for (let i = 1; i < items.length; i++) {
-    const prev = items[i - 1]!;
-    const cur = items[i]!;
-    const prevBottom = prev.y - LABEL_H / 2 + prev.h;
-    const curTop = cur.y - LABEL_H / 2;
-    if (curTop < prevBottom + 1) cur.y = prevBottom + 1 + LABEL_H / 2;
+  for (const t of items) {
+    if (!t.pinned) continue;
+    // Clamp into the pane; never nudge away from the level for packing.
+    const half = LABEL_H / 2;
+    t.y = Math.min(Math.max(t.coordinate, half), height - t.h + half);
   }
+  // Push unpinned tags down past prior tags (pinned act as fixed obstacles).
+  for (let i = 1; i < items.length; i++) {
+    const cur = items[i]!;
+    if (cur.pinned) continue;
+    let y = cur.y;
+    for (let j = 0; j < i; j++) {
+      const prev = items[j]!;
+      const prevBottom = prev.y - LABEL_H / 2 + prev.h;
+      const curTop = y - LABEL_H / 2;
+      if (curTop < prevBottom + 1) y = prevBottom + 1 + LABEL_H / 2;
+    }
+    cur.y = y;
+  }
+  // Pull unpinned tags back up from the bottom / next obstacle.
   for (let i = items.length - 1; i >= 0; i--) {
     const cur = items[i]!;
-    const limit = i === items.length - 1 ? height : items[i + 1]!.y - LABEL_H / 2 - 1;
+    if (cur.pinned) continue;
+    let limit = height;
+    for (let j = i + 1; j < items.length; j++) {
+      const next = items[j]!;
+      limit = Math.min(limit, next.y - LABEL_H / 2 - 1);
+    }
     const bottom = cur.y - LABEL_H / 2 + cur.h;
     if (bottom > limit) cur.y -= bottom - limit;
   }

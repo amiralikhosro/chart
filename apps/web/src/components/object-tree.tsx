@@ -11,10 +11,11 @@ import { UiIcon } from './ui-icons';
 
 const LABEL = new Map<ToolId, string>(TOOLS.map((t) => [t.id, t.label]));
 
-const iconBtn =
-  'grid size-8 shrink-0 place-items-center rounded text-fg-muted hover:bg-surface-raised hover:text-fg';
-const textBtn =
-  'inline-flex h-8 items-center rounded px-2 text-fg-muted hover:bg-surface-raised hover:text-fg disabled:opacity-40';
+/** Compact toolbar / row action control — revealed on row hover. */
+const actionBtn =
+  'grid size-6 shrink-0 place-items-center rounded text-fg-muted opacity-0 transition-opacity duration-[var(--duration-ui)] ease-[var(--ease-out)] group-hover/row:opacity-50 hover:bg-surface-raised hover:text-fg hover:opacity-100! focus-visible:opacity-100! focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent';
+const headerBtn =
+  'inline-flex h-6 items-center rounded px-1.5 text-2xs text-fg-muted hover:bg-surface-raised hover:text-fg disabled:opacity-40';
 
 /** Display name: the user's, else the tool's. */
 export const drawingName = (d: Pick<Drawing, 'name' | 'tool'>) =>
@@ -76,8 +77,8 @@ export function ObjectTree() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex flex-wrap items-center gap-1 border-b border-border px-2 py-1.5 text-xs">
-        <span className="font-medium text-fg-muted">
+      <div className="flex items-center gap-0.5 border-b border-border px-2 py-1 text-2xs">
+        <span className="truncate font-medium text-fg-muted">
           {list.length} drawing{list.length === 1 ? '' : 's'}
         </span>
         <span className="ml-auto" />
@@ -90,7 +91,7 @@ export function ObjectTree() {
               { hidden: !allHidden },
             )
           }
-          className={textBtn}
+          className={headerBtn}
         >
           {allHidden ? 'Show all' : 'Hide all'}
         </button>
@@ -103,7 +104,7 @@ export function ObjectTree() {
               { locked: !allLocked },
             )
           }
-          className={textBtn}
+          className={headerBtn}
         >
           {allLocked ? 'Unlock all' : 'Lock all'}
         </button>
@@ -116,14 +117,14 @@ export function ObjectTree() {
             setConfirm(null);
           }}
           onBlur={() => setConfirm(null)}
-          className={`${textBtn} ${confirm === 'all' ? 'font-semibold text-down' : 'hover:text-down'}`}
+          className={`${headerBtn} ${confirm === 'all' ? 'font-semibold text-down' : 'hover:text-down'}`}
         >
-          {confirm === 'all' ? 'Confirm delete' : 'Delete all'}
+          {confirm === 'all' ? 'Confirm' : 'Delete all'}
         </button>
       </div>
 
       {list.length > 0 && (
-        <div className="flex items-center gap-1 border-b border-border px-2 py-1 text-xs">
+        <div className="flex items-center gap-1 border-b border-border px-2 py-1 text-2xs">
           {newGroup === null ? (
             <button
               type="button"
@@ -134,7 +135,7 @@ export function ObjectTree() {
                   : 'Select a drawing first'
               }
               onClick={() => setNewGroup('')}
-              className={textBtn}
+              className={headerBtn}
             >
               + New group
             </button>
@@ -156,9 +157,9 @@ export function ObjectTree() {
                 maxLength={40}
                 onChange={(e) => setNewGroup(e.target.value)}
                 onKeyDown={(e) => e.key === 'Escape' && setNewGroup(null)}
-                className="h-8 min-w-0 flex-1 rounded border border-border bg-bg px-1.5 outline-none focus:border-accent"
+                className="h-6 min-w-0 flex-1 rounded border border-border bg-bg px-1.5 text-xs outline-none focus:border-accent"
               />
-              <button type="submit" className={textBtn}>
+              <button type="submit" className={headerBtn}>
                 Create
               </button>
             </form>
@@ -170,21 +171,21 @@ export function ObjectTree() {
         <div
           role="toolbar"
           aria-label="Selected drawings"
-          className="flex flex-wrap items-center gap-1 border-b border-border bg-accent/10 px-2 py-1 text-xs"
+          className="flex flex-wrap items-center gap-0.5 border-b border-border bg-accent/10 px-2 py-1 text-2xs"
         >
           <span className="font-medium" data-testid="objects-selection">
             {picked.length} selected
           </span>
           <span className="ml-auto" />
-          <button type="button" className={textBtn} onClick={() => bulk(() => ({ hidden: true }))}>
+          <button type="button" className={headerBtn} onClick={() => bulk(() => ({ hidden: true }))}>
             Hide
           </button>
-          <button type="button" className={textBtn} onClick={() => bulk(() => ({ hidden: false }))}>
+          <button type="button" className={headerBtn} onClick={() => bulk(() => ({ hidden: false }))}>
             Show
           </button>
           <button
             type="button"
-            className={textBtn}
+            className={headerBtn}
             onClick={() => {
               const lock = !picked.every((d) => d.locked);
               bulk(() => ({ locked: lock }));
@@ -201,10 +202,10 @@ export function ObjectTree() {
                 if (v === '\u0000new') setMoveTo('');
                 else bulk(() => ({ group: v === '\u0000none' ? undefined : v }));
               }}
-              className="h-8 rounded border border-border bg-surface px-1"
+              className="h-6 rounded border border-border bg-surface px-1 text-2xs"
             >
               <option value="" disabled>
-                Move to group…
+                Move to…
               </option>
               {groups.map((g) => (
                 <option key={g} value={g}>
@@ -231,16 +232,16 @@ export function ObjectTree() {
                 maxLength={40}
                 onChange={(e) => setMoveTo(e.target.value)}
                 onKeyDown={(e) => e.key === 'Escape' && setMoveTo(null)}
-                className="h-8 w-28 rounded border border-border bg-bg px-1.5 outline-none focus:border-accent"
+                className="h-6 w-24 rounded border border-border bg-bg px-1.5 text-xs outline-none focus:border-accent"
               />
-              <button type="submit" className={textBtn}>
+              <button type="submit" className={headerBtn}>
                 Move
               </button>
             </form>
           )}
           <button
             type="button"
-            className={`${textBtn} hover:text-down`}
+            className={`${headerBtn} hover:text-down`}
             onClick={() => removeDrawings(picked.map((d) => d.id))}
           >
             Delete
@@ -253,7 +254,7 @@ export function ObjectTree() {
           No drawings on {ticker.split(':')[1] ?? ticker}. Pick a tool on the left toolbar.
         </p>
       ) : (
-        <ul aria-label="Drawings" className="min-h-0 flex-1 overflow-y-auto py-1">
+        <ul aria-label="Drawings" className="min-h-0 flex-1 overflow-y-auto py-0.5">
           {sections.map(({ group, items }) => {
             const ids = items.map((d) => d.id);
             const key = group ?? '';
@@ -277,102 +278,100 @@ export function ObjectTree() {
             if (group === null) return rows;
             return (
               <li key={key} aria-label={`Group ${group}`}>
-                {
-                  <div className="group flex items-center gap-1 px-2 py-1.5 text-sm font-medium text-fg-muted">
-                    <button
-                      type="button"
-                      aria-expanded={!folded}
-                      aria-label={`${folded ? 'Expand' : 'Collapse'} group ${group}`}
-                      onClick={() =>
-                        setCollapsed((c) => {
-                          const n = new Set(c);
-                          if (n.has(group)) n.delete(group);
-                          else n.add(group);
-                          return n;
-                        })
-                      }
-                      className="grid size-8 place-items-center rounded-md hover:bg-surface-raised hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
+                <div className="group/row flex items-center gap-0.5 px-1.5 py-1 text-xs font-medium text-fg-muted">
+                  <button
+                    type="button"
+                    aria-expanded={!folded}
+                    aria-label={`${folded ? 'Expand' : 'Collapse'} group ${group}`}
+                    onClick={() =>
+                      setCollapsed((c) => {
+                        const n = new Set(c);
+                        if (n.has(group)) n.delete(group);
+                        else n.add(group);
+                        return n;
+                      })
+                    }
+                    className="grid size-6 place-items-center rounded hover:bg-surface-raised hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
+                  >
+                    <svg
+                      width="8"
+                      height="8"
+                      viewBox="0 0 10 10"
+                      aria-hidden
+                      className={folded ? '' : 'rotate-90'}
                     >
-                      <svg
-                        width="10"
-                        height="10"
-                        viewBox="0 0 10 10"
-                        aria-hidden
-                        className={folded ? '' : 'rotate-90'}
-                      >
-                        <path
-                          d="M3.5 2 7 5 3.5 8"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="1.4"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        />
-                      </svg>
-                    </button>
-                    {renaming?.kind === 'group' && renaming.key === group ? (
-                      <RenameInput
-                        label={`Rename group ${group}`}
-                        initial={group}
-                        onDone={(name) => {
-                          if (name && name !== group) patch(ids, { group: name.slice(0, 40) });
-                          setRenaming(null);
-                        }}
+                      <path
+                        d="M3.5 2 7 5 3.5 8"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.4"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
                       />
-                    ) : (
-                      <span
-                        className="min-w-0 flex-1 truncate normal-case"
-                        onDoubleClick={() => setRenaming({ kind: 'group', key: group })}
-                        title="Double-click to rename"
-                      >
-                        {group} <span className="font-normal">({items.length})</span>
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      aria-label={`Rename group ${group}`}
-                      onClick={() => setRenaming({ kind: 'group', key: group })}
-                      className={iconBtn}
-                    >
-                      <UiIcon name="edit" />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={`${hidden ? 'Show' : 'Hide'} group ${group}`}
-                      onClick={() => patch(ids, { hidden: !hidden })}
-                      className={iconBtn}
-                    >
-                      <ToolIcon tool={hidden ? 'eye-off' : 'eye'} />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={`${locked ? 'Unlock' : 'Lock'} group ${group}`}
-                      onClick={() => patch(ids, { locked: !locked })}
-                      className={`${iconBtn} ${locked ? 'text-accent' : ''}`}
-                    >
-                      <ToolIcon tool="lock" />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={
-                        confirm === group
-                          ? `Confirm deleting group ${group}`
-                          : `Delete group ${group}`
-                      }
-                      onClick={() => {
-                        if (confirm !== group) return setConfirm(group);
-                        remove(ids);
-                        setConfirm(null);
+                    </svg>
+                  </button>
+                  {renaming?.kind === 'group' && renaming.key === group ? (
+                    <RenameInput
+                      label={`Rename group ${group}`}
+                      initial={group}
+                      onDone={(name) => {
+                        if (name && name !== group) patch(ids, { group: name.slice(0, 40) });
+                        setRenaming(null);
                       }}
-                      onBlur={() => setConfirm(null)}
-                      className={`${iconBtn} ${confirm === group ? 'text-down' : 'hover:text-down'}`}
+                    />
+                  ) : (
+                    <span
+                      className="min-w-0 flex-1 truncate normal-case"
+                      onDoubleClick={() => setRenaming({ kind: 'group', key: group })}
+                      title="Double-click to rename"
                     >
-                      <ToolIcon tool="trash" />
-                    </button>
-                  </div>
-                }
+                      {group} <span className="font-normal opacity-70">({items.length})</span>
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    aria-label={`Rename group ${group}`}
+                    onClick={() => setRenaming({ kind: 'group', key: group })}
+                    className={actionBtn}
+                  >
+                    <UiIcon name="edit" size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`${hidden ? 'Show' : 'Hide'} group ${group}`}
+                    onClick={() => patch(ids, { hidden: !hidden })}
+                    className={actionBtn}
+                  >
+                    <ActionIcon kind={hidden ? 'eye-off' : 'eye'} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`${locked ? 'Unlock' : 'Lock'} group ${group}`}
+                    onClick={() => patch(ids, { locked: !locked })}
+                    className={`${actionBtn} ${locked ? 'text-accent opacity-100!' : ''}`}
+                  >
+                    <ActionIcon kind="lock" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={
+                      confirm === group
+                        ? `Confirm deleting group ${group}`
+                        : `Delete group ${group}`
+                    }
+                    onClick={() => {
+                      if (confirm !== group) return setConfirm(group);
+                      remove(ids);
+                      setConfirm(null);
+                    }}
+                    onBlur={() => setConfirm(null)}
+                    className={`${actionBtn} ${confirm === group ? 'text-down opacity-100!' : 'hover:text-down'}`}
+                  >
+                    <ActionIcon kind="trash" />
+                  </button>
+                </div>
                 {!folded && (
-                  <ul aria-label={`${group} drawings`} className="ml-3 border-l border-border/60">
+                  <ul aria-label={`${group} drawings`} className="ml-2 border-l border-border/50 pl-0.5">
                     {rows}
                   </ul>
                 )}
@@ -397,14 +396,21 @@ function DrawingRow(props: {
 }) {
   const { d } = props;
   const name = drawingName(d);
+  // Locked stays faintly visible so state is readable without hovering; hide/show/delete wait on hover.
+  const lockedAlways = d.locked ? 'opacity-100!' : '';
   return (
     <li
-      className={`group flex items-center gap-1 px-2 py-1.5 text-sm ${
-        props.selected ? 'bg-accent/15' : 'hover:bg-surface-raised/60'
+      className={`group/row flex items-center gap-0.5 px-1.5 py-1 text-xs ${
+        props.selected ? 'bg-accent/15' : 'hover:bg-surface-raised/50'
       }`}
     >
-      <span className="shrink-0" style={{ color: d.style.color }}>
-        <ToolIcon tool={d.tool} />
+      <span
+        className={`grid size-5 shrink-0 place-items-center ${d.hidden ? 'opacity-40' : ''}`}
+        style={{ color: d.style.color }}
+      >
+        <span className="scale-75 origin-center">
+          <ToolIcon tool={d.tool} />
+        </span>
       </span>
       {props.renaming ? (
         <RenameInput
@@ -423,7 +429,9 @@ function DrawingRow(props: {
           onDoubleClick={() => props.onRename(true)}
           aria-pressed={props.selected}
           title="Click to select · Shift-click a range · Ctrl/⌘-click to add · double-click to rename"
-          className={`min-w-0 flex-1 truncate text-left ${d.hidden ? 'text-fg-muted line-through' : ''}`}
+          className={`min-w-0 flex-1 truncate text-left transition-opacity duration-[var(--duration-ui)] ${
+            d.hidden ? 'opacity-40' : ''
+          }`}
         >
           {name}
           {d.text ? (
@@ -432,7 +440,7 @@ function DrawingRow(props: {
             d.tool !== 'vertical-line' &&
             d.tool !== 'brush' &&
             d.tool !== 'highlighter' ? (
-            <span className="font-mono text-xs text-fg-muted">
+            <span className="font-mono text-2xs text-fg-muted">
               {' '}
               · {formatPrice(d.points[0].price, autoPrecision(d.points[0].price))}
             </span>
@@ -444,10 +452,9 @@ function DrawingRow(props: {
         value={d.group ?? ''}
         onChange={(e) => props.onPatch({ group: e.target.value || undefined })}
         title="Move to group"
-        // No width until hover/focus, so names get the room.
-        className="h-8 w-0 shrink-0 cursor-pointer appearance-none overflow-hidden rounded bg-transparent text-center text-xs text-fg-muted opacity-0 hover:bg-surface-raised focus-visible:w-8 focus-visible:opacity-100 group-hover:w-8 group-hover:opacity-100"
+        className={`${actionBtn} w-0 appearance-none overflow-hidden border-0 bg-transparent p-0 text-center text-2xs group-hover/row:w-6 focus-visible:w-6`}
       >
-        <option value="">No group</option>
+        <option value="">—</option>
         {props.groups.map((g) => (
           <option key={g} value={g}>
             {g}
@@ -458,37 +465,46 @@ function DrawingRow(props: {
         type="button"
         aria-label={`Rename ${name}`}
         onClick={() => props.onRename(true)}
-        className={`${iconBtn} w-0! overflow-hidden opacity-0 focus-visible:w-8! focus-visible:opacity-100 group-hover:w-8! group-hover:opacity-100`}
+        className={actionBtn}
       >
-        <UiIcon name="edit" />
+        <UiIcon name="edit" size={14} />
       </button>
       <button
         type="button"
         aria-label={`${d.hidden ? 'Show' : 'Hide'} ${name}`}
         aria-pressed={!!d.hidden}
         onClick={() => props.onPatch({ hidden: !d.hidden })}
-        className={iconBtn}
+        className={`${actionBtn} ${d.hidden ? 'opacity-100!' : ''}`}
       >
-        <ToolIcon tool={d.hidden ? 'eye-off' : 'eye'} />
+        <ActionIcon kind={d.hidden ? 'eye-off' : 'eye'} />
       </button>
       <button
         type="button"
         aria-label={`${d.locked ? 'Unlock' : 'Lock'} ${name}`}
         aria-pressed={!!d.locked}
         onClick={() => props.onPatch({ locked: !d.locked })}
-        className={`${iconBtn} ${d.locked ? 'text-accent' : ''}`}
+        className={`${actionBtn} ${d.locked ? 'text-accent' : ''} ${lockedAlways}`}
       >
-        <ToolIcon tool="lock" />
+        <ActionIcon kind="lock" />
       </button>
       <button
         type="button"
         aria-label={`Delete ${name}`}
         onClick={props.onDelete}
-        className={`${iconBtn} hover:text-down`}
+        className={`${actionBtn} hover:text-down`}
       >
-        <ToolIcon tool="trash" />
+        <ActionIcon kind="trash" />
       </button>
     </li>
+  );
+}
+
+/** Smaller 14×14 action glyphs so row buttons stay compact. */
+function ActionIcon({ kind }: { kind: 'eye' | 'eye-off' | 'lock' | 'trash' }) {
+  return (
+    <span className="inline-flex scale-[0.7] origin-center">
+      <ToolIcon tool={kind} />
+    </span>
   );
 }
 
@@ -512,7 +528,7 @@ function RenameInput(props: {
         if (e.key === 'Enter') props.onDone(v.trim());
         if (e.key === 'Escape') props.onDone(props.initial);
       }}
-      className="h-8 min-w-0 flex-1 rounded border border-accent bg-bg px-1.5 text-sm normal-case outline-none"
+      className="h-6 min-w-0 flex-1 rounded border border-accent bg-bg px-1.5 text-xs normal-case outline-none"
     />
   );
 }

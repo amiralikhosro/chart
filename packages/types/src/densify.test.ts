@@ -52,4 +52,21 @@ describe('densifyBars', () => {
     const out = densifyBars([bar(1, 5), bar(1, 9)], { from: 1, to: 3 });
     expect(out.map((b) => b.close)).toEqual([5, 5]);
   });
+
+  it('fills quiet minutes when step is 60', () => {
+    const out = densifyBars([bar(600, 10), bar(780, 12)], {
+      from: 600,
+      to: 900,
+      step: 60,
+    });
+    expect(out.map((b) => b.time)).toEqual([600, 660, 720, 780, 840]);
+    expect(out[1]).toEqual(flatBar(660, 10));
+    expect(out[2]).toEqual(flatBar(720, 10));
+    expect(out[3]).toEqual(bar(780, 12));
+    expect(out[4]).toEqual(flatBar(840, 12));
+  });
+
+  it('flatBars respects step', () => {
+    expect(flatBars(9, 100, 280, 60).map((b) => b.time)).toEqual([100, 160, 220]);
+  });
 });

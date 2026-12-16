@@ -224,6 +224,20 @@ describe('layoutTags', () => {
     for (let i = 1; i < ys.length; i++) expect(ys[i]! - ys[i - 1]!).toBeGreaterThanOrEqual(18);
     expect(Math.max(...ys) + 9).toBeLessThanOrEqual(200);
   });
+
+  it('keeps pinned drawing tags on their coordinate when the axis is crowded', () => {
+    const out = layoutTags(
+      [
+        { coordinate: 40 },
+        { coordinate: 42, pinned: true },
+        { coordinate: 44 },
+        { coordinate: 46, pinned: true },
+      ],
+      200,
+    );
+    const pinned = out.filter((t) => t.pinned);
+    expect(pinned.map((t) => t.y)).toEqual([42, 46]);
+  });
 });
 
 describe('labels', () => {

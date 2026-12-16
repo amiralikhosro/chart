@@ -1,6 +1,7 @@
 import type { Sql } from 'postgres';
 import {
   PerformancePeriod,
+  intervalSeconds,
   type Bar,
   type BarsQuery,
   type BarsResponse,
@@ -12,6 +13,7 @@ import {
   type SymbolInfo,
   type SymbolOverview,
 } from '@repo/types';
+import { continuousPage, densifyStep } from './continuous';
 import { createDepthSource } from './depth';
 import { PERIOD_SQL, screenerSql } from './screener';
 import { secondsPage } from './seconds';
@@ -88,6 +90,13 @@ export function createMarketRepo(sql: Sql, depthSource = createDepthSource()): M
       // 1s bars are trade-built (no row for a quiet second): page by time window and fill.
       if (interval === '1s') {
         const page = await secondsPage(sql, sym.id, first, upper, limit);
+        return { ticker, interval, ...page };
+      }
+      // Fixed-step intervals (1m…12h, 1D): fill quiet slots so downtime / illiquid holes
+      // don't chart as false gaps vs continuous exchange candles. 3D/1W/months stay raw.
+      const step = densifyStep(interval, intervalSeconds(interval) ?? q.stepSeconds);
+      if (step != null) {
+        const page = await continuousPage(sql, sym.id, interval, first, upper, limit, step);
         return { ticker, interval, ...page };
       }
       // Scan only the window that can hold `limit` buckets; widen once if gaps left it short.

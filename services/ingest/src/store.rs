@@ -295,6 +295,41 @@ pub async fn backfilled_through(
     .await?)
 }
 
+/// Open time of the bar just before the first hole in `[from, to]` (step = expected
+/// spacing). `None` when the range is empty or contiguous. Used to rewind
+/// `backfill_state` after downtime so a `through_ts` that jumped past missing venue
+/// pages is pulled back and the gap is re-fetched.
+pub async fn first_gap_before(
+    pool: &PgPool,
+    table: Table,
+    symbol_id: i32,
+    from: i64,
+    to: i64,
+    step_secs: i64,
+) -> Result<Option<i64>> {
+    let t = table.name();
+    let sql = format!(
+        "SELECT extract(epoch FROM prev_ts)::bigint FROM (
+           SELECT ts, lag(ts) OVER (ORDER BY ts) AS prev_ts
+           FROM {t}
+           WHERE symbol_id = $1
+             AND ts >= to_timestamp($2::double precision)
+             AND ts <= to_timestamp($3::double precision)
+         ) s
+         WHERE prev_ts IS NOT NULL
+           AND extract(epoch FROM ts) - extract(epoch FROM prev_ts) > $4::double precision
+         ORDER BY prev_ts
+         LIMIT 1"
+    );
+    Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+        .bind(symbol_id)
+        .bind(from)
+        .bind(to)
+        .bind(step_secs)
+        .fetch_optional(pool)
+        .await?)
+}
+
 pub async fn set_backfilled_through(
     pool: &PgPool,
     table: Table,
