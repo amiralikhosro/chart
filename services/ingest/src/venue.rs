@@ -280,7 +280,7 @@ impl Venue {
 
     /// How often a REST-polled venue refreshes live bars.
     pub fn poll_every(self) -> std::time::Duration {
-        std::time::Duration::from_secs(if self == Self::Dukascopy { 30 } else { 2 })
+        std::time::Duration::from_secs(2)
     }
 
     /// Bybit's `category` parameter.
@@ -491,7 +491,8 @@ impl Venue {
                 return providers::kraken_tickers(&pairs, &tickers);
             }
             Self::Yahoo => return yahoo_tickers(rest).await,
-            Self::Dukascopy => return crate::dukascopy::tickers(rest).await,
+            // Stats come from stored bars (`stats.rs`).
+            Self::Dukascopy => return Ok(Vec::new()),
             _ => {}
         }
         let (path, list) = match self {
@@ -509,7 +510,7 @@ impl Venue {
         Ok(rows.iter().filter_map(|r| self.ticker_row(r)).collect())
     }
 
-    fn ticker_row(self, r: &Value) -> Option<(String, Stats)> {
+    pub(crate) fn ticker_row(self, r: &Value) -> Option<(String, Stats)> {
         match self {
             Self::Lbank => {
                 let base = r["symbol"].as_str()?.strip_suffix("_usdt")?.to_uppercase();
@@ -609,7 +610,7 @@ impl Venue {
         Ok(rows.iter().filter_map(|r| self.funding_row(r)).collect())
     }
 
-    fn funding_row(self, r: &Value) -> Option<(String, Funding)> {
+    pub(crate) fn funding_row(self, r: &Value) -> Option<(String, Funding)> {
         let (sym, rate, next) = match self {
             Self::BinancePerp => (&r["symbol"], &r["lastFundingRate"], &r["nextFundingTime"]),
             Self::LbankPerp => (&r["s"], &r["f"], &r["n"]),
@@ -729,7 +730,8 @@ impl Venue {
     // ------------------------------------------------------------------ WebSocket
 
     /// Venues with a public trade stream, which is what 1s bars are built from: every crypto
-    /// venue. Listed markets and Dukascopy publish no live trades. Some venues need a
+    /// venue. Listed markets publish none; Dukascopy's 1s bars come from hourly tick files
+    /// (`dukascopy::run_seconds`). Some venues need a
     /// connection of their own for it (`separate_trades`).
     pub fn trade_streams(self) -> bool {
         !matches!(self, Self::Yahoo | Self::Dukascopy)
@@ -1220,11 +1222,20 @@ async fn yahoo_klines(
         start / 1000,
         end / 1000
     );
-    let chart = providers::yahoo_chart(&rest.get(&path).await?)?;
-    let mut bars = chart.bars;
+    let mut bars = match rest.get(&path).await {
+        Ok(body) => providers::yahoo_chart(&body)?.bars,
+        // The whole window is before the listing (ARM, IBIT): nothing here, go on.
+        Err(e) if before_listing(&e) => Vec::new(),
+        Err(e) => return Err(e),
+    };
     bars.retain(|b| b.time * 1000 >= start_ms);
     let next = (end < now).then_some(end.max(start_ms + 1));
     Ok((bars, next))
+}
+
+fn before_listing(e: &anyhow::Error) -> bool {
+    let text = e.to_string();
+    text.contains("-> 400") && text.contains("Data doesn't exist for startDate")
 }
 
 async fn yahoo_tickers(rest: &Rest) -> Result<Vec<(String, Stats)>> {
@@ -1569,6 +1580,12 @@ mod tests {
         let okx = serde_json::json!({"instId":"SOL-USDT","last":"70","open24h":"60","high24h":"71","low24h":"59","vol24h":"10","volCcy24h":"700"});
         assert_eq!(Venue::Okx.ticker_row(&okx).unwrap().0, "SOLUSDT");
         assert_eq!(Venue::parse(" LBank "), Some(Venue::Lbank));
+        assert!(before_listing(&anyhow::anyhow!(
+            "GET https://x -> 400 Bad Request: Data doesn't exist for startDate = 1, endDate = 2"
+        )));
+        assert!(!before_listing(&anyhow::anyhow!(
+            "GET https://x -> 404 Not Found"
+        )));
         assert_eq!(Venue::parse("dukascopy"), Some(Venue::Dukascopy));
         assert_eq!(Venue::Dukascopy.exchange(), "DUKASCOPY");
         assert!(Venue::Dukascopy.polls_rest());

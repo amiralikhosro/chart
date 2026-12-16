@@ -171,7 +171,7 @@ pub const LISTED: &[Listed] = &[
     s("COIN", "COIN", "Coinbase Global, Inc.", "NASDAQ", "stock"),
     s("MSTR", "MSTR", "Strategy Inc", "NASDAQ", "stock"),
     s("HOOD", "HOOD", "Robinhood Markets, Inc.", "NASDAQ", "stock"),
-    s("SQ", "XYZ", "Block, Inc.", "NYSE", "stock"),
+    s("XYZ", "XYZ", "Block, Inc.", "NYSE", "stock"),
     s("SNOW", "SNOW", "Snowflake Inc.", "NYSE", "stock"),
     s(
         "PANW",

@@ -1,5 +1,5 @@
 import type { Sql } from 'postgres';
-import { densifyBars, type Bar, type Interval } from '@repo/types';
+import { densifyBars, maxQuietGap, type Bar, type Interval } from '@repo/types';
 import { barsSql } from './sql';
 
 type BarRow = Record<keyof Bar, string | number>;
@@ -61,6 +61,19 @@ export async function continuousPage(
       volume: Number(r.volume),
     }))
     .reverse();
+  // A long hole (venue unreachable for days) is missing data: skip it instead of drawing a flat
+  // line, and page by bars, since a whole time window can fall inside it. `real` then holds
+  // the newest bars before `to`, whatever their age.
+  const maxGap = maxQuietGap(step);
+  const gapEnds = [...real.slice(1).map((b) => b.time), to];
+  if (real.some((b, i) => gapEnds[i]! - b.time - step > maxGap)) {
+    const start = real[0]!.time;
+    const all = densifyBars(real, { from: start, to, step, maxGap });
+    return {
+      bars: all.slice(-limit),
+      noMoreData: rows.length < limit && all.length <= limit,
+    };
+  }
   const before = real.filter((b) => b.time < pageFrom);
   const seed = seedRows[0] ? Number(seedRows[0].close) : (before.at(-1)?.close ?? null);
   const inPage = real.filter((b) => b.time >= pageFrom && b.time < to);

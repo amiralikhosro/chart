@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use ingest::backfill::Backfiller;
 use ingest::binance::Rest;
 use ingest::live::Group;
-use ingest::stats::{PolledStats, StatsFeed};
+use ingest::stats::{self, PolledStats, StatsFeed, TickerStream};
 use ingest::trades::TradeFeed;
 use ingest::universe::{self, Tier};
 use ingest::venue::Venue;
@@ -276,6 +276,16 @@ async fn start_venue(
             group.run().await;
         });
     }
+    if venue == Venue::Dukascopy {
+        tasks.spawn(ingest::dukascopy::run_seconds(
+            rest.clone(),
+            pool.clone(),
+            instruments.clone(),
+        ));
+    }
+    if venue == Venue::BinancePerp {
+        tasks.spawn(ingest::archive::run(pool.clone(), instruments.clone()));
+    }
     if venue.separate_trades() {
         let traded: Vec<Instrument> = instruments.iter().filter(|i| i.trades).cloned().collect();
         for (n, chunk) in deal(&traded, venue.trade_group_size())
@@ -296,6 +306,19 @@ async fn start_venue(
             });
         }
     }
+    spawn_stats(venue, rest, pool, ids, &instruments, tasks);
+    Ok(instruments.len())
+}
+
+/// Keeps the venue's 24h stats (and funding) fresh.
+fn spawn_stats(
+    venue: Venue,
+    rest: Arc<Rest>,
+    pool: &sqlx::PgPool,
+    ids: HashMap<String, i32>,
+    instruments: &[Instrument],
+    tasks: &mut tokio::task::JoinSet<()>,
+) {
     if venue == Venue::Binance {
         let ws_base = env("BINANCE_WS_URL", "wss://data-stream.binance.vision");
         tasks.spawn(
@@ -303,6 +326,18 @@ async fn start_venue(
                 ws_base,
                 pool: pool.clone(),
                 ids,
+            }
+            .run(),
+        );
+    } else if venue == Venue::Dukascopy {
+        tasks.spawn(stats::run_stored(pool.clone(), ids.into_values().collect()));
+    } else if TickerStream::serves(venue) {
+        tasks.spawn(
+            TickerStream {
+                venue,
+                pool: pool.clone(),
+                ids,
+                natives: instruments.iter().map(|i| i.native.clone()).collect(),
             }
             .run(),
         );
@@ -317,7 +352,6 @@ async fn start_venue(
             .run(),
         );
     }
-    Ok(instruments.len())
 }
 
 /// Every symbol by default: 1s bars exist only where trades are followed.

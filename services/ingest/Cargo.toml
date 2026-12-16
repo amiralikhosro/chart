@@ -23,6 +23,7 @@ tokio-tungstenite = { version = "0.30", features = ["native-tls"] }
 url = "2"
 dotenvy = "0.15"
 lzma-rs = "0.3"
+flate2 = "1"
 
 [lints]
 workspace = true

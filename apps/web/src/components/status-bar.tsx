@@ -4,6 +4,7 @@ import { memo, useEffect, useMemo, useState } from 'react';
 import type { RealtimeStatus } from '@/lib/realtime';
 import { getRealtime } from '@/lib/realtime-client';
 import { exchangeOf } from '@/lib/format';
+import { delayedSeconds, spotSeconds } from '@/lib/intervals';
 import { useWorkspace } from '@/lib/store';
 import { ApiStatus } from './api-status';
 import { TIME_ZONES, resolveZone, utcOffsetLabel } from '@/lib/time-zone';
@@ -19,10 +20,12 @@ const EXCHANGE_NAME: Record<string, string> = {
   LBANK: 'LBank',
   BYBIT: 'Bybit',
   OKX: 'OKX',
+  DUKASCOPY: 'Dukascopy',
 };
 
 export function StatusBar() {
-  const exchange = exchangeOf(useWorkspace((s) => s.ticker));
+  const ticker = useWorkspace((s) => s.ticker);
+  const exchange = exchangeOf(ticker);
   const [status, setStatus] = useState<RealtimeStatus>('connecting');
   useEffect(() => getRealtime().onStatus(setStatus), []);
   const dot = status === 'open' ? 'bg-up' : status === 'connecting' ? 'bg-fg-muted' : 'bg-down';
@@ -35,6 +38,8 @@ export function StatusBar() {
       <ApiStatus />
       <span className="ml-auto hidden md:inline">
         Data: {EXCHANGE_NAME[exchange] ?? exchange} public market data
+        {spotSeconds(ticker) &&
+          (delayedSeconds(ticker) ? ' (hourly, delayed)' : ', live quotes from Swissquote')}
       </span>
       <Clock />
     </footer>

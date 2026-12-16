@@ -48,13 +48,26 @@ describe('continuousPage', () => {
     expect(page.noMoreData).toBe(false);
   });
 
+  it('skips a hole of days instead of drawing a flat line, and keeps paging', async () => {
+    const day = 86_400;
+    const sql = fakeSql([row(20 * day, 44), row(20 * day - 7200, 43), row(5 * day, 60)], 60);
+    const page = await continuousPage(sql, 1, '1h', 0, 20 * day + 3600, 5, 3600);
+    expect(page.bars.map((b) => [b.time, b.close])).toEqual([
+      [5 * day, 60],
+      [20 * day - 7200, 43],
+      [20 * day - 3600, 43],
+      [20 * day, 44],
+    ]);
+    expect(page.noMoreData).toBe(true);
+  });
+
   it('queries a seed before the page window', async () => {
     const sql = fakeSql([], 5);
     await continuousPage(sql, 7, '1m', 0, 600, 5, 60);
-    expect(sql.unsafe).toHaveBeenCalledWith(expect.stringContaining('ORDER BY ts DESC LIMIT 1'), [
-      7,
-      300,
-    ]);
+    expect(sql.unsafe).toHaveBeenCalledWith(
+      expect.stringContaining('ORDER BY ts DESC LIMIT 1'),
+      [7, 300],
+    );
   });
 
   it('stops densifying before the first stored bar', async () => {
