@@ -2,10 +2,10 @@
  * Outgoing account email (verification codes, password resets).
  *
  * Development and tests print mail to the API log and every code is DEV_OTP, so no inbox is
- * needed. Production has no provider yet: `createMailer` refuses to start there, so a deploy
- * can never fall back to the fixed code or silently drop verification mail. Adding a provider
- * (Resend, SES, Postmark, SMTP...) means one `Mailer` implementation chosen here from env.
+ * needed. Production uses Resend when `RESEND_API_KEY` is set; without a key the API refuses
+ * to start so a deploy can never fall back to the fixed code or silently drop mail.
  */
+import { Resend } from 'resend';
 import type { Env } from '../env';
 
 export interface Mail {
@@ -23,22 +23,49 @@ export const DEV_OTP = '123456';
 
 export type OtpPurpose = 'sign-in' | 'email-verification' | 'forget-password' | 'change-email';
 
-export function createMailer(
-  env: Pick<Env, 'NODE_ENV'>,
-  log: (line: string) => void = console.log,
-): Mailer {
-  if (env.NODE_ENV === 'production') {
-    throw new Error(
-      'No email provider is configured: account email (verification codes, password resets) ' +
-        'cannot be sent in production. Add a Mailer in apps/api/src/lib/mailer.ts.',
-    );
-  }
+type MailerEnv = Pick<Env, 'NODE_ENV' | 'RESEND_API_KEY' | 'MAIL_FROM'>;
+
+function logMailer(log: (line: string) => void): Mailer {
   return {
     send(mail) {
       log(`[mail] to=${mail.to} subject="${mail.subject}"\n${mail.text}`);
       return Promise.resolve();
     },
   };
+}
+
+function resendMailer(apiKey: string, from: string, log: (line: string) => void): Mailer {
+  const resend = new Resend(apiKey);
+  return {
+    async send(mail) {
+      const { error } = await resend.emails.send({
+        from,
+        to: mail.to,
+        subject: mail.subject,
+        text: mail.text,
+      });
+      if (error) {
+        throw new Error(`Resend: ${error.message}`);
+      }
+      log(`[mail] sent via Resend to=${mail.to} subject="${mail.subject}"`);
+    },
+  };
+}
+
+export function createMailer(
+  env: MailerEnv,
+  log: (line: string) => void = console.log,
+): Mailer {
+  if (env.NODE_ENV === 'production') {
+    if (!env.RESEND_API_KEY) {
+      throw new Error(
+        'No email provider is configured: set RESEND_API_KEY (and optionally MAIL_FROM) ' +
+          'for production account email (verification codes, password resets).',
+      );
+    }
+    return resendMailer(env.RESEND_API_KEY, env.MAIL_FROM, log);
+  }
+  return logMailer(log);
 }
 
 const PRODUCT = 'Charting';

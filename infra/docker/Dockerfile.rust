@@ -1,0 +1,24 @@
+# Runtime-only images. Linux binaries must already exist under target/release/
+# (build them with scripts/docker-up.ps1 via a rust container).
+FROM docker.arvancloud.ir/library/debian:bookworm-slim AS runtime
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends ca-certificates libssl3 \
+  && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+
+FROM runtime AS gateway
+COPY target/release/gateway /usr/local/bin/gateway
+EXPOSE 4100
+CMD ["gateway"]
+
+FROM runtime AS ingest
+COPY target/release/ingest /usr/local/bin/ingest
+CMD ["ingest"]
+
+FROM runtime AS alerts
+COPY target/release/alerts /usr/local/bin/alerts
+CMD ["alerts"]
+
+FROM runtime AS broker
+COPY target/release/broker /usr/local/bin/broker
+CMD ["broker"]

@@ -1,0 +1,37 @@
+# Production override for public deploy (Oracle Cloud, VPS, etc.).
+# Usage:
+#   COMPOSE_PROFILES=full docker compose --env-file .env \
+#     -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+#
+# Set in .env (see .env.production.example):
+#   PUBLIC_HOST, WEB_ORIGIN, BETTER_AUTH_*, NEXT_PUBLIC_*, RESEND_API_KEY, MAIL_FROM
+name: charting
+
+services:
+  api:
+    environment:
+      NODE_ENV: production
+      RUN_DB_MIGRATE: "1"
+      RESEND_API_KEY: ${RESEND_API_KEY}
+      MAIL_FROM: ${MAIL_FROM:-Charting <onboarding@resend.dev>}
+
+  web:
+    build:
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL}
+        NEXT_PUBLIC_GATEWAY_URL: ${NEXT_PUBLIC_GATEWAY_URL}
+
+  # No host VPN/proxy on a cloud VM — reach exchanges directly unless you set HTTPS_PROXY.
+  ingest:
+    environment:
+      HTTPS_PROXY: ${HTTPS_PROXY:-}
+      HTTP_PROXY: ${HTTP_PROXY:-}
+
+  alerts:
+    environment:
+      NODE_ENV: production
+      HTTPS_PROXY: ${HTTPS_PROXY:-}
+
+  broker:
+    environment:
+      NODE_ENV: production

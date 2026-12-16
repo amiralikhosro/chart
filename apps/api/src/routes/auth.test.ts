@@ -165,8 +165,20 @@ describe('auth helpers', () => {
     expect(cleanName('x'.repeat(200))).toHaveLength(NAME_MAX);
   });
 
-  it('production refuses to start without an email provider', () => {
-    expect(() => createMailer({ NODE_ENV: 'production' })).toThrow(/email provider/);
-    expect(() => createMailer({ NODE_ENV: 'development' }, () => {})).not.toThrow();
+  it('production refuses to start without Resend', () => {
+    expect(() =>
+      createMailer({ NODE_ENV: 'production', RESEND_API_KEY: undefined, MAIL_FROM: 'a@b.co' }),
+    ).toThrow(/RESEND_API_KEY/);
+    expect(() => createMailer({ NODE_ENV: 'development', MAIL_FROM: 'a@b.co' }, () => {})).not.toThrow();
+  });
+
+  it('production uses Resend when a key is set', () => {
+    expect(() =>
+      createMailer({
+        NODE_ENV: 'production',
+        RESEND_API_KEY: 're_test',
+        MAIL_FROM: 'Charting <onboarding@resend.dev>',
+      }),
+    ).not.toThrow();
   });
 });

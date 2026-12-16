@@ -1,0 +1,35 @@
+.git
+.github
+.claude
+.run
+.turbo
+.docker-out
+graphify-out
+agent-transcripts
+**/coverage
+**/playwright-report
+**/test-results
+**/.turbo
+*.md
+!README.md
+.env
+.env.*
+!.env.example
+**/*.log
+**/Thumbs.db
+**/.DS_Store
+
+# Host installs / Next outputs (Node image builds these inside Linux)
+**/node_modules
+apps/web/.next
+apps/api/dist
+target-docker
+.cargo-docker
+
+# Rust build tree, except the four Linux release binaries used by Dockerfile.rust
+target/**
+!target/release/
+!target/release/gateway
+!target/release/ingest
+!target/release/alerts
+!target/release/broker

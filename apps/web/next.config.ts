@@ -32,6 +32,8 @@ function allowedDevOrigins(): string[] {
 }
 
 const config: NextConfig = {
+  // Compact runtime image for Docker (`apps/web/.next/standalone`).
+  output: 'standalone',
   // Workspace packages ship TypeScript source.
   transpilePackages: ['@repo/ui', '@repo/chart-core', '@repo/types'],
   reactStrictMode: true,

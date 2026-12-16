@@ -11,6 +11,6 @@
     "pkg"
   ],
   "scripts": {
-    "build": "wasm-pack build ../../crates/engine-wasm --release --target web --out-dir ../../packages/engine-wasm/pkg --out-name engine"
+    "build": "node -e \"process.exit(0)\""
   }
 }

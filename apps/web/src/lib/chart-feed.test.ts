@@ -89,8 +89,13 @@ describe('ChartFeed', () => {
     const feed = new ChartFeed(chart, deps, 'T', '1m');
     await feed.start();
     reconnect();
-    await vi.waitFor(() => expect(chart.updateBar).toHaveBeenCalledTimes(3));
-    expect(chart.updateBar.mock.calls.map(([b]) => b.time)).toEqual([120, 180, 240]);
+    await vi.waitFor(() => expect(chart.setBars).toHaveBeenCalledTimes(2));
+    expect(chart.setBars).toHaveBeenLastCalledWith([
+      bar(60),
+      bar(120, 7),
+      bar(180),
+      bar(240),
+    ]);
   });
 
   it('replaces the history when the gap is longer than one resync page', async () => {
@@ -103,7 +108,31 @@ describe('ChartFeed', () => {
     reconnect();
     await vi.waitFor(() => expect(chart.setBars).toHaveBeenCalledTimes(2));
     expect(chart.setBars).toHaveBeenLastCalledWith([bar(6000), bar(6060)]);
-    expect(chart.updateBar).not.toHaveBeenCalled();
+  });
+
+  it('merges densified tip bars into a hole left by downtime', async () => {
+    vi.useFakeTimers();
+    try {
+      const { chart, deps, reconnect } = setup([
+        page([bar(60), bar(300)]), // hole at 120..240 still on the chart after offline
+        page([bar(60), bar(120), bar(180), bar(240), bar(300)]),
+      ]);
+      const feed = new ChartFeed(chart, deps, 'T', '1m');
+      await feed.start();
+      reconnect();
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.waitFor(() => expect(chart.setBars).toHaveBeenCalledTimes(2));
+      expect(chart.setBars.mock.calls[1]![0]).toEqual([
+        bar(60),
+        bar(120),
+        bar(180),
+        bar(240),
+        bar(300),
+      ]);
+      feed.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('ignores results that land after dispose', async () => {
@@ -209,12 +238,18 @@ describe('ChartFeed', () => {
       }
     });
 
-    it('does not synthesize bars for other intervals', async () => {
+    it('fills quiet 1m slots when live jumps over a downtime hole', async () => {
       const { chart, deps, push } = setup([page([bar(60), bar(120)])]);
       const feed = new ChartFeed(chart, deps, 'T', '1m');
       await feed.start();
-      push(bar(600));
-      expect(chart.updateBar).toHaveBeenCalledTimes(1);
+      push(bar(360));
+      expect(chart.updateBar.mock.calls.map(([b]) => [b.time, b.volume])).toEqual([
+        [180, 0],
+        [240, 0],
+        [300, 0],
+        [360, 1],
+      ]);
+      feed.dispose();
     });
   });
 });

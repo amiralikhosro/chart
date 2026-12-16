@@ -6,6 +6,11 @@ export interface AxisLabel {
   text: string;
   color: string;
   textColor?: string;
+  /**
+   * Keep this tag at its exact coordinate when axis tags are packed. Drawing levels use
+   * this so a crowded / collapsed price scale never nudges the label off the line.
+   */
+  pinned?: boolean;
 }
 
 /** The chart as primitives see it. Coordinates are CSS px relative to the plot area. */

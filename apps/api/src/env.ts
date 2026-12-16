@@ -18,6 +18,14 @@ const Env = z.object({
     .min(32)
     .refine((s) => !/change-?me/i.test(s), 'Set a real BETTER_AUTH_SECRET (not the example value)'),
   BETTER_AUTH_URL: z.url(),
+  /** Resend API key — required in production for OTP / verification mail. */
+  RESEND_API_KEY: z
+    .string()
+    .min(1)
+    .optional()
+    .or(z.literal('').transform(() => undefined)),
+  /** From address for Resend (verify a domain in Resend, or use onboarding@resend.dev for tests). */
+  MAIL_FROM: z.string().min(3).default('Charting <onboarding@resend.dev>'),
   /** Web Push public key (base64url); push is off when unset. */
   VAPID_PUBLIC_KEY: z
     .string()

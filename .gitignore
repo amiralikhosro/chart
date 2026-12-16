@@ -4,9 +4,12 @@ dist/
 coverage/
 .turbo/
 target/
+target-docker/
+.docker-out/
 packages/engine-wasm/pkg/
 .env
 .env.local
+.env.production
 *.log
 .run/
 .DS_Store
