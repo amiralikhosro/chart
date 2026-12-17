@@ -2,7 +2,7 @@ use anyhow::Result;
 use serde::Serialize;
 use sqlx::{PgPool, Row};
 
-use crate::engine::{AlertDef, Condition, Line};
+use crate::engine::{AlertDef, Condition, Line, Move};
 use crate::script::{Bar, History, ScriptAlert};
 
 /// Price and drawing alerts: both are evaluated live on every 1m update.
@@ -212,6 +212,8 @@ fn bucket(interval: &str) -> Option<(&'static str, &'static str, i64)> {
 }
 
 /// The last `limit` bars of `ticker` at `interval` up to (excluding) `before`, oldest first.
+/// Markets that close have far fewer bars than the clock says, so a short first read is
+/// widened: 8x covers a 6.5 h trading day with weekends and holidays.
 pub async fn history(
     pool: &PgPool,
     ticker: &str,
@@ -219,10 +221,25 @@ pub async fn history(
     before: i64,
     limit: i64,
 ) -> Result<History> {
+    let h = history_since(pool, ticker, interval, before, limit, limit + 1).await?;
+    if i64::try_from(h.len())? >= limit {
+        return Ok(h);
+    }
+    history_since(pool, ticker, interval, before, limit, 8 * limit).await
+}
+
+async fn history_since(
+    pool: &PgPool,
+    ticker: &str,
+    interval: &str,
+    before: i64,
+    limit: i64,
+    steps: i64,
+) -> Result<History> {
     let Some((table, iv, step)) = bucket(interval) else {
         anyhow::bail!("unknown interval {interval}");
     };
-    let from = before - step * (limit + 1);
+    let from = (before - step * steps).max(0);
     // Constants from `bucket` only; ticker/times/limit are parameters.
     let sql = if iv.is_empty() {
         format!(
@@ -346,6 +363,46 @@ pub async fn latest_closes(pool: &PgPool) -> Result<Vec<(String, f64)>> {
         .iter()
         .map(|r| (r.get("ticker"), r.get("close")))
         .collect())
+}
+
+/// What each ticker with price alerts did since `since` (unix seconds): the last close before
+/// it, then the range and last close after it. Only bars that began after `since` count.
+pub async fn moves_since(pool: &PgPool, since: i64) -> Result<Vec<(String, f64, Move)>> {
+    let rows = sqlx::query(
+        "SELECT s.ticker, p.close AS prev, m.lo, m.hi, m.close FROM market.symbols s \
+         CROSS JOIN LATERAL (SELECT close FROM market.bars_1m \
+             WHERE symbol_id = s.id AND ts <= to_timestamp($1::float8) ORDER BY ts DESC LIMIT 1) p \
+         CROSS JOIN LATERAL (SELECT min(low) AS lo, max(high) AS hi, last(close, ts) AS close \
+             FROM market.bars_1m WHERE symbol_id = s.id AND ts > to_timestamp($1::float8)) m \
+         WHERE m.close IS NOT NULL AND s.ticker IN \
+             (SELECT ticker FROM alert WHERE status = 'active' AND kind = 'price')",
+    )
+    .bind(since as f64)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .iter()
+        .map(|r| {
+            let m = Move {
+                lo: r.get("lo"),
+                hi: r.get("hi"),
+                close: r.get("close"),
+            };
+            (r.get("ticker"), r.get("prev"), m)
+        })
+        .collect())
+}
+
+/// Active price alerts created before `since`: newer ones can't have missed it.
+pub async fn alerts_before(pool: &PgPool, since: i64) -> Result<std::collections::HashSet<String>> {
+    let ids: Vec<String> = sqlx::query_scalar(
+        "SELECT id::text FROM alert WHERE status = 'active' AND kind = 'price' \
+           AND created_at < to_timestamp($1::float8)",
+    )
+    .bind(since as f64)
+    .fetch_all(pool)
+    .await?;
+    Ok(ids.into_iter().collect())
 }
 
 /// Event retention: every-time alerts can write up to 1 440 rows a day.

@@ -40,8 +40,12 @@ fn unix_now() -> f64 {
         .map_or(0.0, |d| d.as_secs_f64())
 }
 
-/// Bars of history a script alert runs over (indicator warm-up).
-const SCRIPT_HISTORY: i64 = 500;
+/// Redis key: unix time up to which prices have been watched. Outlives a restart.
+const SEEN_KEY: &str = "alerts:seen";
+/// A gap shorter than this can't hide a bar from the live stream's next update.
+const MIN_GAP_SECS: i64 = 30;
+/// Crossings older than this are no news.
+const MAX_GAP_SECS: i64 = 86_400;
 
 struct Ctx {
     pool: PgPool,
@@ -59,6 +63,20 @@ struct Ctx {
 
 fn flag(key: &str) -> bool {
     std::env::var(key).is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+}
+
+/// Ctrl+C, or the SIGTERM `docker stop` sends.
+async fn shutdown_signal() {
+    use tokio::signal::unix::{SignalKind, signal};
+    match signal(SignalKind::terminate()) {
+        Ok(mut term) => tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = term.recv() => {}
+        },
+        Err(_) => {
+            let _ = tokio::signal::ctrl_c().await;
+        }
+    }
 }
 
 #[tokio::main]
@@ -96,10 +114,11 @@ async fn main() -> Result<()> {
     reload_all(&ctx).await?;
     tokio::spawn(watch_changes(ctx.clone(), listener));
     tokio::spawn(prune(ctx.clone()));
+    tokio::spawn(reload_periodically(ctx.clone()));
 
     tokio::select! {
         () = watch_prices(ctx.clone(), client) => {}
-        _ = tokio::signal::ctrl_c() => tracing::info!("shutting down"),
+        () = shutdown_signal() => tracing::info!("shutting down"),
     }
     Ok(())
 }
@@ -111,20 +130,75 @@ async fn listen(url: &str) -> Result<PgListener> {
 }
 
 async fn reload_all(ctx: &Ctx) -> Result<()> {
-    let all = db::load_all(&ctx.pool).await?;
-    let mut e = ctx.engine.lock().await;
-    e.replace_all(all);
+    load_alerts(ctx).await?;
     match db::latest_closes(&ctx.pool).await {
-        Ok(closes) => closes.iter().for_each(|(t, c)| e.seed(t, *c)),
+        Ok(closes) => {
+            let mut e = ctx.engine.lock().await;
+            for (t, c) in &closes {
+                e.seed(t, *c);
+            }
+        }
         Err(err) => tracing::warn!(error = %err, "could not seed last prices"),
     }
-    tracing::info!(active = e.len(), "alerts loaded");
+    let active = ctx.engine.lock().await.len();
+    let scripts = ctx.scripts.lock().await.len();
+    tracing::info!(active, scripts, "alerts loaded");
+    Ok(())
+}
+
+async fn load_alerts(ctx: &Ctx) -> Result<()> {
+    // Read under the lock: a NOTIFY handled in between would otherwise be undone by this
+    // older copy.
+    let mut e = ctx.engine.lock().await;
+    e.replace_all(db::load_all(&ctx.pool).await?);
     drop(e);
-    let scripts = db::load_scripts_all(&ctx.pool).await?;
     let mut s = ctx.scripts.lock().await;
-    s.replace_all(scripts);
-    tracing::info!(active = s.len(), "script alerts loaded");
+    s.replace_all(db::load_scripts_all(&ctx.pool).await?);
     ctx.scripts_changed.notify_one();
+    Ok(())
+}
+
+/// Notifications sent while Postgres was unreachable are lost without a trace.
+async fn reload_periodically(ctx: Arc<Ctx>) {
+    let mut every = tokio::time::interval(Duration::from_secs(60));
+    every.tick().await; // the initial load
+    loop {
+        every.tick().await;
+        if let Err(e) = load_alerts(&ctx).await {
+            tracing::warn!(error = %e, "periodic reload failed");
+        }
+    }
+}
+
+/// Fires price alerts whose level was crossed while nobody watched (this service or Redis
+/// was down), from the stored bars of that time.
+async fn catch_up(ctx: &Arc<Ctx>) -> Result<()> {
+    let mut redis = ctx.redis.clone();
+    let seen: Option<i64> = redis.get(SEEN_KEY).await?;
+    #[allow(clippy::cast_possible_truncation)]
+    let now = unix_now() as i64;
+    let Some(seen) = seen.filter(|t| (MIN_GAP_SECS..=MAX_GAP_SECS).contains(&(now - t))) else {
+        return Ok(());
+    };
+    let known = db::alerts_before(&ctx.pool, seen).await?;
+    if known.is_empty() {
+        return Ok(());
+    }
+    let moves = db::moves_since(&ctx.pool, seen).await?;
+    let mut e = ctx.engine.lock().await;
+    let fires: Vec<Fire> = moves
+        .into_iter()
+        .flat_map(|(ticker, prev, m)| e.missed(&ticker, prev, m, Instant::now(), &known))
+        .collect();
+    drop(e);
+    tracing::info!(
+        gap = now - seen,
+        fires = fires.len(),
+        "checked the gap for missed crossings"
+    );
+    for fire in fires {
+        tokio::spawn(deliver(ctx.clone(), fire));
+    }
     Ok(())
 }
 
@@ -188,6 +262,10 @@ async fn price_loop(ctx: &Arc<Ctx>, client: &redis::Client) -> redis::RedisResul
     let mut subscribed = std::collections::HashSet::<String>::new();
     let mut sync = true;
     tracing::info!("watching live prices");
+    if let Err(e) = catch_up(ctx).await {
+        tracing::warn!(error = %e, "missed crossings not checked");
+    }
+    let mut noted = Instant::now();
     loop {
         if sync {
             sync = false;
@@ -214,6 +292,16 @@ async fn price_loop(ctx: &Arc<Ctx>, client: &redis::Client) -> redis::RedisResul
         };
         let minute = msg.get_channel_name().ends_with(":1m");
         let payload: String = msg.get_payload()?;
+        // Prices are flowing: everything up to now has been seen.
+        if noted.elapsed() > Duration::from_secs(5) {
+            noted = Instant::now();
+            let mut redis = ctx.redis.clone();
+            tokio::spawn(async move {
+                #[allow(clippy::cast_possible_truncation)]
+                let now = unix_now() as i64;
+                let _: redis::RedisResult<()> = redis.set(SEEN_KEY, now).await;
+            });
+        }
         // Script channels also carry in-progress bars: only their closes matter.
         if !minute && !payload.contains("\"closed\":true") {
             continue;
@@ -269,7 +357,8 @@ async fn price_loop(ctx: &Arc<Ctx>, client: &redis::Client) -> redis::RedisResul
 
 async fn deliver(ctx: Arc<Ctx>, fire: Fire) {
     let a = &fire.alert;
-    let event = match db::record_fire(&ctx.pool, a, fire.price, fire.level).await {
+    let recorded = retry(|| db::record_fire(&ctx.pool, a, fire.price, fire.level)).await;
+    let event = match recorded {
         Ok(Some(e)) => e,
         Ok(None) => return, // no longer active (paused/edited/another instance won)
         Err(e) => {
@@ -291,6 +380,19 @@ async fn deliver(ctx: Arc<Ctx>, fire: Fire) {
     .await;
 }
 
+/// A fire must survive a short database outage: three more tries over ~15 seconds. The
+/// guarded UPDATE keeps a repeated write from recording twice.
+async fn retry<T, F: Future<Output = Result<T>>>(mut f: impl FnMut() -> F) -> Result<T> {
+    for wait in [1, 4, 10] {
+        match f().await {
+            Ok(v) => return Ok(v),
+            Err(e) => tracing::warn!(error = %e, wait, "recording a fire failed; retrying"),
+        }
+        tokio::time::sleep(Duration::from_secs(wait)).await;
+    }
+    f().await
+}
+
 /// Runs every script alert watching a just-closed bar and fires those whose condition
 /// holds on it.
 async fn evaluate_scripts(
@@ -300,14 +402,15 @@ async fn evaluate_scripts(
     closed: script::Bar,
     alerts: Vec<Arc<ScriptAlert>>,
 ) {
-    let mut history =
-        match db::history(&ctx.pool, &ticker, &interval, closed.time, SCRIPT_HISTORY).await {
-            Ok(h) => h,
-            Err(e) => {
-                tracing::error!(error = %e, %ticker, %interval, "script history failed");
-                return;
-            }
-        };
+    // All run over the same bars: enough for the one that needs most.
+    let bars = alerts.iter().map(|a| a.history_bars()).max().unwrap_or(0);
+    let mut history = match db::history(&ctx.pool, &ticker, &interval, closed.time, bars).await {
+        Ok(h) => h,
+        Err(e) => {
+            tracing::error!(error = %e, %ticker, %interval, "script history failed");
+            return;
+        }
+    };
     history.merge_last(closed);
     let history = Arc::new(history);
     for a in alerts {
@@ -324,7 +427,9 @@ async fn evaluate_scripts(
         if !fires {
             continue;
         }
-        let event = match db::record_script_fire(&ctx.pool, &a, closed.close, closed.time).await {
+        let recorded =
+            retry(|| db::record_script_fire(&ctx.pool, &a, closed.close, closed.time)).await;
+        let event = match recorded {
             Ok(Some(e)) => e,
             Ok(None) => continue, // fired for this bar already / no longer active
             Err(e) => {
@@ -337,14 +442,18 @@ async fn evaluate_scripts(
             ctx.scripts_changed.notify_one();
         }
         tracing::info!(alert = %a.id, %ticker, %interval, price = closed.close, "script alert fired");
-        notify(
-            &ctx,
-            &a.user_id,
-            a.webhook_url.as_deref(),
-            &a.webhook_secret,
-            &event,
-        )
-        .await;
+        // On its own: one user's slow webhook must not delay the next alert.
+        let ctx = ctx.clone();
+        tokio::spawn(async move {
+            notify(
+                &ctx,
+                &a.user_id,
+                a.webhook_url.as_deref(),
+                &a.webhook_secret,
+                &event,
+            )
+            .await;
+        });
     }
 }
 
@@ -363,18 +472,33 @@ async fn notify(
     if let Err(e) = published {
         tracing::warn!(error = %e, "publish failed");
     }
-    send_pushes(ctx, user_id, event).await;
-    if let Some(url) = webhook_url {
-        let status = match ctx.webhooks.deliver(url, secret, &body).await {
+    tokio::join!(send_pushes(ctx, user_id, event), async {
+        if let Some(url) = webhook_url {
+            send_webhook(ctx, url, secret, &body, event).await;
+        }
+    });
+}
+
+/// Up to three tries: receivers restart and rate-limit. The body carries the event's id, so
+/// a receiver that got one twice can tell.
+async fn send_webhook(ctx: &Ctx, url: &str, secret: &str, body: &str, event: &db::EventMsg) {
+    let mut status = 0;
+    for wait in [0, 5, 30] {
+        tokio::time::sleep(Duration::from_secs(wait)).await;
+        status = match ctx.webhooks.deliver(url, secret, body).await {
             Ok(code) => i16::try_from(code).unwrap_or(0),
             Err(e) => {
                 tracing::warn!(error = %e, alert = %event.alert_id, "webhook refused/failed");
                 0
             }
         };
-        if let Err(e) = db::set_webhook_status(&ctx.pool, &event.id, status).await {
-            tracing::warn!(error = %e, "webhook status not recorded");
+        // Anything else is the receiver's final answer.
+        if status != 0 && status != 408 && status != 429 && status < 500 {
+            break;
         }
+    }
+    if let Err(e) = db::set_webhook_status(&ctx.pool, &event.id, status).await {
+        tracing::warn!(error = %e, "webhook status not recorded");
     }
 }
 
