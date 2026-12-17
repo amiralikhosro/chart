@@ -1,6 +1,6 @@
 //! Name resolution, type checking and lowering to a slot-indexed IR.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 
@@ -251,6 +251,50 @@ pub const MAX_ORDER_CALLS: usize = 64;
 /// Every trade of a backtest carries its entry's id.
 pub const MAX_ID_LENGTH: usize = 64;
 
+/// ` (did you mean `x`?)` for the candidate a mistyped name most likely stands for.
+fn closest<'a>(name: &str, candidates: impl Iterator<Item = &'a str>) -> String {
+    let lower = name.to_lowercase();
+    let tail = |s: &str| s.rsplit('.').next().unwrap_or(s).to_owned();
+    let allowed = match lower.chars().count() {
+        0..=2 => 0,
+        3..=4 => 1,
+        _ => 2,
+    };
+    candidates
+        .filter_map(|c| {
+            // `sma` for `ta.sma` and `Close` for `close` beat a typo.
+            let d = if c.to_lowercase() == lower || (!name.contains('.') && tail(c) == lower) {
+                0
+            } else {
+                1 + distance(&lower, c)
+            };
+            (d <= allowed + usize::from(allowed > 0)).then_some((d, c))
+        })
+        .min()
+        .map_or_else(String::new, |(_, c)| format!(" (did you mean `{c}`?)"))
+}
+
+/// Edit distance, counting two swapped neighbours as one mistake.
+fn distance(a: &str, b: &str) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().take(64).collect(), b.chars().collect());
+    let mut d = vec![vec![0; b.len() + 1]; a.len() + 1];
+    for i in 0..=a.len() {
+        for j in 0..=b.len() {
+            d[i][j] = if i == 0 || j == 0 {
+                i + j
+            } else {
+                let change = d[i - 1][j - 1] + usize::from(a[i - 1] != b[j - 1]);
+                let mut v = change.min(d[i - 1][j] + 1).min(d[i][j - 1] + 1);
+                if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                    v = v.min(d[i - 2][j - 2] + 1);
+                }
+                v
+            };
+        }
+    }
+    d[a.len()][b.len()]
+}
+
 #[derive(Debug, Clone, Copy)]
 enum Binding {
     Slot { slot: usize, ty: Ty, var: bool },
@@ -273,6 +317,8 @@ struct Checker {
     drawing_calls: usize,
     order_calls: usize,
     strategy: bool,
+    /// Names whose declaration had an error: reported once, not again at every use.
+    failed: HashSet<String>,
 }
 
 /// Type-check and lower a parsed program. Collects every error it can find.
@@ -290,6 +336,7 @@ pub fn compile(program: &Program) -> Result<Compiled, Vec<Diagnostic>> {
         conditional: 0,
         drawing_calls: 0,
         order_calls: 0,
+        failed: HashSet::new(),
         strategy: matches!(
             program.header.as_ref().map(|h| h.kind),
             Some(Kind::Strategy)
@@ -441,12 +488,16 @@ impl Checker {
         match s {
             Stmt::Let { name, value, span } => {
                 // Inputs and literal numbers become constants (usable as TA lengths).
+                let errors = self.errors.len();
                 if let Some(cv) = self.as_const_binding(value, top) {
                     self.declare(name, *span, cv);
                     return None;
                 }
-                let (node, ty) = self.expr(value)?;
-                let ty = self.value_ty(ty, value.span)?;
+                if self.errors.len() > errors {
+                    self.failed.insert(name.clone());
+                    return None;
+                }
+                let (node, ty) = self.declared_value(name, value)?;
                 let slot = self.new_slot();
                 self.declare(
                     name,
@@ -460,8 +511,7 @@ impl Checker {
                 Some(Op::Set(slot, node))
             }
             Stmt::Var { name, value, span } => {
-                let (node, ty) = self.expr(value)?;
-                let ty = self.value_ty(ty, value.span)?;
+                let (node, ty) = self.declared_value(name, value)?;
                 let slot = self.new_slot();
                 self.declare(
                     name,
@@ -476,7 +526,7 @@ impl Checker {
             }
             Stmt::Reassign { name, value, span } => {
                 let Some(b) = self.lookup(name) else {
-                    self.err(*span, format!("unknown name `{name}`"));
+                    self.unknown(name, *span);
                     return None;
                 };
                 let Binding::Slot {
@@ -536,6 +586,29 @@ impl Checker {
                 }
             },
         }
+    }
+
+    /// The value of a `let`/`var`; a failed one is remembered so its uses stay quiet.
+    fn declared_value(&mut self, name: &str, value: &Expr) -> Option<(Node, Ty)> {
+        let v = self
+            .expr(value)
+            .and_then(|(n, ty)| Some((n, self.value_ty(ty, value.span)?)));
+        if v.is_none() {
+            self.failed.insert(name.to_owned());
+        }
+        v
+    }
+
+    fn unknown(&mut self, name: &str, span: Span) {
+        if self.failed.contains(name) {
+            return;
+        }
+        let own = self
+            .scopes
+            .iter()
+            .flat_map(|s| s.keys().map(String::as_str));
+        let hint = closest(name, builtins::VALUES.iter().map(|v| v.0).chain(own));
+        self.err(span, format!("unknown name `{name}`{hint}"));
     }
 
     fn new_slot(&mut self) -> usize {
@@ -682,6 +755,40 @@ impl Checker {
             if out[i].is_none() && !p.optional {
                 self.err(span, format!("{} needs `{}`", f.name, p.name));
                 return None;
+            }
+            // Output options and input limits are read once; anything else is ignored.
+            if let Some(e) = out[i]
+                && p.constant
+                && !f.name.starts_with("ta.")
+                && !(f.name == "hline" && p.name == "price")
+            {
+                let ok = match p.ty {
+                    Ty::Str => matches!(e.kind, ExprKind::Str(_)),
+                    Ty::Bool => matches!(e.kind, ExprKind::Bool(_)),
+                    Ty::Color => match &e.kind {
+                        ExprKind::Color(_) => true,
+                        ExprKind::Name(n) => builtins::color_value(n).is_some(),
+                        _ => false,
+                    },
+                    _ => match &e.kind {
+                        ExprKind::Num(_) => true,
+                        ExprKind::Neg(i) => matches!(i.kind, ExprKind::Num(_)),
+                        _ => false,
+                    },
+                };
+                if !ok {
+                    let want = match p.ty {
+                        Ty::Str => "text in quotes",
+                        Ty::Bool => "true or false",
+                        Ty::Color => "a fixed color, e.g. #e5484d or color.red",
+                        _ => "a plain number",
+                    };
+                    // A warning: scripts saved before this check must keep running.
+                    self.warnings.push(Diagnostic::warning(
+                        e.span,
+                        format!("{}: `{}` is ignored, it must be {want}", f.name, p.name),
+                    ));
+                }
             }
         }
         Some(out)
@@ -990,7 +1097,7 @@ impl Checker {
                         }
                         Some(Binding::Const { value, ty }) => (Node::Const(value), ty),
                         None => {
-                            self.err(e.span, format!("unknown name `{n}`"));
+                            self.unknown(n, e.span);
                             return None;
                         }
                     }
@@ -1037,6 +1144,16 @@ impl Checker {
                         Ty::Bool
                     }
                     BinOp::Eq | BinOp::Ne => {
+                        if at == Ty::Na || bt == Ty::Na {
+                            self.warnings.push(Diagnostic::warning(
+                                e.span,
+                                if *op == BinOp::Eq {
+                                    "comparing with `na` is never true: use `is_na(x)`"
+                                } else {
+                                    "comparing with `na` is always true: use `not is_na(x)`"
+                                },
+                            ));
+                        }
                         if !(at.fits(bt) || bt.fits(at)) {
                             self.err(
                                 e.span,
@@ -1105,14 +1222,15 @@ impl Checker {
         if builtins::func(n).is_some() {
             self.err(span, format!("`{n}` is a function: call it with ( )"));
         } else {
-            self.err(span, format!("unknown name `{n}`"));
+            self.unknown(n, span);
         }
         None
     }
 
     fn call(&mut self, name: &str, args: &[Arg], span: Span) -> Option<(Node, Ty)> {
         let Some(f) = builtins::func(name) else {
-            self.err(span, format!("unknown function `{name}`"));
+            let hint = closest(name, builtins::FUNCS.iter().map(|f| f.name));
+            self.err(span, format!("unknown function `{name}`{hint}"));
             return None;
         };
         if f.ret == Ty::Void {

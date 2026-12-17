@@ -45,14 +45,9 @@ impl Brick {
 
 fn finish(time: &[i64], bricks: &[Brick]) -> Bricks {
     let mut out = Bricks::default();
-    let mut k = 0;
-    for (i, b) in bricks.iter().enumerate() {
-        k = if i > 0 && bricks[i - 1].src == b.src {
-            k + 1
-        } else {
-            0
-        };
-        out.time.push(time[b.src] + k);
+    for b in bricks {
+        let t = time[b.src];
+        out.time.push(out.time.last().map_or(t, |&p| t.max(p + 1)));
         out.open.push(b.open);
         out.high.push(b.high);
         out.low.push(b.low);
@@ -237,6 +232,8 @@ pub fn point_and_figure(
     let down_level = |l: f64| (l / box_size - 1e-9).ceil() * box_size;
     #[allow(clippy::cast_precision_loss)]
     let rev = reversal as f64 * box_size;
+    // Relative to the box: prices can be far below 1e-9.
+    let eps = box_size * 1e-6;
     let base = up_level(first);
     let mut out: Vec<Brick> = Vec::new();
     let mut acc = 0.0;
@@ -245,28 +242,28 @@ pub fn point_and_figure(
         let (u, d) = (up_level(high[i]), down_level(low[i]));
         match out.last_mut() {
             None => {
-                if u >= base + box_size - 1e-9 {
+                if u >= base + box_size - eps {
                     out.push(Brick::span(i, base, u, std::mem::take(&mut acc)));
-                } else if d <= base - box_size + 1e-9 {
+                } else if d <= base - box_size + eps {
                     out.push(Brick::span(i, base, d, std::mem::take(&mut acc)));
                 }
             }
             Some(col) => {
                 let x = col.close > col.open;
-                if x && u > col.close + 1e-9 {
+                if x && u > col.close + eps {
                     *col = Brick {
                         volume: col.volume + std::mem::take(&mut acc),
                         ..Brick::span(col.src, col.open, u, 0.0)
                     };
-                } else if !x && d < col.close - 1e-9 {
+                } else if !x && d < col.close - eps {
                     *col = Brick {
                         volume: col.volume + std::mem::take(&mut acc),
                         ..Brick::span(col.src, col.open, d, 0.0)
                     };
-                } else if x && col.close - d >= rev - 1e-9 {
+                } else if x && col.close - d >= rev - eps {
                     let top = col.close - box_size;
                     out.push(Brick::span(i, top, d, std::mem::take(&mut acc)));
-                } else if !x && u - col.close >= rev - 1e-9 {
+                } else if !x && u - col.close >= rev - eps {
                     let bottom = col.close + box_size;
                     out.push(Brick::span(i, bottom, u, std::mem::take(&mut acc)));
                 } else {
@@ -321,9 +318,9 @@ pub fn range_bars(
             };
             let mut cur = first;
             loop {
-                let edge = if p > cur.low + range + 1e-12 {
+                let edge = if p > cur.low + range + range * 1e-9 {
                     cur.low + range
-                } else if p < cur.high - range - 1e-12 {
+                } else if p < cur.high - range - range * 1e-9 {
                     cur.high - range
                 } else {
                     break;

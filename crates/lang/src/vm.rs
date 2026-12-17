@@ -135,19 +135,78 @@ pub fn warmup_bars(c: &Compiled, given_inputs: &[f64]) -> usize {
         ConstVal::Lit(v) => v,
         ConstVal::Input(i) => inputs.get(i).copied().unwrap_or(1.0),
     };
-    c.ta.iter()
-        .map(|s| {
-            let length = konst(s.length).max(1.0) + konst(s.length2).max(1.0);
-            let bars = match s.kind {
-                TaKind::Ema | TaKind::Rma | TaKind::Rsi | TaKind::Atr => 8.0 * length,
-                _ => length,
-            };
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            let bars = bars.min(8.0 * crate::ta::MAX_LENGTH as f64) as usize;
-            bars
-        })
-        .max()
-        .unwrap_or(0)
+    let mut w = Warmup {
+        c,
+        konst: &konst,
+        slots: vec![0.0; c.slots],
+        most: 0.0,
+    };
+    w.ops(&c.ops);
+    // The bar itself, and the one before it for crossings.
+    let most = if w.most > 0.0 { w.most + 2.0 } else { 0.0 };
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let bars = most.min(8.0 * crate::ta::MAX_LENGTH as f64) as usize;
+    bars
+}
+
+/// History each value reaches back over: windows and offsets add up along a chain.
+struct Warmup<'a> {
+    c: &'a Compiled,
+    konst: &'a dyn Fn(ConstVal) -> f64,
+    slots: Vec<f64>,
+    most: f64,
+}
+
+impl Warmup<'_> {
+    fn ops(&mut self, ops: &[Op]) {
+        for op in ops {
+            match op {
+                Op::Set(s, n) | Op::Init(s, n) => {
+                    let v = self.node(n);
+                    self.slots[*s] = self.slots[*s].max(v);
+                }
+                Op::If(c, a, b) => {
+                    self.node(c);
+                    self.ops(a);
+                    self.ops(b);
+                }
+                Op::Alert { cond: n, .. }
+                | Op::Plot { value: n, .. }
+                | Op::Entry { direction: n, .. } => {
+                    self.node(n);
+                }
+                Op::Close { .. } | Op::CloseAll | Op::Draw(_) => {}
+            }
+        }
+    }
+
+    fn node(&mut self, n: &Node) -> f64 {
+        let offset = |w: &Self, o: &Node| match o {
+            Node::Const(v) => (w.konst)(*v).max(0.0),
+            _ => 500.0, // computed offset: unknown until the run
+        };
+        let v = match n {
+            Node::Const(_) | Node::Na | Node::Series(_) => 0.0,
+            Node::Slot(s) => self.slots[*s],
+            Node::SeriesAt(_, o) => offset(self, o) + self.node(o),
+            Node::SlotAt(s, o) => self.slots[*s] + offset(self, o) + self.node(o),
+            Node::Neg(a) | Node::Not(a) => self.node(a),
+            Node::Bin(_, a, b) => self.node(a).max(self.node(b)),
+            Node::Ternary(a, b, c) => self.node(a).max(self.node(b)).max(self.node(c)),
+            Node::Math(_, args) => args.iter().fold(0.0, |m: f64, a| m.max(self.node(a))),
+            Node::Ta(i, args) => {
+                let t = self.c.ta[*i];
+                let length = (self.konst)(t.length).max(1.0) + (self.konst)(t.length2).max(1.0);
+                let own = match t.kind {
+                    TaKind::Ema | TaKind::Rma | TaKind::Rsi | TaKind::Atr => 8.0 * length,
+                    _ => length,
+                };
+                own + args.iter().fold(0.0, |m: f64, a| m.max(self.node(a)))
+            }
+        };
+        self.most = self.most.max(v);
+        v
+    }
 }
 
 pub fn run(c: &Compiled, given_inputs: &[f64], bars: Bars<'_>) -> Output {
@@ -452,12 +511,12 @@ impl Vm<'_> {
             Node::Not(a) => f64::from(u8::from(!truthy(self.eval(a)))),
             Node::Bin(op, a, b) => match op {
                 BinOp::And => {
-                    let l = truthy(self.eval(a));
-                    f64::from(u8::from(l && truthy(self.eval(b))))
+                    let (l, r) = (truthy(self.eval(a)), truthy(self.eval(b)));
+                    f64::from(u8::from(l && r))
                 }
                 BinOp::Or => {
-                    let l = truthy(self.eval(a));
-                    f64::from(u8::from(l || truthy(self.eval(b))))
+                    let (l, r) = (truthy(self.eval(a)), truthy(self.eval(b)));
+                    f64::from(u8::from(l || r))
                 }
                 _ => {
                     let (x, y) = (self.eval(a), self.eval(b));
@@ -508,7 +567,9 @@ impl Vm<'_> {
                 let a1 = v.get(1).copied().unwrap_or(f64::NAN);
                 clean(match f {
                     MathFn::Abs => a0.abs(),
+                    MathFn::Max if a0.is_nan() || a1.is_nan() => f64::NAN,
                     MathFn::Max => a0.max(a1),
+                    MathFn::Min if a0.is_nan() || a1.is_nan() => f64::NAN,
                     MathFn::Min => a0.min(a1),
                     MathFn::Sqrt => a0.sqrt(),
                     MathFn::Log => a0.ln(),

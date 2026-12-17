@@ -36,7 +36,7 @@ Target is TA-Lib compatibility unless noted:
   HA       Heikin Ashi: close=(O+H+L+C)/4; open[0]=(O0+C0)/2, open[i]=(open[i-1]+close[i-1])/2;
            high=max(H, open, close); low=min(L, open, close).
   BRICKS   Time-independent charts. Each output bar has the time of the source bar that
-           created it + k seconds (k-th created by that bar). Volume accrues to the brick in
+           created it, or one second after the brick before it if that is later. Volume accrues to the brick in
            progress; a bar that creates bricks gives its accrued volume to the first one.
   RENKO    closes, fixed box. top/bottom = last brick's (first close initially); up brick
            [top, top+box] when close >= top+box, down [bottom-box, bottom] when
@@ -245,11 +245,9 @@ def volume_profile(h, l, v, rows, va=0.7):
 
 
 def brick_times(t, srcs):
-    out, prev, k = [], None, 0
+    out = []
     for s in srcs:
-        k = k + 1 if s == prev else 0
-        out.append(t[s] + k)
-        prev = s
+        out.append(max(t[s], out[-1] + 1) if out else t[s])
     return out
 
 

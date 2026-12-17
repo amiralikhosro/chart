@@ -117,12 +117,21 @@ impl Parser<'_> {
         }
     }
     fn end_of_stmt(&mut self) -> R<()> {
+        let after_call = matches!(self.t[self.i.saturating_sub(1)].tok, Tok::RParen);
         match self.peek() {
             Tok::Newline => {
                 self.bump();
                 Ok(())
             }
             Tok::Eof | Tok::RBrace => Ok(()),
+            Tok::Assign if after_call => Err(Diagnostic::error(
+                self.span(),
+                "scripts can't define functions: compute the value with `let`",
+            )),
+            Tok::Eq | Tok::Ne | Tok::Lt | Tok::Le | Tok::Gt | Tok::Ge => Err(Diagnostic::error(
+                self.span(),
+                "comparisons don't chain: write `30 < x and x < 70`",
+            )),
             other => Err(Diagnostic::error(
                 self.span(),
                 format!("expected end of line, found {}", describe(other)),
@@ -150,6 +159,12 @@ impl Parser<'_> {
             Tok::Str(s) => {
                 self.bump();
                 s
+            }
+            Tok::LParen => {
+                return Err(Diagnostic::error(
+                    self.span(),
+                    "the name comes before the settings: `indicator \"Name\" (overlay: true)`",
+                ));
             }
             other => {
                 return Err(Diagnostic::error(
@@ -206,8 +221,31 @@ impl Parser<'_> {
                     "use `let name = …` to declare, or `name := …` to update a `var`",
                 ))
             }
+            Tok::Ident(w) if (w == "for" || w == "while") && !self.next_is(&Tok::Dot) => {
+                Err(Diagnostic::error(
+                    start,
+                    "there are no loops: use the `ta.*` functions, or a `var` updated on every bar",
+                ))
+            }
+            Tok::Ident(w)
+                if matches!(
+                    self.t.get(self.i + 1).map(|t| &t.tok),
+                    Some(Tok::Plus | Tok::Minus | Tok::Star | Tok::Slash)
+                ) && self.t.get(self.i + 2).is_some_and(|t| {
+                    t.tok == Tok::Assign || t.tok == self.t[self.i + 1].tok && t.tok != Tok::Minus
+                }) =>
+            {
+                Err(Diagnostic::error(
+                    self.t[self.i + 1].span,
+                    format!("update a `var` with `{w} := {w} + …`"),
+                ))
+            }
             _ => Ok(Stmt::Expr(self.expr()?)),
         }
+    }
+
+    fn next_is(&self, tok: &Tok) -> bool {
+        self.t.get(self.i + 1).is_some_and(|t| t.tok == *tok)
     }
 
     fn if_stmt(&mut self) -> R<Stmt> {
@@ -215,6 +253,14 @@ impl Parser<'_> {
         self.bump(); // if
         let cond = self.expr()?;
         let then = self.block()?;
+        // `else` may start on a later line than the closing brace.
+        let next = self.t[self.i..]
+            .iter()
+            .take_while(|t| t.tok == Tok::Newline)
+            .count();
+        if matches!(self.t.get(self.i + next).map(|t| &t.tok), Some(Tok::Else)) {
+            self.i += next;
+        }
         let otherwise = if self.eat(&Tok::Else) {
             if matches!(self.peek(), Tok::If) {
                 // `else if` nests one level per branch.
@@ -244,7 +290,20 @@ impl Parser<'_> {
     }
 
     fn block_inner(&mut self) -> R<Vec<Stmt>> {
-        self.expect(&Tok::LBrace, "`{`")?;
+        match self.peek() {
+            Tok::LBrace => {}
+            Tok::Assign => return Err(Diagnostic::error(self.span(), "use `==` to compare")),
+            other => {
+                return Err(Diagnostic::error(
+                    self.span(),
+                    format!(
+                        "expected `{{`, found {}: the body goes in braces, `if cond {{ … }}`",
+                        describe(other)
+                    ),
+                ));
+            }
+        }
+        let open = self.bump().span;
         let mut out = Vec::new();
         loop {
             self.skip_newlines();
@@ -252,7 +311,10 @@ impl Parser<'_> {
                 return Ok(out);
             }
             if matches!(self.peek(), Tok::Eof) {
-                return Err(Diagnostic::error(self.span(), "missing `}`"));
+                return Err(Diagnostic::error(
+                    open,
+                    "missing `}`: this `{` is never closed",
+                ));
             }
             out.push(self.stmt()?);
             self.end_of_stmt()?;
@@ -260,6 +322,7 @@ impl Parser<'_> {
     }
 
     fn args(&mut self, close: &Tok) -> R<Vec<Arg>> {
+        let open = self.prev_span();
         let mut out = Vec::new();
         if self.eat(close) {
             return Ok(out);
@@ -280,6 +343,19 @@ impl Parser<'_> {
             });
             if self.eat(close) {
                 return Ok(out);
+            }
+            if self.eat(&Tok::Comma) {
+                continue;
+            }
+            if matches!(self.peek(), Tok::Assign) {
+                return Err(Diagnostic::error(
+                    self.span(),
+                    "named arguments use `:`, e.g. `color: color.red`",
+                ));
+            }
+            // Newlines don't end anything inside brackets, so the next token is on a later line.
+            if matches!(self.peek(), Tok::Eof) || self.span().line > self.prev_span().line {
+                return Err(Diagnostic::error(open, "this `(` is never closed"));
             }
             self.expect(&Tok::Comma, "`,` or `)`")?;
         }
