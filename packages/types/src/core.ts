@@ -109,7 +109,8 @@ export const SymbolInfo = z.object({
   assetClass: AssetClass,
   /** IANA timezone of the exchange session. */
   timezone: z.string(),
-  pricePrecision: z.number().int().min(0).max(12),
+  /** Decimals of the venue's tick; LBank lists coins priced at 1e-15. */
+  pricePrecision: z.number().int().min(0).max(20),
 });
 export type SymbolInfo = z.infer<typeof SymbolInfo>;
 

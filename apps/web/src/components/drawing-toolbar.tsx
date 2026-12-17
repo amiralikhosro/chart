@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { TOOL_GROUPS, TOOLS, type ToolGroup, type ToolId } from '@repo/chart-core';
 import { useShallow } from 'zustand/react/shallow';
 import { useWorkspace } from '@/lib/store';
@@ -8,6 +8,7 @@ import { patchDrawings } from '@/lib/drawing-actions';
 import { presetPatch, type ToolPreset } from '@/lib/drawing-presets';
 import { shortcutOf } from '@/lib/shortcuts';
 import { ToolIcon } from './tool-icons';
+import { UiIcon } from './ui-icons';
 
 /** "Trend line (Alt+T)". */
 const withShortcut = (tool: ToolId, label: string) => {
@@ -15,18 +16,121 @@ const withShortcut = (tool: ToolId, label: string) => {
   return k ? `${label} (${k})` : label;
 };
 
-const btn =
-  'grid size-9 place-items-center rounded-md text-fg-muted transition-[color,background-color,transform] duration-[var(--duration-ui)] ease-[var(--ease-out)] hover:bg-surface-raised hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent active:scale-[0.97]';
+const focusRing =
+  'focus-visible:z-10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent';
+const ease = 'transition-colors duration-[var(--duration-ui)] ease-[var(--ease-out)]';
+
+/** Shorter names where the group's own doesn't fit under its icon. */
+const CAPTION: Partial<Record<ToolGroup, string>> = { annotation: 'Notes' };
+
+/** Space between an open menu and the window's edges. */
+const EDGE = 8;
 
 /**
- * Group-menu marker: a small corner triangle (drawn, not a glyph). Quieter than a full
- * chevron beside every rail button, and it never covers the tool icon.
+ * One entry of the rail, the same shape for all: the icon does the thing, the full-height
+ * arrow beside it opens the menu, and the name below never changes, so a group is found in
+ * the same place whichever of its tools the icon shows.
  */
-function Chevron() {
+function RailItem(props: {
+  caption: string;
+  /** Accessible name and tooltip of the icon button. */
+  label: string;
+  title: string;
+  icon: ReactNode;
+  active: boolean;
+  disabled?: boolean;
+  onClick: () => void;
+  menu?: { label: string; open: boolean; onToggle: () => void; content: ReactNode };
+}) {
+  const { menu, active } = props;
+  const item = useRef<HTMLDivElement>(null);
   return (
-    <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden className="block">
-      <path d="M7 2.5V7H2.5z" fill="currentColor" />
-    </svg>
+    <div ref={item} className="w-full">
+      <div
+        className={`group flex h-8 w-full rounded-md ${ease} ${
+          active
+            ? 'bg-surface-raised text-accent ring-1 ring-inset ring-accent/40'
+            : menu?.open
+              ? 'bg-surface-raised text-fg'
+              : 'text-fg-muted hover:bg-surface-raised hover:text-fg'
+        } ${props.disabled ? 'pointer-events-none opacity-40' : ''}`}
+      >
+        <button
+          type="button"
+          aria-pressed={active}
+          aria-label={props.label}
+          title={props.title}
+          disabled={props.disabled}
+          onClick={props.onClick}
+          className={`relative grid min-w-0 flex-1 place-items-center rounded-md ${focusRing}`}
+        >
+          {props.icon}
+        </button>
+        {menu && (
+          <button
+            type="button"
+            aria-label={menu.label}
+            title={menu.label}
+            aria-haspopup="menu"
+            aria-expanded={menu.open}
+            onClick={menu.onToggle}
+            className={`grid w-6 shrink-0 place-items-center rounded-md ${ease} hover:bg-border hover:text-fg ${
+              menu.open ? 'bg-border text-fg' : ''
+            } ${focusRing}`}
+          >
+            <UiIcon name="chevron-right" size={14} />
+          </button>
+        )}
+      </div>
+      <span
+        aria-hidden
+        className={`block truncate pt-0.5 text-center text-2xs leading-tight ${
+          active ? 'text-accent' : 'text-fg-muted'
+        }`}
+      >
+        {props.caption}
+      </span>
+      {menu?.open && <Flyout anchor={item}>{menu.content}</Flyout>}
+    </div>
+  );
+}
+
+/** A rail menu: beside its entry, moved up as far as needed to fit in the window. */
+function Flyout(props: { anchor: React.RefObject<HTMLDivElement | null>; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [at, setAt] = useState<{ left: number; top: number } | null>(null);
+  const { anchor } = props;
+  useLayoutEffect(() => {
+    const place = () => {
+      const a = anchor.current?.getBoundingClientRect();
+      const menu = ref.current;
+      if (!a || !menu) return;
+      const top = Math.min(a.top, window.innerHeight - EDGE - menu.offsetHeight);
+      setAt({ left: a.right + EDGE, top: Math.max(EDGE, top) });
+    };
+    place();
+    window.addEventListener('resize', place);
+    // The rail scrolls on short windows: the menu follows its entry.
+    window.addEventListener('scroll', place, true);
+    return () => {
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+    };
+  }, [anchor]);
+  return (
+    <div
+      ref={ref}
+      // Fixed: the rail scrolls on short windows and would cut an absolute menu off.
+      style={{
+        left: at?.left ?? 0,
+        top: at?.top ?? 0,
+        maxHeight: `calc(100dvh - ${2 * EDGE}px)`,
+        visibility: at ? 'visible' : 'hidden',
+      }}
+      className="fixed z-40 w-64 overflow-y-auto rounded-lg border border-border bg-surface py-1 text-fg shadow-menu"
+    >
+      {props.children}
+    </div>
   );
 }
 
@@ -119,7 +223,7 @@ function ToolPresetRows(props: { tool: ToolId; label: string; onPick: () => void
   );
 }
 
-/** Left vertical toolbar: cursor, one button per tool group (remembers the last tool), magnet. */
+/** Left vertical toolbar: cursor, one entry per tool group (shows the last tool used), magnet. */
 export function DrawingToolbar() {
   const { activeTool, setActiveTool, magnet, toggleMagnet, magnetMode, setMagnetMode } =
     useWorkspace(
@@ -132,9 +236,9 @@ export function DrawingToolbar() {
         setMagnetMode: s.setMagnetMode,
       })),
     );
-  const [magnetMenu, setMagnetMenu] = useState(false);
   const [lastInGroup, setLastInGroup] = useState<Partial<Record<ToolGroup, ToolId>>>({});
-  const [open, setOpen] = useState<ToolGroup | null>(null);
+  /** One menu at a time. */
+  const [open, setOpen] = useState<ToolGroup | 'magnet' | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const toolPresets = useWorkspace((s) => s.toolPresets);
   const toolDefaultPresets = useWorkspace((s) => s.toolDefaultPresets);
@@ -156,197 +260,185 @@ export function DrawingToolbar() {
     };
   }, [open]);
 
+  // However a tool was picked (menu, shortcut, favorites), its group keeps showing it after
+  // the drawing is done, instead of jumping back to another icon.
   useEffect(() => {
-    if (!magnetMenu) return;
-    const close = (e: MouseEvent) =>
-      !root.current?.contains(e.target as Node) && setMagnetMenu(false);
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setMagnetMenu(false);
-    window.addEventListener('mousedown', close);
-    window.addEventListener('keydown', esc);
-    return () => {
-      window.removeEventListener('mousedown', close);
-      window.removeEventListener('keydown', esc);
-    };
-  }, [magnetMenu]);
+    const group = TOOLS.find((t) => t.id === activeTool)?.group;
+    if (group && activeTool) setLastInGroup((m) => ({ ...m, [group]: activeTool }));
+  }, [activeTool]);
 
-  const pick = (tool: ToolId, group: ToolGroup) => {
-    setLastInGroup((m) => ({ ...m, [group]: tool }));
+  const pick = (tool: ToolId) => {
     setActiveTool(tool);
     setOpen(null);
   };
+  const toggleMenu = (menu: ToolGroup | 'magnet') => setOpen((o) => (o === menu ? null : menu));
 
   return (
     <nav
       ref={root}
       aria-label="Drawing tools"
-      className="flex flex-col items-center gap-0.5 border-r border-border bg-surface px-1.5 py-2"
+      className="flex min-h-0 w-[4.25rem] flex-col items-center gap-1 overflow-y-auto overflow-x-hidden border-r border-border bg-surface px-1 py-2 [scrollbar-width:none]"
     >
-      <button
-        type="button"
-        className={`${btn} ${activeTool === null ? 'bg-surface-raised text-fg' : ''}`}
-        aria-pressed={activeTool === null}
-        aria-label="Cursor"
+      <RailItem
+        caption="Cursor"
+        label="Cursor"
         title="Cursor (Esc)"
+        icon={<ToolIcon tool="cursor" />}
+        active={activeTool === null}
         onClick={() => setActiveTool(null)}
-      >
-        <ToolIcon tool="cursor" />
-      </button>
-      <span className="my-1 h-px w-6 bg-border" aria-hidden />
+      />
+      <span className="my-1 h-px w-10 shrink-0 bg-border" aria-hidden />
       {TOOL_GROUPS.map(({ group, label }) => {
         const tools = TOOLS.filter((t) => t.group === group);
         const active = tools.some((t) => t.id === activeTool);
-        // Show the active tool (also when picked by a shortcut), else the last one used here.
         const current = active ? activeTool! : (lastInGroup[group] ?? tools[0]!.id);
+        const currentLabel = TOOLS.find((t) => t.id === current)!.label;
         const hasPresets = tools.some((t) => (toolPresets[t.id]?.length ?? 0) > 0);
         const currentPreset = toolPresets[current]?.find(
           (p) => p.id === toolDefaultPresets[current],
         );
         return (
-          <div key={group} className="relative flex">
-            <button
-              type="button"
-              className={`${btn} relative ${active ? 'bg-surface-raised text-accent ring-1 ring-inset ring-accent/40' : ''}`}
-              aria-pressed={active}
-              aria-label={TOOLS.find((t) => t.id === current)!.label}
-              title={`${withShortcut(current, TOOLS.find((t) => t.id === current)!.label)}${currentPreset ? ` · ${currentPreset.name}` : ''}`}
-              onClick={() => (active ? setActiveTool(null) : pick(current, group))}
-            >
-              <ToolIcon tool={current} />
-              {currentPreset && (
-                <span
-                  aria-hidden
-                  className="absolute right-1 top-1 size-1.5 rounded-full ring-1 ring-surface"
-                  style={{ background: currentPreset.style.color }}
-                />
-              )}
-            </button>
-            {(tools.length > 1 || hasPresets) && (
-              <button
-                type="button"
-                aria-label={`More ${label.toLowerCase()} tools`}
-                aria-expanded={open === group}
-                onClick={() => setOpen(open === group ? null : group)}
-                className="absolute -bottom-0.5 -right-0.5 grid size-3.5 place-items-end rounded-sm p-px text-fg-muted/60 hover:bg-surface-raised hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
-              >
-                <Chevron />
-              </button>
-            )}
-            {open === group && (
-              <ul
-                role="menu"
-                aria-label={label}
-                className="absolute left-11 top-0 z-40 max-h-[70vh] w-60 overflow-y-auto rounded-lg border border-border bg-surface py-1 shadow-menu"
-              >
-                <li className="px-3 py-1.5 text-xs font-medium text-fg-muted">{label}</li>
-                {tools.map((t) => (
-                  <li key={t.id}>
-                    <div className="flex items-center">
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => pick(t.id, group)}
-                        className={`flex min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left text-sm hover:bg-surface-raised ${
-                          t.id === activeTool ? 'text-accent' : ''
-                        }`}
-                      >
-                        <ToolIcon tool={t.id} />
-                        <span className="flex-1 truncate">{t.label}</span>
-                        {shortcutOf(t.id) && (
-                          <span className="text-xs text-fg-muted">{shortcutOf(t.id)}</span>
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitemcheckbox"
-                        aria-checked={favoriteTools.includes(t.id)}
-                        aria-label={
-                          favoriteTools.includes(t.id)
-                            ? `Remove ${t.label} from favorites`
-                            : `Add ${t.label} to favorites`
-                        }
-                        title={
-                          favoriteTools.includes(t.id)
-                            ? 'Remove from favorites toolbar'
-                            : 'Add to favorites toolbar'
-                        }
-                        onClick={() => toggleFavoriteTool(t.id)}
-                        className={`mr-2 grid size-8 place-items-center rounded-md hover:bg-surface-raised ${
-                          favoriteTools.includes(t.id)
-                            ? 'text-accent'
-                            : 'text-fg-muted hover:text-fg'
-                        }`}
-                      >
-                        <ToolIcon tool="star" />
-                      </button>
-                    </div>
-                    <ToolPresetRows tool={t.id} label={t.label} onPick={() => pick(t.id, group)} />
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
+          <RailItem
+            key={group}
+            caption={CAPTION[group] ?? label}
+            label={currentLabel}
+            title={`${withShortcut(current, currentLabel)}${currentPreset ? ` · ${currentPreset.name}` : ''}`}
+            active={active}
+            onClick={() => (active ? setActiveTool(null) : pick(current))}
+            icon={
+              <>
+                <ToolIcon tool={current} />
+                {currentPreset && (
+                  <span
+                    aria-hidden
+                    className="absolute right-0.5 top-1 size-1.5 rounded-full ring-1 ring-surface"
+                    style={{ background: currentPreset.style.color }}
+                  />
+                )}
+              </>
+            }
+            menu={
+              tools.length > 1 || hasPresets
+                ? {
+                    label: `More ${label.toLowerCase()} tools`,
+                    open: open === group,
+                    onToggle: () => toggleMenu(group),
+                    content: (
+                      <ul role="menu" aria-label={label}>
+                        <li className="px-3 py-1.5 text-xs font-medium text-fg-muted">{label}</li>
+                        {tools.map((t) => {
+                          const starred = favoriteTools.includes(t.id);
+                          return (
+                            <li key={t.id}>
+                              <div
+                                className={`flex items-center ${t.id === current ? 'bg-surface-raised/60' : ''}`}
+                              >
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  aria-current={t.id === current || undefined}
+                                  onClick={() => pick(t.id)}
+                                  className={`flex min-w-0 flex-1 items-center gap-2.5 px-3 py-2 text-left text-sm hover:bg-surface-raised ${
+                                    t.id === activeTool ? 'text-accent' : ''
+                                  }`}
+                                >
+                                  <ToolIcon tool={t.id} />
+                                  <span className="flex-1 truncate">{t.label}</span>
+                                  {shortcutOf(t.id) && (
+                                    <span className="text-xs text-fg-muted">
+                                      {shortcutOf(t.id)}
+                                    </span>
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  role="menuitemcheckbox"
+                                  aria-checked={starred}
+                                  aria-label={
+                                    starred
+                                      ? `Remove ${t.label} from favorites`
+                                      : `Add ${t.label} to favorites`
+                                  }
+                                  title={
+                                    starred
+                                      ? 'Remove from favorites toolbar'
+                                      : 'Add to favorites toolbar'
+                                  }
+                                  onClick={() => toggleFavoriteTool(t.id)}
+                                  className={`mr-2 grid size-8 place-items-center rounded-md hover:bg-surface-raised ${
+                                    starred ? 'text-accent' : 'text-fg-muted hover:text-fg'
+                                  }`}
+                                >
+                                  <ToolIcon tool="star" />
+                                </button>
+                              </div>
+                              <ToolPresetRows
+                                tool={t.id}
+                                label={t.label}
+                                onPick={() => pick(t.id)}
+                              />
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    ),
+                  }
+                : undefined
+            }
+          />
         );
       })}
-      <span className="my-1 h-px w-6 bg-border" aria-hidden />
-      <div className="relative flex">
-        <button
-          type="button"
-          className={`${btn} ${magnet ? 'bg-surface-raised text-accent' : ''}`}
-          aria-pressed={magnet}
-          aria-label={`Magnet (${magnetMode})`}
-          title={`${magnetMode === 'strong' ? 'Strong' : 'Weak'} magnet: snap points to open/high/low/close. Hold Ctrl/⌘ to invert while drawing.`}
-          onClick={toggleMagnet}
-        >
-          <ToolIcon tool="magnet" />
-          {magnet && (
-            <span aria-hidden className="absolute bottom-0.5 left-1 text-2xs font-bold">
-              {magnetMode === 'strong' ? 'S' : 'W'}
-            </span>
-          )}
-        </button>
-        <button
-          type="button"
-          aria-label="Magnet mode"
-          aria-expanded={magnetMenu}
-          onClick={() => setMagnetMenu((o) => !o)}
-          className="absolute -bottom-0.5 -right-0.5 grid size-3.5 place-items-end rounded-sm p-px text-fg-muted/60 hover:bg-surface-raised hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
-        >
-          <Chevron />
-        </button>
-        {magnetMenu && (
-          <ul
-            role="menu"
-            aria-label="Magnet mode"
-            className="absolute left-11 top-0 z-40 w-64 rounded-lg border border-border bg-surface py-1 shadow-menu"
-            onKeyDown={(e) => e.key === 'Escape' && setMagnetMenu(false)}
-          >
-            {(
-              [
-                ['weak', 'Weak magnet', 'Snaps when the pointer is near a bar’s O/H/L/C'],
-                ['strong', 'Strong magnet', 'Always snaps to the nearest O/H/L/C'],
-              ] as const
-            ).map(([mode, label, hint]) => (
-              <li key={mode}>
-                <button
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={magnet && magnetMode === mode}
-                  onClick={() => {
-                    setMagnetMode(mode);
-                    setMagnetMenu(false);
-                  }}
-                  className={`flex w-full flex-col px-3 py-2 text-left text-sm hover:bg-surface-raised ${
-                    magnet && magnetMode === mode ? 'text-accent' : ''
-                  }`}
-                >
-                  {label}
-                  <span className="text-xs text-fg-muted">{hint}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
+      <span className="my-1 h-px w-10 shrink-0 bg-border" aria-hidden />
+      <RailItem
+        caption="Magnet"
+        label={`Magnet (${magnetMode})`}
+        title={`${magnetMode === 'strong' ? 'Strong' : 'Weak'} magnet: snap points to open/high/low/close. Hold Ctrl/⌘ to invert while drawing.`}
+        active={magnet}
+        onClick={toggleMagnet}
+        icon={
+          <>
+            <ToolIcon tool="magnet" />
+            {magnet && (
+              <span aria-hidden className="absolute bottom-0.5 left-1 text-2xs font-bold">
+                {magnetMode === 'strong' ? 'S' : 'W'}
+              </span>
+            )}
+          </>
+        }
+        menu={{
+          label: 'Magnet mode',
+          open: open === 'magnet',
+          onToggle: () => toggleMenu('magnet'),
+          content: (
+            <ul role="menu" aria-label="Magnet mode">
+              {(
+                [
+                  ['weak', 'Weak magnet', 'Snaps when the pointer is near a bar’s O/H/L/C'],
+                  ['strong', 'Strong magnet', 'Always snaps to the nearest O/H/L/C'],
+                ] as const
+              ).map(([mode, label, hint]) => (
+                <li key={mode}>
+                  <button
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={magnet && magnetMode === mode}
+                    onClick={() => {
+                      setMagnetMode(mode);
+                      setOpen(null);
+                    }}
+                    className={`flex w-full flex-col px-3 py-2 text-left text-sm hover:bg-surface-raised ${
+                      magnet && magnetMode === mode ? 'text-accent' : ''
+                    }`}
+                  >
+                    {label}
+                    <span className="text-xs text-fg-muted">{hint}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ),
+        }}
+      />
       <HideAllButton />
     </nav>
   );
@@ -357,19 +449,18 @@ function HideAllButton() {
   const chart = useWorkspace((s) => s.chart);
   const list = useWorkspace((s) => s.drawings[s.ticker]);
   const hidden = !!list?.length && list.every((d) => d.hidden);
+  const label = hidden ? 'Show all drawings' : 'Hide all drawings';
   return (
-    <button
-      type="button"
-      className={`${btn} ${hidden ? 'bg-surface-raised text-accent' : ''}`}
-      aria-pressed={hidden}
-      aria-label={hidden ? 'Show all drawings' : 'Hide all drawings'}
-      title={hidden ? 'Show all drawings' : 'Hide all drawings'}
+    <RailItem
+      caption={hidden ? 'Show' : 'Hide'}
+      label={label}
+      title={label}
+      icon={<ToolIcon tool={hidden ? 'eye-off' : 'eye'} />}
+      active={hidden}
       disabled={!list?.length}
       onClick={() => {
         for (const d of list ?? []) chart?.updateDrawing(d.id, { hidden: !hidden });
       }}
-    >
-      <ToolIcon tool={hidden ? 'eye-off' : 'eye'} />
-    </button>
+    />
   );
 }

@@ -266,6 +266,10 @@ export class CanvasChart implements ChartCore {
     this.fitContent();
   }
 
+  resetScales(): void {
+    this.engine.resetScales();
+  }
+
   setBarCountdown(closeOf: ((barTime: number) => number) | null): void {
     this.countdown.setCloseTime(closeOf);
     this.countdown.setLastTime(this.bars.at(-1)?.time ?? null);

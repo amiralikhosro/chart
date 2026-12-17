@@ -384,6 +384,12 @@ export class ChartEngine implements ChartApi {
     this.invalidate();
   }
 
+  /** Every pane back to auto with no range: other data (a new symbol) is coming. */
+  resetScales(): void {
+    for (const pane of this.panes) pane.scale.reset();
+    this.invalidate();
+  }
+
   /** Crosshair at a bar (programmatic, e.g. synced from another chart); null clears. */
   setCrosshairIndex(index: number | null, price?: number): void {
     if (index === null) {
@@ -714,6 +720,7 @@ export class ChartEngine implements ChartApi {
   }
 
   private paneTicks(pane: Pane): { price: number; y: number }[] {
+    if (this.times.length === 0) return []; // no bars: any number on the axis is made up
     const s = pane.series[0];
     const mode = pane.effectiveMode();
     // Prices finer than the series' tick size are noise on the axis.

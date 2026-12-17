@@ -16,12 +16,12 @@ export function formatPrice(value: number, precision = 2): string {
 
 /**
  * Decimals for a price when the symbol's precision isn't known: 2 at 1 and above, else
- * enough to show 4 significant digits (0.1234, 0.00001234 for small caps), at most 10.
+ * enough to show 4 significant digits (0.1234, 0.00001234 for small caps), at most 20.
  */
 export function autoPrecision(price: number): number {
   const a = Math.abs(price);
   if (!(a > 0) || a >= 1) return 2;
-  return Math.min(10, Math.ceil(-Math.log10(a)) + 3);
+  return Math.min(20, Math.ceil(-Math.log10(a)) + 3);
 }
 
 export function formatPct(value: number): string {

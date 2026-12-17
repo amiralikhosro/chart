@@ -52,10 +52,18 @@ export class PriceScale {
     this.margins = margins;
   }
 
+  /** Forget a manual zoom or pan; the next data sets the range. */
+  reset(): void {
+    this.autoScale = true;
+    this.range = null;
+  }
+
   /** Sets the range from data extremes (scale space), leaving the margins free. */
   fit(min: number, max: number): void {
     if (!Number.isFinite(min) || !Number.isFinite(max)) return;
-    if (max - min < 1e-12 * Math.max(1, Math.abs(max))) {
+    // Relative to the price: coins trade down to 1e-15, where a fixed epsilon would call a
+    // real range flat.
+    if (max - min <= Math.max(1e-18, 1e-12 * Math.abs(max))) {
       const pad = Math.abs(max) * 0.01 || 1;
       min -= pad;
       max += pad;
@@ -156,6 +164,6 @@ export function priceTicks(
 
 /** Strips float noise (0.30000000000000004 → 0.3) at the precision of `step`. */
 function roundTo(v: number, step: number): number {
-  const decimals = Math.max(0, Math.min(12, -Math.floor(Math.log10(step)) + 2));
+  const decimals = Math.max(0, Math.min(20, -Math.floor(Math.log10(step)) + 2));
   return Number(v.toFixed(decimals));
 }
