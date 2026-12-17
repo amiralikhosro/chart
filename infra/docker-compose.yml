@@ -8,7 +8,8 @@ services:
       POSTGRES_PASSWORD: app
       POSTGRES_DB: app
     # Loopback only: Docker's port rules bypass ufw, and the password is the default one.
-    ports: ['127.0.0.1:5432:5432']
+    # Port taken by another project? Set POSTGRES_PORT in infra/.env (and in DATABASE_URL).
+    ports: ['127.0.0.1:${POSTGRES_PORT:-5432}:5432']
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./postgres/init.sql:/docker-entrypoint-initdb.d/10-init.sql:ro

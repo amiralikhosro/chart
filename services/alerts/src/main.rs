@@ -262,8 +262,12 @@ async fn price_loop(ctx: &Arc<Ctx>, client: &redis::Client) -> redis::RedisResul
     let mut subscribed = std::collections::HashSet::<String>::new();
     let mut sync = true;
     tracing::info!("watching live prices");
-    if let Err(e) = catch_up(ctx).await {
-        tracing::warn!(error = %e, "missed crossings not checked");
+    // Right after an outage the first use of a shared connection fails (that is how it learns
+    // it is dead), and the loop below moves SEEN_KEY on: without a retry the gap is lost.
+    for attempt in 1..=5 {
+        let Err(e) = catch_up(ctx).await else { break };
+        tracing::warn!(error = %e, attempt, "missed crossings not checked yet");
+        tokio::time::sleep(Duration::from_secs(attempt)).await;
     }
     let mut noted = Instant::now();
     loop {
