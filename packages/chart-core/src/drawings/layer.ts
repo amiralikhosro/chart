@@ -1,12 +1,6 @@
 import type { ProfileData } from '../profile-layer';
 import { mergePriceAxisLabels, showsAxisPrices } from './axis-labels';
-import {
-  axisPricesOn,
-  placeText,
-  styleColor,
-  textColorOf,
-  type TextFrame,
-} from './draw-utils';
+import { axisPricesOn, placeText, styleColor, textColorOf, type TextFrame } from './draw-utils';
 import { applyBoxHandle, boxCursor, boxHandlePx, boxHandles, type BoxHandle } from './box-handles';
 import { suspendInteraction } from '../interaction';
 import type { AxisLabel, ChartApi, PaneApi, Primitive } from '../engine/types';
@@ -285,10 +279,7 @@ export class DrawingLayer implements Primitive {
     }
     if (this.creating) {
       collect(
-        [
-          ...this.creating.points,
-          ...(this.creating.preview ? [this.creating.preview] : []),
-        ],
+        [...this.creating.points, ...(this.creating.preview ? [this.creating.preview] : [])],
         this.creating.tool,
         this.prototypeFor(this.creating.tool).style.color,
         true,
@@ -642,9 +633,7 @@ export class DrawingLayer implements Primitive {
     if (!this.chart) return null;
     const r = this.pane.clientRect();
     const p = { x: e.clientX - r.left, y: e.clientY - r.top };
-    return p.x >= 0 && p.y >= 0 && p.x <= this.chart.plotWidth() && p.y <= r.height
-      ? p
-      : null;
+    return p.x >= 0 && p.y >= 0 && p.x <= this.chart.plotWidth() && p.y <= r.height ? p : null;
   }
 
   /** A press inside the chart's plot area but in a pane other than the price series'. */

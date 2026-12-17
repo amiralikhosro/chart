@@ -27,6 +27,8 @@ class LayoutSync {
   private userId: string | null | undefined = undefined;
   /** Signed out and settled: workspace edits now are guest edits. */
   private guest = false;
+  /** Signed in, but the account's layouts can't be reached yet (retrying). */
+  private offline = false;
   /** A symbol opened by link (`/?symbol=`) that must survive the account layout loading. */
   private linked: string | null = null;
 
@@ -56,58 +58,77 @@ class LayoutSync {
       this.guest = true;
       return;
     }
-    await this.run(gen, async () => {
-      let layouts;
+    await this.load(gen);
+  }
+
+  /** Opens the account's layout; retried until the API answers, or autosave would stay off. */
+  private load(gen: number): Promise<void> {
+    return this.run(gen, async () => {
       try {
-        // Imports the local workspace as the first layout — once, server-side.
-        const local = layoutStateOf(useWorkspace.getState());
-        const res = await layoutsApi.bootstrap('My layout', local);
-        layouts = res.layouts;
-        if (!res.created && useWorkspace.getState().guestEdits) {
-          // The account already has layouts: keep what was built before signing in as a
-          // layout of its own and open it, rather than dropping it.
-          const name = `Before sign-in ${new Date().toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`;
-          let kept;
-          try {
-            kept = await layoutsApi.create(name, local);
-          } catch {
-            // Layout limit (or a bad state): leave the chart on screen, unsaved, rather than
-            // replacing it with an account layout.
-            useToasts.getState().push({
-              tone: 'error',
-              title: "Your chart isn't saved to your account yet",
-              body: 'Delete a layout you no longer need, then use "Save as" to keep this one.',
-            });
-            this.linked = null;
-            return;
-          }
-          useWorkspace.setState({ guestEdits: false });
-          this.adopt(gen, kept, false);
+        await this.loadOnce(gen);
+        this.offline = false;
+      } catch (e) {
+        if (gen === this.generation) {
+          this.offline = true;
+          this.backoff = Math.min(MAX_BACKOFF_MS, this.backoff * 2);
+          this.timer = setTimeout(() => void this.load(gen), this.backoff);
+        }
+        throw e;
+      }
+    });
+  }
+
+  private async loadOnce(gen: number): Promise<void> {
+    let layouts;
+    try {
+      // Imports the local workspace as the first layout — once, server-side.
+      const local = layoutStateOf(useWorkspace.getState());
+      const res = await layoutsApi.bootstrap('My layout', local);
+      layouts = res.layouts;
+      if (!res.created && useWorkspace.getState().guestEdits) {
+        // The account already has layouts: keep what was built before signing in as a
+        // layout of its own and open it, rather than dropping it.
+        const name = `Before sign-in ${new Date().toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`;
+        let kept;
+        try {
+          kept = await layoutsApi.create(name, local);
+        } catch {
+          // Layout limit (or a bad state): leave the chart on screen, unsaved, rather than
+          // replacing it with an account layout.
           useToasts.getState().push({
-            tone: 'info',
-            title: 'Your chart was saved to your account',
-            body: `The workspace you set up before signing in is now the layout "${kept.name}".`,
+            tone: 'error',
+            title: "Your chart isn't saved to your account yet",
+            body: 'Delete a layout you no longer need, then use "Save as" to keep this one.',
           });
           this.linked = null;
           return;
         }
         useWorkspace.setState({ guestEdits: false });
-      } catch {
-        // The local workspace may not validate (too large, stale schema): don't strand the
-        // user — open what exists, or start from defaults.
-        layouts = await layoutsApi.list();
-        if (layouts.length === 0)
-          layouts = [await layoutsApi.create('My layout', DEFAULT_LAYOUT_STATE)];
+        this.adopt(gen, kept, false);
+        useToasts.getState().push({
+          tone: 'info',
+          title: 'Your chart was saved to your account',
+          body: `The workspace you set up before signing in is now the layout "${kept.name}".`,
+        });
+        this.linked = null;
+        return;
       }
-      const remembered = layouts.find((l) => l.id === useWorkspace.getState().layout?.id);
-      const pick = remembered ?? layouts[0]!;
-      this.adopt(gen, await layoutsApi.get(pick.id));
-      if (this.linked && gen === this.generation) {
-        // A user change on top of the layout: autosave keeps it.
-        useWorkspace.getState().setTicker(this.linked);
-      }
-      this.linked = null;
-    });
+      useWorkspace.setState({ guestEdits: false });
+    } catch {
+      // The local workspace may not validate (too large, stale schema): don't strand the
+      // user — open what exists, or start from defaults.
+      layouts = await layoutsApi.list();
+      if (layouts.length === 0)
+        layouts = [await layoutsApi.create('My layout', DEFAULT_LAYOUT_STATE)];
+    }
+    const remembered = layouts.find((l) => l.id === useWorkspace.getState().layout?.id);
+    const pick = remembered ?? layouts[0]!;
+    this.adopt(gen, await layoutsApi.get(pick.id));
+    if (this.linked && gen === this.generation) {
+      // A user change on top of the layout: autosave keeps it.
+      useWorkspace.getState().setTicker(this.linked);
+    }
+    this.linked = null;
   }
 
   open(id: string): Promise<void> {
@@ -177,9 +198,20 @@ class LayoutSync {
         s.drawingStyle !== prev.drawingStyle ||
         s.magnet !== prev.magnet ||
         s.magnetMode !== prev.magnetMode;
-      if (changed && this.guest && !s.guestEdits) useWorkspace.setState({ guestEdits: true });
+      // Edits the account doesn't have yet are kept as a layout of their own on loading it.
+      if (changed && (this.guest || this.offline) && !s.guestEdits)
+        useWorkspace.setState({ guestEdits: true });
       if (!s.layout || this.synced === null) return;
       if (changed) this.schedule(AUTOSAVE_MS);
+    });
+    // The tab may be closing: don't sit out the autosave delay.
+    globalThis.document?.addEventListener('visibilitychange', () => {
+      if (document.hidden && this.timer && this.synced !== null) {
+        clearTimeout(this.timer);
+        this.timer = null;
+        const gen = this.generation;
+        void this.run(gen, () => this.save(gen));
+      }
     });
   }
 
@@ -189,6 +221,7 @@ class LayoutSync {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     this.synced = null;
+    this.offline = false;
     this.backoff = AUTOSAVE_MS;
     return ++this.generation;
   }

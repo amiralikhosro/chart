@@ -4,6 +4,11 @@
 
 use std::collections::HashMap;
 
+/// Bars every script alert gets (indicator warm-up)…
+const MIN_HISTORY: i64 = 500;
+/// …and the most any gets: each closed bar reads them from the database again.
+const MAX_HISTORY: i64 = 10_000;
+
 /// OHLCV history in the column layout `lang::Bars` borrows.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct History {
@@ -113,6 +118,14 @@ pub struct ScriptAlert {
 }
 
 impl ScriptAlert {
+    /// Bars of history to run over, so the result matches the chart's.
+    pub fn history_bars(&self) -> i64 {
+        let need = lang::warmup_bars(&self.compiled, &self.inputs);
+        i64::try_from(need)
+            .unwrap_or(MAX_HISTORY)
+            .clamp(MIN_HISTORY, MAX_HISTORY)
+    }
+
     /// Whether the condition holds on the last (just-closed) bar.
     pub fn fires_on_last(&self, h: &History) -> bool {
         if h.is_empty() {
@@ -236,6 +249,20 @@ mod tests {
         // The next closed bar no longer crosses.
         h.merge_last(bar(4 * 3600, 11.0));
         assert!(!a.fires_on_last(&h));
+    }
+
+    #[test]
+    fn slow_averages_get_enough_history() {
+        let bars = |src| alert(src).history_bars();
+        assert_eq!(
+            bars("indicator \"x\"\nalert(close > ta.sma(close, 20), \"m\")"),
+            500
+        );
+        assert!(bars("indicator \"x\"\nalert(close > ta.ema(close, 400), \"m\")") >= 3_200);
+        assert_eq!(
+            bars("indicator \"x\"\nalert(close > ta.ema(close, 5000), \"m\")"),
+            10_000
+        );
     }
 
     #[test]

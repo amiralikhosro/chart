@@ -40,6 +40,15 @@ export class TimeScale {
     return { from: this.toLogical(0), to: this.toLogical(this.width) };
   }
 
+  /**
+   * One more bar at the end. The view follows it, unless the user scrolled back so far that
+   * the last bar is off screen: then the same bars stay in view.
+   */
+  append(): void {
+    if (this.rightOffset < -0.5) this.rightOffset -= 1;
+    this.count++;
+  }
+
   /** Show bars `from..to` edge to edge (half a bar of air on each side). */
   setVisible(range: LogicalRange): void {
     const bars = Math.max(1, range.to - range.from + 1);

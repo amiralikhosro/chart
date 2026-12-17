@@ -37,10 +37,21 @@ export function searchSymbols(
   );
 }
 
-export function fetchQuotes(tickers: string[], signal?: AbortSignal) {
-  return get(
-    `/v1/quotes?${new URLSearchParams({ tickers: tickers.join(',') })}`,
-    z.object({ quotes: z.array(Quote) }),
-    signal,
-  ).then((r) => r.quotes);
+/** The API's limit per request. */
+const QUOTES_PER_REQUEST = 100;
+
+export async function fetchQuotes(tickers: string[], signal?: AbortSignal) {
+  const pages: string[][] = [];
+  for (let i = 0; i < tickers.length; i += QUOTES_PER_REQUEST)
+    pages.push(tickers.slice(i, i + QUOTES_PER_REQUEST));
+  const res = await Promise.all(
+    pages.map((p) =>
+      get(
+        `/v1/quotes?${new URLSearchParams({ tickers: p.join(',') })}`,
+        z.object({ quotes: z.array(Quote) }),
+        signal,
+      ),
+    ),
+  );
+  return res.flatMap((r) => r.quotes);
 }

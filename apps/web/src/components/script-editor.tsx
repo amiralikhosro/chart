@@ -232,7 +232,11 @@ export function ScriptEditor() {
                 className="flex w-full gap-2 px-3 py-1.5 text-left hover:bg-surface-raised"
               >
                 <span className={d.severity === 'error' ? 'text-down' : 'text-accent'}>
-                  {d.severity === 'error' ? <UiIcon name="close" size={14} /> : <UiIcon name="warning" size={14} />}
+                  {d.severity === 'error' ? (
+                    <UiIcon name="close" size={14} />
+                  ) : (
+                    <UiIcon name="warning" size={14} />
+                  )}
                 </span>
                 <span className="flex-1">{d.message}</span>
                 <span className="font-mono text-fg-muted">

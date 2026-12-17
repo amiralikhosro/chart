@@ -36,7 +36,17 @@ export function DrawingProperties() {
     propertiesBarOffset,
     setPropertiesBarOffset,
   } = useWorkspace(
-    useShallow((s) => ({ chart: s.chart, ticker: s.ticker, drawings: s.drawings, selectedDrawing: s.selectedDrawing, selectedDrawings: s.selectedDrawings, setDrawingStyle: s.setDrawingStyle, setAlertDraft: s.setAlertDraft, propertiesBarOffset: s.propertiesBarOffset, setPropertiesBarOffset: s.setPropertiesBarOffset })),
+    useShallow((s) => ({
+      chart: s.chart,
+      ticker: s.ticker,
+      drawings: s.drawings,
+      selectedDrawing: s.selectedDrawing,
+      selectedDrawings: s.selectedDrawings,
+      setDrawingStyle: s.setDrawingStyle,
+      setAlertDraft: s.setAlertDraft,
+      propertiesBarOffset: s.propertiesBarOffset,
+      setPropertiesBarOffset: s.setPropertiesBarOffset,
+    })),
   );
   const many = selectedDrawings.length > 1;
   const d = selectedDrawing ? drawings[ticker]?.find((x) => x.id === selectedDrawing) : undefined;
@@ -84,7 +94,12 @@ export function DrawingProperties() {
         aria-label="Move properties bar"
         title="Drag to move"
         onPointerDown={(e) =>
-          startFloatDrag(e.nativeEvent, e.currentTarget, propertiesBarOffset, setPropertiesBarOffset)
+          startFloatDrag(
+            e.nativeEvent,
+            e.currentTarget,
+            propertiesBarOffset,
+            setPropertiesBarOffset,
+          )
         }
         className="grid h-8 w-6 cursor-grab place-items-center rounded-md text-fg-muted active:cursor-grabbing hover:bg-surface-raised hover:text-fg pointer-coarse:h-9"
       >

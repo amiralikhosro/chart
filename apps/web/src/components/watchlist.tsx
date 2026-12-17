@@ -92,7 +92,7 @@ const WatchlistRow = memo(function WatchlistRow({
           </span>
         </span>
         <span className="w-24 text-right font-mono tabular-nums" data-testid={`last-${t}`}>
-          {q ? formatPrice(q.price, autoPrecision(q.price)) : '—'}
+          {q ? formatPrice(q.price, q.pricePrecision ?? autoPrecision(q.price)) : '—'}
         </span>
         <span className={`w-16 text-right font-mono tabular-nums ${tone}`}>
           {q ? formatPct(q.changePct) : '—'}

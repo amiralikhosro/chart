@@ -59,5 +59,12 @@ export function useLiveQuotes(tickers: string[]) {
     () => new Map(snapshot.data?.map((q) => [q.ticker, q])),
     [snapshot.data],
   );
-  return useCallback((t: string) => live[t] ?? byTicker.get(t), [live, byTicker]);
+  return useCallback(
+    (t: string): Quote | undefined => {
+      const snap = byTicker.get(t);
+      // The stream doesn't carry the precision.
+      return live[t] ? { ...live[t], pricePrecision: snap?.pricePrecision } : snap;
+    },
+    [live, byTicker],
+  );
 }

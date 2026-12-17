@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { fetchQuotes } from '@/lib/api';
 import type { OrderSide, OrderType, PaperOrder, PaperState } from '@repo/types';
-import { formatPct, formatPrice, symbolOf } from '@/lib/format';
+import { autoPrecision, formatPct, formatPrice, symbolOf } from '@/lib/format';
 import type { AccountView } from '@/lib/paper-math';
 import { money, useAccountView, usePaper, usePaperActions } from '@/lib/use-paper';
 import { useSymbol } from '@/lib/use-symbol';
@@ -102,7 +102,7 @@ function OrderTicket({
   available: number;
 }) {
   const { data: symbol } = useSymbol(ticker);
-  const precision = symbol?.pricePrecision ?? 2;
+  const precision = symbol?.pricePrecision ?? autoPrecision(last ?? 1);
   const { place } = usePaperActions();
   const [side, setSide] = useState<OrderSide>('buy');
   const [type, setType] = useState<OrderType>('market');
@@ -118,7 +118,7 @@ function OrderTicket({
   useEffect(() => {
     if (prefill.price == null || prefill.seq === 0) return;
     setType('limit');
-    setPrice(prefill.price.toFixed(precision));
+    setPrice(prefill.price.toFixed(symbol?.pricePrecision ?? autoPrecision(prefill.price)));
   }, [prefill.seq]);
 
   // New symbol: start from its price.

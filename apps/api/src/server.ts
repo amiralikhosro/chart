@@ -28,6 +28,7 @@ const redis = new Redis(env.REDIS_URL, { lazyConnect: true, maxRetriesPerRequest
 const app = await buildApp({
   webOrigin: env.webOrigins,
   logger: true,
+  trustProxy: env.TRUST_PROXY,
   auth,
   market: createMarketRepo(sql),
   layouts: { repo: createLayoutRepo(db), getUserId },
@@ -38,7 +39,8 @@ const app = await buildApp({
     stream: createAlertStream(subscriber),
     getUserId,
     knownTicker: async (ticker) =>
-      (await sql`SELECT 1 FROM market.symbols WHERE ticker = ${ticker}`).length > 0,
+      (await sql`SELECT 1 FROM market.symbols WHERE ticker = ${ticker} AND tier IS NOT NULL`)
+        .length > 0,
     checkScript: checkScriptAlert,
   },
   push: { repo: createPushRepo(db), getUserId, publicKey: env.VAPID_PUBLIC_KEY ?? null },
@@ -48,17 +50,19 @@ const app = await buildApp({
     getUserId,
     // Tracked symbols only: untracked ones get no live prices, so orders would never fill.
     lastPrice: async (ticker) => {
-      const [row] = await sql<{ price: number }[]>`
-        SELECT st.price FROM market.symbols s
+      const [row] = await sql<{ price: number; quote: string }[]>`
+        SELECT st.price, s.quote FROM market.symbols s
         JOIN market.symbol_stats st ON st.symbol_id = s.id
         WHERE s.ticker = ${ticker} AND s.tier IS NOT NULL`;
-      return row ? Number(row.price) : null;
+      return row ? { price: Number(row.price), quote: row.quote } : null;
     },
   },
   probes: { db: () => sql`select 1`, redis: () => redis.ping() },
 });
 
 const shutdown = async () => {
+  // `docker stop` kills after 10 s: leave by ourselves before that, whatever still hangs.
+  setTimeout(() => process.exit(1), 8_000).unref();
   await app.close();
   await Promise.allSettled([sql.end(), redis.quit(), subscriber.quit()]);
   process.exit(0);

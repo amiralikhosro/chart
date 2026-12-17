@@ -1,12 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { BarsQuery, ScreenerQuery } from '@repo/types';
+import { BarsQuery, ScreenerQuery, Ticker } from '@repo/types';
 import type { MarketRepo } from '../market/repo';
-
-const TickerParam = z
-  .string()
-  .max(40)
-  .regex(/^[A-Z0-9_]+:[A-Z0-9._-]+$/);
 
 const SymbolsQuery = z.object({
   q: z.string().trim().max(32).default(''),
@@ -31,7 +26,7 @@ const QuotesQuery = z.object({
           .filter(Boolean),
       ),
     ])
-    .pipe(z.array(z.string()).max(100)),
+    .pipe(z.array(Ticker).max(100)),
 });
 
 function badRequest(error: z.ZodError) {
@@ -70,7 +65,7 @@ export function marketRoutes(
   });
 
   app.get<{ Params: { ticker: string } }>('/v1/symbols/:ticker/overview', async (req, reply) => {
-    const ticker = TickerParam.safeParse(req.params.ticker);
+    const ticker = Ticker.safeParse(req.params.ticker);
     if (!ticker.success) return reply.code(400).send(badRequest(ticker.error));
     const res = await repo.overview(ticker.data);
     if (!res) return reply.code(404).send({ error: 'not_found', message: 'Unknown ticker' });
@@ -79,7 +74,7 @@ export function marketRoutes(
   });
 
   app.get('/v1/depth', async (req, reply) => {
-    const ticker = TickerParam.safeParse((req.query as { ticker?: string }).ticker);
+    const ticker = Ticker.safeParse((req.query as { ticker?: string }).ticker);
     if (!ticker.success) return reply.code(400).send(badRequest(ticker.error));
     try {
       const book = await repo.depth(ticker.data);

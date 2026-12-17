@@ -453,3 +453,72 @@ fn scripts_are_bounded_in_ta_calls() {
     );
     assert!(check(&ok).is_ok());
 }
+
+#[test]
+fn per_bar_output_is_capped() {
+    for (src, what) in [
+        (
+            format!("indicator \"x\"\n{}", "plot(1)\n".repeat(65)),
+            "plots",
+        ),
+        (
+            format!(
+                "indicator \"x\"\nplot(1)\n{}",
+                (0..501)
+                    .map(|i| format!("let v{i} = close + {i}"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            ),
+            "variables",
+        ),
+        (
+            format!(
+                "strategy \"x\"\n{}",
+                "strategy.entry(\"a\", strategy.long)\nstrategy.close(\"a\")\n".repeat(33)
+            ),
+            "strategy orders",
+        ),
+    ] {
+        let e = check(&src).unwrap_err();
+        assert!(e.iter().any(|d| d.message.contains(what)), "{what}: {e:?}");
+    }
+    let long = format!("strategy \"x\"\nstrategy.entry(\"{}\", 1)", "a".repeat(65));
+    assert!(check(&long).is_err());
+}
+
+#[test]
+fn an_infinite_value_does_not_poison_averages() {
+    let mut data = input();
+    data[5][100] = 0.0; // log(0) = -inf
+    let c = check("indicator \"x\"\nplot(ta.sma(math.log(volume), 20))").unwrap();
+    let out = run(&c, &[], bars(&data));
+    assert!(out.plots[0].values[130].is_finite());
+}
+
+#[test]
+fn a_short_that_lost_everything_stays_closed() {
+    let close = [100.0, 100.0, 200.0, 350.0, 50.0, 50.0];
+    let time = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0];
+    let c = check("strategy \"x\" (initial_capital: 1000)\nif bar_index == 0 { strategy.entry(\"s\", strategy.short) }").unwrap();
+    let bars = Bars {
+        time: &time,
+        open: &close,
+        high: &close,
+        low: &close,
+        close: &close,
+        volume: &close,
+    };
+    let b = run(&c, &[], bars).backtest.unwrap();
+    assert!(b.metrics.net_profit <= -1000.0, "{}", b.metrics.net_profit);
+    assert_eq!(b.metrics.closed_trades, 1);
+}
+
+#[test]
+fn warmup_grows_with_recursive_averages() {
+    let bars_for = |src: &str| lang::warmup_bars(&check(src).unwrap(), &[]);
+    assert_eq!(bars_for("indicator \"x\"\nplot(close)"), 0);
+    assert!(bars_for("indicator \"x\"\nplot(ta.sma(close, 600))") >= 600);
+    assert!(
+        bars_for("indicator \"x\"\nlet n = input.int(\"n\", 400)\nplot(ta.ema(close, n))") >= 3200
+    );
+}

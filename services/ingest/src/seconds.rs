@@ -9,7 +9,7 @@ use sqlx::PgPool;
 
 use crate::binance::Bar;
 use crate::live::enqueue_bar;
-use crate::store::{self, Table};
+use crate::store::{self, Table, Version};
 use crate::venue::Trade;
 
 #[derive(Default)]
@@ -133,7 +133,7 @@ impl Seconds {
         let mut rows: Vec<(i32, Bar)> =
             self.dirty.drain().map(|((id, _), bar)| (id, bar)).collect();
         rows.sort_by_key(|(id, b)| (*id, b.time));
-        if let Err(e) = store::upsert_bars_multi(pool, Table::Second, &rows).await {
+        if let Err(e) = store::upsert_bars_multi(pool, Table::Second, &rows, Version::Open).await {
             tracing::warn!(group = name, error = %e, rows = rows.len(), "1s batch upsert failed; retrying next flush");
             for (id, bar) in rows {
                 self.dirty.entry((id, bar.time)).or_insert(bar);

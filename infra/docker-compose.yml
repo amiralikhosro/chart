@@ -2,11 +2,14 @@ name: charting
 services:
   postgres:
     image: timescale/timescaledb:latest-pg17
+    command: ['postgres', '-c', 'wal_compression=on', '-c', 'max_wal_size=4GB']
     environment:
       POSTGRES_USER: app
       POSTGRES_PASSWORD: app
       POSTGRES_DB: app
-    ports: ['5432:5432']
+    # Loopback only: Docker's port rules bypass ufw, and the password is the default one.
+    # Port taken by another project? Set POSTGRES_PORT in infra/.env (and in DATABASE_URL).
+    ports: ['127.0.0.1:${POSTGRES_PORT:-5432}:5432']
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./postgres/init.sql:/docker-entrypoint-initdb.d/10-init.sql:ro
@@ -18,7 +21,8 @@ services:
   redis:
     image: redis:8-alpine
     command: ['redis-server', '--appendonly', 'yes']
-    ports: ['6379:6379']
+    # Loopback only: Redis has no password.
+    ports: ['127.0.0.1:6379:6379']
     volumes: [redisdata:/data]
     healthcheck:
       test: ['CMD', 'redis-cli', 'ping']

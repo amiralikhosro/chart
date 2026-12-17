@@ -1,5 +1,11 @@
 import { percentFormatter, type PriceFormatter } from './format';
-import { PriceScale, fromScaleSpace, priceTicks, toScaleSpace, type ScaleMode } from './price-scale';
+import {
+  PriceScale,
+  fromScaleSpace,
+  priceTicks,
+  toScaleSpace,
+  type ScaleMode,
+} from './price-scale';
 import { renderMarkers, renderSeries, Series, type RenderCtx, type SeriesType } from './series';
 import { Holds } from '../interaction';
 import { TimeFormat, pickTicks, tickWeight, type TimeParts } from './time-format';
@@ -126,14 +132,17 @@ export class Pane implements PaneApi {
 
   yToPrice(y: number): number | null {
     if (!this.scale.range) return null;
-    const v = fromScaleSpace(this.effectiveMode(), this.scale.fromY(y), this.baseOf(this.series[0]));
+    const v = fromScaleSpace(
+      this.effectiveMode(),
+      this.scale.fromY(y),
+      this.baseOf(this.series[0]),
+    );
     return Number.isFinite(v) ? v : null;
   }
 
   formatter(): PriceFormatter {
     return this.series[0]?.format ?? this.fallbackFormat ?? this.engine.defaultFormat;
   }
-
 }
 
 /**
@@ -174,7 +183,9 @@ export class ChartEngine implements ChartApi {
   private lastCrossIndex: number | null | undefined = undefined;
   private readonly rangeListeners = new Set<(user: boolean) => void>();
   private readonly crossListeners = new Set<(index: number | null, user: boolean) => void>();
-  readonly defaultFormat: PriceFormatter = { format: (v) => (Number.isFinite(v) ? v.toFixed(2) : '') };
+  readonly defaultFormat: PriceFormatter = {
+    format: (v) => (Number.isFinite(v) ? v.toFixed(2) : ''),
+  };
   /** Second line under the price series' last-value tag (bar countdown). */
   lastValueNote: (() => string | null) | null = null;
   private readonly cleanup: (() => void)[] = [];
@@ -275,7 +286,11 @@ export class ChartEngine implements ChartApi {
     this.invalidate();
   }
 
-  addSeries(pane: Pane, type: SeriesType, options: ConstructorParameters<typeof Series>[1] = {}): Series {
+  addSeries(
+    pane: Pane,
+    type: SeriesType,
+    options: ConstructorParameters<typeof Series>[1] = {},
+  ): Series {
     const s = new Series(type, options);
     pane.series.push(s);
     this.invalidate();
@@ -331,7 +346,7 @@ export class ChartEngine implements ChartApi {
     const n = this.times.length;
     if (n && this.times[n - 1] === time) return;
     this.times.push(time);
-    this.time.count = this.times.length;
+    this.time.append();
     if (this.times.length < 3) this.step = medianStep(this.times);
     this.invalidate();
   }
@@ -456,7 +471,11 @@ export class ChartEngine implements ChartApi {
   }
 
   private reportView(): void {
-    const v = { spacing: this.time.spacing, rightOffset: this.time.rightOffset, count: this.time.count };
+    const v = {
+      spacing: this.time.spacing,
+      rightOffset: this.time.rightOffset,
+      count: this.time.count,
+    };
     const l = this.lastView;
     if (v.spacing === l.spacing && v.rightOffset === l.rightOffset && v.count === l.count) {
       this.userMoved = false;
@@ -585,8 +604,10 @@ export class ChartEngine implements ChartApi {
       // Grid.
       ctx.fillStyle = this.colors.grid;
       const pt = this.paneTicks(pane);
-      if (this.grid.horz) for (const t of pt) ctx.fillRect(0, Math.round(t.y * dpr) / dpr, plotW, 1 / dpr);
-      if (this.grid.vert) for (const t of ticks) ctx.fillRect(Math.round(t.x * dpr) / dpr, 0, 1 / dpr, ph);
+      if (this.grid.horz)
+        for (const t of pt) ctx.fillRect(0, Math.round(t.y * dpr) / dpr, plotW, 1 / dpr);
+      if (this.grid.vert)
+        for (const t of ticks) ctx.fillRect(Math.round(t.x * dpr) / dpr, 0, 1 / dpr, ph);
 
       for (const prim of pane.primitives) {
         if (!prim.drawBackground) continue;
@@ -648,7 +669,12 @@ export class ChartEngine implements ChartApi {
   }
 
   /** Price lines and the last-value line of a series (inside the pane). */
-  private drawSeriesLines(ctx: CanvasRenderingContext2D, pane: Pane, s: Series, plotW: number): void {
+  private drawSeriesLines(
+    ctx: CanvasRenderingContext2D,
+    pane: Pane,
+    s: Series,
+    plotW: number,
+  ): void {
     const dpr = this.dpr;
     const line = (y: number, color: string, width: number, dash: number[]) => {
       if (!Number.isFinite(y)) return;
@@ -702,7 +728,8 @@ export class ChartEngine implements ChartApi {
       for (const pl of s.priceLines) {
         if (!pl.axisLabel) continue;
         const y = pane.yOf(s, pl.price);
-        if (Number.isFinite(y)) tags.push({ coordinate: y, text: this.axisText(pane, s, pl.price), color: pl.color });
+        if (Number.isFinite(y))
+          tags.push({ coordinate: y, text: this.axisText(pane, s, pl.price), color: pl.color });
       }
       if (!s.options.lastValueVisible) return;
       const i = s.lastIndex();
@@ -710,7 +737,12 @@ export class ChartEngine implements ChartApi {
       const y = pane.yOf(s, s.close[i]!);
       if (!Number.isFinite(y)) return;
       const note = main && k === 0 ? (this.lastValueNote?.() ?? undefined) : undefined;
-      tags.push({ coordinate: y, text: this.axisText(pane, s, s.close[i]!), color: s.colorAt(i), note });
+      tags.push({
+        coordinate: y,
+        text: this.axisText(pane, s, s.close[i]!),
+        color: s.colorAt(i),
+        note,
+      });
     });
     for (const prim of pane.primitives) for (const l of prim.priceLabels?.() ?? []) tags.push(l);
     return tags;
@@ -731,7 +763,11 @@ export class ChartEngine implements ChartApi {
     return s ? this.axisText(pane, s, price) : pane.formatter().format(price);
   }
 
-  private measureAxis(ctx: CanvasRenderingContext2D, pane: Pane, ticks: { price: number }[]): number {
+  private measureAxis(
+    ctx: CanvasRenderingContext2D,
+    pane: Pane,
+    ticks: { price: number }[],
+  ): number {
     let w = 0;
     ctx.font = this.font;
     for (const t of ticks) w = Math.max(w, ctx.measureText(this.tickText(pane, t.price)).width);
@@ -800,10 +836,17 @@ export class ChartEngine implements ChartApi {
       idx.push(i);
     }
     const picked = pickTicks(xs, ws, 90);
-    return picked.map((k) => ({ x: xs[k]!, text: this.fmt.tickLabel(this.times[idx[k]!]!, ws[k]!) }));
+    return picked.map((k) => ({
+      x: xs[k]!,
+      text: this.fmt.tickLabel(this.times[idx[k]!]!, ws[k]!),
+    }));
   }
 
-  private drawTimeAxis(ctx: CanvasRenderingContext2D, ticks: { x: number; text: string }[], plotW: number): void {
+  private drawTimeAxis(
+    ctx: CanvasRenderingContext2D,
+    ticks: { x: number; text: string }[],
+    plotW: number,
+  ): void {
     const top = this.height - TIME_AXIS_H;
     ctx.save();
     ctx.fillStyle = this.colors.background;
@@ -835,13 +878,20 @@ export class ChartEngine implements ChartApi {
     }
     for (const p of this.panes) {
       for (const prim of p.primitives) {
-        for (const l of prim.timeLabels?.() ?? []) this.timeTag(ctx, l.coordinate, l.text, l.color, l.textColor);
+        for (const l of prim.timeLabels?.() ?? [])
+          this.timeTag(ctx, l.coordinate, l.text, l.color, l.textColor);
       }
     }
     ctx.restore();
   }
 
-  private timeTag(ctx: CanvasRenderingContext2D, x: number, text: string, color: string, textColor?: string): void {
+  private timeTag(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    text: string,
+    color: string,
+    textColor?: string,
+  ): void {
     const w = ctx.measureText(text).width + 14;
     const left = clamp(x - w / 2, 0, this.plotWidth() - w);
     ctx.fillStyle = color;
@@ -914,7 +964,13 @@ export class ChartEngine implements ChartApi {
     ctx.beginPath();
     ctx.rect(0, 0, plotW, TIME_AXIS_H);
     ctx.clip();
-    this.timeTag(ctx, x, this.fmt.full(t, this.step), this.colors.crosshairLabel, this.colors.crosshairLabelText);
+    this.timeTag(
+      ctx,
+      x,
+      this.fmt.full(t, this.step),
+      this.colors.crosshairLabel,
+      this.colors.crosshairLabelText,
+    );
     ctx.restore();
   }
 
@@ -964,7 +1020,10 @@ export class ChartEngine implements ChartApi {
   }
 
   /** Where a root-relative point is: a pane plot, a pane's price axis, the time axis or a separator. */
-  private regionAt(x: number, y: number):
+  private regionAt(
+    x: number,
+    y: number,
+  ):
     | { kind: 'plot' | 'price-axis'; pane: Pane }
     | { kind: 'time-axis' }
     | { kind: 'separator'; index: number }
@@ -972,7 +1031,8 @@ export class ChartEngine implements ChartApi {
     if (y >= this.height - TIME_AXIS_H) return x <= this.plotWidth() ? { kind: 'time-axis' } : null;
     for (let i = 1; i < this.panes.length; i++) {
       const top = this.panes[i]!.top;
-      if (Math.abs(y - (top - SEPARATOR / 2)) <= SEPARATOR_HIT) return { kind: 'separator', index: i };
+      if (Math.abs(y - (top - SEPARATOR / 2)) <= SEPARATOR_HIT)
+        return { kind: 'separator', index: i };
     }
     for (const p of this.panes) {
       if (y >= p.top && y < p.top + p.scale.height)
@@ -1021,7 +1081,13 @@ export class ChartEngine implements ChartApi {
         break;
       case 'price-axis':
         if (!region.pane.scale.range) return;
-        this.drag = { kind: 'price-axis', pointerId: e.pointerId, pane: region.pane, startY: p.y, lastY: p.y };
+        this.drag = {
+          kind: 'price-axis',
+          pointerId: e.pointerId,
+          pane: region.pane,
+          startY: p.y,
+          lastY: p.y,
+        };
         break;
       case 'time-axis':
         this.drag = {
@@ -1278,7 +1344,8 @@ export function layoutTags<T extends { coordinate: number; note?: string; pinned
 function medianStep(times: readonly number[]): number {
   if (times.length < 2) return 60;
   const diffs: number[] = [];
-  for (let i = Math.max(1, times.length - 200); i < times.length; i++) diffs.push(times[i]! - times[i - 1]!);
+  for (let i = Math.max(1, times.length - 200); i < times.length; i++)
+    diffs.push(times[i]! - times[i - 1]!);
   diffs.sort((a, b) => a - b);
   return diffs[diffs.length >> 1] || 60;
 }
@@ -1302,7 +1369,10 @@ export function contrastText(color: string): string {
 function parseRgb(color: string): [number, number, number] | null {
   const m = color.match(/rgba?\(([^)]+)\)/);
   if (m) {
-    const [r = 0, g = 0, b = 0] = m[1]!.split(/[,\s/]+/).filter(Boolean).map(Number);
+    const [r = 0, g = 0, b = 0] = m[1]!
+      .split(/[,\s/]+/)
+      .filter(Boolean)
+      .map(Number);
     return [r, g, b];
   }
   const h = color.match(/^#([0-9a-f]{6})/i);

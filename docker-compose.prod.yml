@@ -11,7 +11,7 @@ services:
   api:
     environment:
       NODE_ENV: production
-      RUN_DB_MIGRATE: "1"
+      RUN_DB_MIGRATE: '1'
       RESEND_API_KEY: ${RESEND_API_KEY}
       MAIL_FROM: ${MAIL_FROM:-Charting <onboarding@resend.dev>}
 

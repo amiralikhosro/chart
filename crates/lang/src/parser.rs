@@ -10,7 +10,6 @@ pub fn parse(tokens: &[Token]) -> Result<Program, Diagnostic> {
         t: tokens,
         i: 0,
         depth: 0,
-        tree: 0,
     };
     p.skip_newlines();
     let header = if matches!(p.peek(), Tok::Indicator | Tok::Strategy) {
@@ -35,8 +34,6 @@ struct Parser<'a> {
     i: usize,
     /// Syntactic nesting: parentheses/sub-expressions, unary chains, blocks, `else if`.
     depth: usize,
-    /// Depth of the tree being built: nesting plus left-nested operator chains.
-    tree: usize,
 }
 
 /// Limits that keep a script from another user from exhausting the stack (a native stack
@@ -50,10 +47,9 @@ pub const MAX_TREE_DEPTH: usize = 200;
 type R<T> = Result<T, Diagnostic>;
 
 impl Parser<'_> {
-    /// One nesting level deeper (and one tree level). Callers undo with [`Self::shallower`].
+    /// One nesting level deeper. Callers undo with [`Self::shallower`].
     fn deeper(&mut self) -> R<()> {
         self.depth += 1;
-        self.taller(1)?;
         if self.depth > MAX_NESTING {
             return Err(self.too_deep());
         }
@@ -62,16 +58,16 @@ impl Parser<'_> {
 
     fn shallower(&mut self) {
         self.depth -= 1;
-        self.tree -= 1;
     }
 
-    /// `n` more tree levels without more nesting (an operator chain).
-    fn taller(&mut self, n: usize) -> R<()> {
-        self.tree += n;
-        if self.tree > MAX_TREE_DEPTH {
+    /// The only way to build an expression: measured from its children, so no syntax
+    /// (parenthesised chains of chains, for one) can grow the tree past the limit.
+    fn node(&self, kind: ExprKind, span: Span) -> R<Expr> {
+        let height = kind.height();
+        if self.depth + height > MAX_TREE_DEPTH {
             return Err(self.too_deep());
         }
-        Ok(())
+        Ok(Expr { kind, span, height })
     }
 
     fn too_deep(&self) -> Diagnostic {
@@ -303,10 +299,10 @@ impl Parser<'_> {
             self.expect(&Tok::Colon, "`:` in `cond ? a : b`")?;
             let b = self.expr()?;
             let span = cond.span.to(b.span);
-            return Ok(Expr {
-                kind: ExprKind::Ternary(Box::new(cond), Box::new(a), Box::new(b)),
+            return self.node(
+                ExprKind::Ternary(Box::new(cond), Box::new(a), Box::new(b)),
                 span,
-            });
+            );
         }
         Ok(cond)
     }
@@ -318,27 +314,19 @@ impl Parser<'_> {
         single: bool,
     ) -> R<Expr> {
         let mut left = next(self)?;
-        // Each operator in a chain nests the tree one level deeper (left-associative).
-        let mut levels = 0;
         while let Some(op) = ops
             .iter()
             .find(|(t, _)| t == self.peek())
             .map(|(_, op)| *op)
         {
             self.bump();
-            self.taller(1)?;
-            levels += 1;
             let right = next(self)?;
             let span = left.span.to(right.span);
-            left = Expr {
-                kind: ExprKind::Binary(op, Box::new(left), Box::new(right)),
-                span,
-            };
+            left = self.node(ExprKind::Binary(op, Box::new(left), Box::new(right)), span)?;
             if single {
                 break; // comparisons don't chain
             }
         }
-        self.tree -= levels;
         Ok(left)
     }
 
@@ -355,10 +343,7 @@ impl Parser<'_> {
             let e = self.not()?;
             self.shallower();
             let span = start.to(e.span);
-            return Ok(Expr {
-                kind: ExprKind::Not(Box::new(e)),
-                span,
-            });
+            return self.node(ExprKind::Not(Box::new(e)), span);
         }
         self.cmp()
     }
@@ -401,10 +386,7 @@ impl Parser<'_> {
             let e = self.unary()?;
             self.shallower();
             let span = start.to(e.span);
-            return Ok(Expr {
-                kind: ExprKind::Neg(Box::new(e)),
-                span,
-            });
+            return self.node(ExprKind::Neg(Box::new(e)), span);
         }
         self.postfix()
     }
@@ -424,10 +406,7 @@ impl Parser<'_> {
                     let base = base.clone();
                     self.bump();
                     let (member, sp) = self.ident("a member name")?;
-                    e = Expr {
-                        kind: ExprKind::Name(format!("{base}.{member}")),
-                        span: start.to(sp),
-                    };
+                    e = self.node(ExprKind::Name(format!("{base}.{member}")), start.to(sp))?;
                 }
                 Tok::LParen => {
                     let ExprKind::Name(name) = &e.kind else {
@@ -439,10 +418,7 @@ impl Parser<'_> {
                     let name = name.clone();
                     self.bump();
                     let args = self.args(&Tok::RParen)?;
-                    e = Expr {
-                        kind: ExprKind::Call(name, args),
-                        span: start.to(self.prev_span()),
-                    };
+                    e = self.node(ExprKind::Call(name, args), start.to(self.prev_span()))?;
                 }
                 Tok::LBracket => {
                     let ExprKind::Name(name) = &e.kind else {
@@ -455,10 +431,10 @@ impl Parser<'_> {
                     self.bump();
                     let offset = self.expr()?;
                     self.expect(&Tok::RBracket, "`]`")?;
-                    e = Expr {
-                        kind: ExprKind::History(name, Box::new(offset)),
-                        span: start.to(self.prev_span()),
-                    };
+                    e = self.node(
+                        ExprKind::History(name, Box::new(offset)),
+                        start.to(self.prev_span()),
+                    )?;
                 }
                 _ => return Ok(e),
             }
@@ -489,10 +465,7 @@ impl Parser<'_> {
                 ));
             }
         };
-        Ok(Expr {
-            kind,
-            span: tok.span,
-        })
+        self.node(kind, tok.span)
     }
 }
 
@@ -578,6 +551,19 @@ mod tests {
         assert!(
             matches!(&prog.body[0], Stmt::If { otherwise, .. } if matches!(otherwise[0], Stmt::If { .. }))
         );
+    }
+
+    #[test]
+    fn parentheses_cannot_hide_a_deep_tree() {
+        // Each step wraps the last chain as the left operand of a new one.
+        let mut e = String::from("1");
+        for _ in 0..20 {
+            e = format!("({e}){}", "+1".repeat(150));
+        }
+        let err = p(&format!("let a = {e}")).unwrap_err();
+        assert!(err.message.contains("nested too deeply"), "{}", err.message);
+        let flat = format!("let a = 1{}", "+1".repeat(150));
+        assert!(p(&flat).is_ok());
     }
 
     #[test]

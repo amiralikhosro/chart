@@ -177,10 +177,18 @@ export function ObjectTree() {
             {picked.length} selected
           </span>
           <span className="ml-auto" />
-          <button type="button" className={headerBtn} onClick={() => bulk(() => ({ hidden: true }))}>
+          <button
+            type="button"
+            className={headerBtn}
+            onClick={() => bulk(() => ({ hidden: true }))}
+          >
             Hide
           </button>
-          <button type="button" className={headerBtn} onClick={() => bulk(() => ({ hidden: false }))}>
+          <button
+            type="button"
+            className={headerBtn}
+            onClick={() => bulk(() => ({ hidden: false }))}
+          >
             Show
           </button>
           <button
@@ -371,7 +379,10 @@ export function ObjectTree() {
                   </button>
                 </div>
                 {!folded && (
-                  <ul aria-label={`${group} drawings`} className="ml-2 border-l border-border/50 pl-0.5">
+                  <ul
+                    aria-label={`${group} drawings`}
+                    className="ml-2 border-l border-border/50 pl-0.5"
+                  >
                     {rows}
                   </ul>
                 )}

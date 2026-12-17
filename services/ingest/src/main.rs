@@ -11,7 +11,7 @@ use ingest::trades::TradeFeed;
 use ingest::universe::{self, Tier};
 use ingest::venue::Venue;
 use ingest::{Instrument, store};
-use sqlx::postgres::PgPoolOptions;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use tracing_subscriber::EnvFilter;
 
 fn env(key: &str, default: &str) -> String {
@@ -25,6 +25,20 @@ fn env_num(key: &str, default: i64) -> i64 {
         .unwrap_or(default)
 }
 
+/// Ctrl+C, or the SIGTERM `docker stop` sends.
+async fn shutdown_signal() {
+    use tokio::signal::unix::{SignalKind, signal};
+    match signal(SignalKind::terminate()) {
+        Ok(mut term) => tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = term.recv() => {}
+        },
+        Err(_) => {
+            let _ = tokio::signal::ctrl_c().await;
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let _ = dotenvy::dotenv();
@@ -34,7 +48,15 @@ async fn main() -> Result<()> {
 
     let pool = PgPoolOptions::new()
         .max_connections(16)
-        .connect(&std::env::var("DATABASE_URL").context("DATABASE_URL")?)
+        .connect_with(
+            std::env::var("DATABASE_URL")
+                .context("DATABASE_URL")?
+                .parse::<PgConnectOptions>()?
+                // Don't wait for the disk on every batch. A crash of Postgres itself can lose
+                // the last fraction of a second, in order: progress is never ahead of the bars,
+                // and the backfill fetches them again.
+                .options([("synchronous_commit", "off")]),
+        )
         .await
         .context("connect postgres")?;
     sqlx::migrate!("../../infra/postgres/migrations")
@@ -125,7 +147,7 @@ async fn main() -> Result<()> {
 
     tokio::select! {
         _ = supervisors.join_next() => tracing::error!("a venue supervisor exited"),
-        _ = tokio::signal::ctrl_c() => tracing::info!("shutting down"),
+        () = shutdown_signal() => tracing::info!("shutting down"),
     }
     Ok(())
 }

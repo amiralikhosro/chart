@@ -207,9 +207,10 @@ impl Engine {
     }
 
     /// Seed the last known price (e.g. the latest stored close at startup), so the first
-    /// live update after a restart can already complete a crossing.
+    /// live update after a restart can already complete a crossing. A price already seen
+    /// live is newer than the database and stays.
     pub fn seed(&mut self, ticker: &str, price: f64) {
-        self.last_price.insert(ticker.to_owned(), price);
+        self.last_price.entry(ticker.to_owned()).or_insert(price);
     }
 
     /// Feed a live bar update. Only the part of the bar's range that is new since the
@@ -248,6 +249,39 @@ impl Engine {
             now,
             unix,
         )
+    }
+
+    /// Alerts whose level was crossed while this service wasn't watching: `prev` is the last
+    /// close before the gap, `m` the range traded in it. Fixed levels only (a drawing's
+    /// level moved meanwhile). `known`: alerts that already existed when the gap began.
+    pub fn missed(
+        &mut self,
+        ticker: &str,
+        prev: f64,
+        m: Move,
+        now: Instant,
+        known: &std::collections::HashSet<String>,
+    ) -> Vec<Fire> {
+        let Some(alerts) = self.by_ticker.get_mut(ticker) else {
+            return Vec::new();
+        };
+        let mut fires = Vec::new();
+        alerts.retain(|a| {
+            if a.line.is_some()
+                || !known.contains(&a.id)
+                || !a.condition.met_range(Some(prev), m, a.level)
+            {
+                return true;
+            }
+            self.last_fired.insert(a.id.clone(), now);
+            fires.push(Fire {
+                alert: a.clone(),
+                price: m.close,
+                level: a.level,
+            });
+            !a.once
+        });
+        fires
     }
 
     /// Feed a plain price (no wick information); returns the alerts that fire now.
@@ -345,6 +379,28 @@ mod tests {
         assert!(Condition::GreaterThan.met(None, 101.0, 100.0));
         assert!(!Condition::GreaterThan.met(None, 100.0, 100.0));
         assert!(Condition::LessThan.met(Some(1.0), 99.0, 100.0));
+    }
+
+    #[test]
+    fn crossings_during_an_outage_fire_once_afterwards() {
+        let mut e = Engine::default();
+        e.replace_all(vec![
+            alert("crossed", Condition::CrossingUp, 100.0, true),
+            alert("new", Condition::CrossingUp, 100.0, true),
+            alert("far", Condition::CrossingUp, 200.0, true),
+        ]);
+        let known = ["crossed".to_owned(), "far".to_owned()].into();
+        // Went to 105 and came back: only the bars of the gap show it.
+        let m = Move {
+            lo: 95.0,
+            hi: 105.0,
+            close: 98.0,
+        };
+        let fires = e.missed("X:Y", 97.0, m, Instant::now(), &known);
+        assert_eq!(fires.len(), 1);
+        assert_eq!(fires[0].alert.id, "crossed");
+        assert_eq!(e.missed("X:Y", 97.0, m, Instant::now(), &known).len(), 0);
+        assert_eq!(e.len(), 2);
     }
 
     #[test]

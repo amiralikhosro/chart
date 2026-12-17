@@ -149,12 +149,18 @@ impl Broker {
         }
     }
 
-    pub fn mark(&mut self, close: f64) {
+    pub fn mark(&mut self, close: f64, time: f64) {
         let value = self.pos.as_ref().map_or(0.0, |p| {
             let sign = if p.long { 1.0 } else { -1.0 };
             p.qty * p.entry_price + sign * (close - p.entry_price) * p.qty
         });
-        self.equity.push(self.cash + value);
+        let equity = self.cash + value;
+        // A short that lost everything is closed out: without this the loss could recover
+        // on money the account no longer has. Nothing is left to open another position.
+        if equity <= 0.0 && self.pos.is_some() && close > 0.0 {
+            self.close_position(close, time);
+        }
+        self.equity.push(equity);
     }
 
     #[must_use]

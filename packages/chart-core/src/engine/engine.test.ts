@@ -1,11 +1,36 @@
 import { describe, expect, it } from 'vitest';
 import { percentFormatter, priceFormatter, volumeFormatter } from './format';
 import { PriceScale, fromScaleSpace, niceStep, priceTicks, toScaleSpace } from './price-scale';
+import { Series } from './series';
 import { TimeScale, MAX_SPACING } from './time-scale';
 import { TimeFormat, W_DAY, W_HOUR, W_MONTH, W_YEAR, pickTicks, tickWeight } from './time-format';
 import { layoutTags } from './chart';
 
+describe('Series', () => {
+  it('keeps study values on their bars when bars come or go at the start', () => {
+    const s = new Series('line');
+    s.setValues([1, 2, 3]);
+    s.shiftValues(2);
+    expect(s.close).toEqual([NaN, NaN, 1, 2, 3]);
+    s.shiftValues(-3);
+    expect(s.close).toEqual([2, 3]);
+  });
+});
+
 describe('TimeScale', () => {
+  it('follows new bars, but not while scrolled back', () => {
+    const t = new TimeScale();
+    t.width = 800;
+    t.count = 1000;
+    const right = t.rightOffset;
+    t.append();
+    expect(t.rightOffset).toBe(right);
+    t.rightOffset = -300;
+    const before = t.visible();
+    t.append();
+    expect(t.visible()).toEqual(before);
+  });
+
   const make = (count = 100, width = 800) => {
     const t = new TimeScale();
     t.count = count;
@@ -213,12 +238,7 @@ describe('formatters', () => {
 
 describe('layoutTags', () => {
   it('spreads overlapping axis tags apart and keeps them in the pane', () => {
-    const tags = [
-      { coordinate: 50 },
-      { coordinate: 52 },
-      { coordinate: 55 },
-      { coordinate: 199 },
-    ];
+    const tags = [{ coordinate: 50 }, { coordinate: 52 }, { coordinate: 55 }, { coordinate: 199 }];
     const out = layoutTags(tags, 200);
     const ys = out.map((t) => t.y);
     for (let i = 1; i < ys.length; i++) expect(ys[i]! - ys[i - 1]!).toBeGreaterThanOrEqual(18);

@@ -1,11 +1,17 @@
 import { z } from 'zod';
 import { AssetClass, Bar, Interval } from './core';
 
+/** `EXCHANGE:SYMBOL`. */
+export const Ticker = z
+  .string()
+  .max(40)
+  .regex(/^[A-Z0-9_]+:[A-Z0-9._-]+$/);
+
 export const BarsQuery = z.object({
-  ticker: z.string().min(1),
+  ticker: Ticker,
   interval: Interval,
   /** Exclusive upper bound (UNIX seconds): the open time of the oldest bar already loaded. */
-  to: z.coerce.number().int().positive().optional(),
+  to: z.coerce.number().int().positive().max(253_402_300_799).optional(),
   limit: z.coerce.number().int().min(1).max(5000).default(1000),
 });
 export type BarsQuery = z.infer<typeof BarsQuery>;
@@ -26,6 +32,7 @@ export const Quote = z.object({
   dayOpen: z.number(),
   changePct: z.number(),
   time: z.number().int(),
+  pricePrecision: z.number().int().optional(),
 });
 export type Quote = z.infer<typeof Quote>;
 

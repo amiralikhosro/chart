@@ -9,6 +9,7 @@ import type {
 } from '@repo/types';
 import type { PlaceOrder as PlaceOrderSchema } from '@repo/types';
 import type { Db } from '../db/client';
+import { bracketError } from './bracket';
 import { paperAccount, paperFill, paperOrder, paperPosition } from '../db/schema';
 
 export const MAX_OPEN_ORDERS = 100;
@@ -18,7 +19,7 @@ const HISTORY = 100;
 type PlaceInput = ReturnType<typeof PlaceOrderSchema.parse>;
 
 export type PlaceResult = { order: PaperOrder } | { error: string };
-export type ModifyResult = PaperOrder | 'not_found' | 'not_open' | 'invalid';
+export type ModifyResult = PaperOrder | 'not_found' | 'not_open' | 'invalid' | 'bracket';
 
 export interface PaperRepo {
   /** The user's account (created with the default balance on first use) and everything in it. */
@@ -180,6 +181,7 @@ export function createPaperRepo(db: Db): PaperRepo {
         (patch.stopPrice !== undefined && row.type !== 'stop')
       )
         return 'invalid';
+      if (bracketError({ ...row, ...patch }, 0)) return 'bracket';
       const [updated] = await db
         .update(paperOrder)
         .set({ ...patch, updatedAt: new Date() })
@@ -233,6 +235,18 @@ export function createPaperRepo(db: Db): PaperRepo {
     async reset(userId, balance) {
       const acc = await account(userId);
       await db.transaction(async (tx) => {
+        // Wait for running fills (they lock order, then account), then keep new ones out:
+        // brackets a fill adds would otherwise survive the reset.
+        await tx
+          .select({ id: paperOrder.id })
+          .from(paperOrder)
+          .where(and(eq(paperOrder.accountId, acc.id), eq(paperOrder.status, 'open')))
+          .for('update');
+        await tx
+          .select({ id: paperAccount.id })
+          .from(paperAccount)
+          .where(eq(paperAccount.id, acc.id))
+          .for('update');
         await tx.delete(paperFill).where(eq(paperFill.accountId, acc.id));
         await tx.delete(paperOrder).where(eq(paperOrder.accountId, acc.id));
         await tx.delete(paperPosition).where(eq(paperPosition.accountId, acc.id));

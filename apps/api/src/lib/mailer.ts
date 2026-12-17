@@ -52,10 +52,7 @@ function resendMailer(apiKey: string, from: string, log: (line: string) => void)
   };
 }
 
-export function createMailer(
-  env: MailerEnv,
-  log: (line: string) => void = console.log,
-): Mailer {
+export function createMailer(env: MailerEnv, log: (line: string) => void = console.log): Mailer {
   if (env.NODE_ENV === 'production') {
     if (!env.RESEND_API_KEY) {
       throw new Error(

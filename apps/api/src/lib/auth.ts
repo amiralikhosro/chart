@@ -100,6 +100,8 @@ export function createAuth(db: Db | null, env: Env, deps: AuthDeps = {}) {
         expiresIn: OTP_MINUTES * 60,
         allowedAttempts: OTP_ATTEMPTS,
         storeOTP: 'hashed',
+        // No codes to addresses without an account.
+        disableSignUp: true,
         // Outside production every code is DEV_OTP (mail is only logged there anyway).
         ...(dev ? { generateOTP: () => DEV_OTP } : {}),
         sendVerificationOTP: ({ email, otp, type }) => {

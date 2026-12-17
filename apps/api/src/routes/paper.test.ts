@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { PlaceOrder, type PaperOrder } from '@repo/types';
 import { buildApp } from '../app';
 import type { PaperRepo } from '../paper/repo';
-import { bracketError } from './paper';
+import { bracketError } from '../paper/bracket';
 
 const ok = async () => undefined;
 const ORDER = { id: '00000000-0000-4000-8000-000000000001' } as PaperOrder;
@@ -19,7 +19,12 @@ function repo(overrides: Partial<PaperRepo> = {}): PaperRepo {
   };
 }
 
-const app = (paper: PaperRepo, user: string | null = 'u1', price: number | null = 100) =>
+const app = (
+  paper: PaperRepo,
+  user: string | null = 'u1',
+  price: number | null = 100,
+  quote = 'USDT',
+) =>
   buildApp({
     webOrigin: 'http://localhost:3000',
     probes: { db: ok, redis: ok },
@@ -27,7 +32,7 @@ const app = (paper: PaperRepo, user: string | null = 'u1', price: number | null 
       repo: paper,
       stream: { subscribe: () => () => undefined },
       getUserId: async () => user,
-      lastPrice: async () => price,
+      lastPrice: async () => (price === null ? null : { price, quote }),
     },
   });
 
@@ -73,6 +78,17 @@ describe('paper routes', () => {
     expect(dead.json().message).toMatch(/No live market data/);
   });
 
+  it('refuses to open positions whose profit is not in dollars, but lets them be reduced', async () => {
+    const r = repo();
+    const a = await app(r, 'u1', 160, 'JPY');
+    const res = await post(a, '/v1/paper/orders', order({ ticker: 'FOREX:USDJPY' }));
+    expect(res.statusCode).toBe(400);
+    expect(res.json().message).toMatch(/not JPY/);
+    expect(r.place).not.toHaveBeenCalled();
+    const close = order({ ticker: 'FOREX:USDJPY', side: 'sell', reduceOnly: true });
+    expect((await post(a, '/v1/paper/orders', close)).statusCode).toBe(201);
+  });
+
   it('maps modify outcomes to status codes', async () => {
     const url = `/v1/paper/orders/${ORDER.id}`;
     const patch = (r: PaperRepo) =>
@@ -80,6 +96,7 @@ describe('paper routes', () => {
     expect((await patch(repo())).statusCode).toBe(200);
     expect((await patch(repo({ modify: async () => 'not_open' }))).statusCode).toBe(409);
     expect((await patch(repo({ modify: async () => 'invalid' }))).statusCode).toBe(400);
+    expect((await patch(repo({ modify: async () => 'bracket' }))).statusCode).toBe(400);
     expect((await patch(repo({ modify: async () => 'not_found' }))).statusCode).toBe(404);
     const empty = await (await app(repo())).inject({ method: 'PATCH', url, payload: {} });
     expect(empty.statusCode).toBe(400);

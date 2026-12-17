@@ -4,21 +4,24 @@
 //! interval of every symbol (thousands of messages a second), almost all unwatched.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::{
     Json, Router,
+    body::Bytes,
     extract::{
         State,
         ws::{Message, WebSocket, WebSocketUpgrade},
     },
-    response::IntoResponse,
+    http::StatusCode,
+    response::{IntoResponse, Response},
     routing::get,
 };
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{Semaphore, broadcast, mpsc};
 use tokio::task::JoinHandle;
 use tower_http::{cors::CorsLayer, trace::TraceLayer};
 
@@ -26,9 +29,21 @@ pub const INTERVALS: &[&str] = &[
     "1s", "1m", "2m", "3m", "5m", "10m", "15m", "30m", "45m", "1h", "2h", "3h", "4h", "6h", "8h",
     "12h", "1D", "3D", "1W", "1M", "3M", "6M", "12M",
 ];
-const MAX_SUBSCRIPTIONS: usize = 64;
+/// A full watchlist (500 symbols) plus every chart of a layout.
+const MAX_SUBSCRIPTIONS: usize = 600;
 /// Per-topic buffer; a client further behind than this skips ahead (Lagged).
-const TOPIC_CAPACITY: usize = 256;
+const TOPIC_CAPACITY: usize = 64;
+/// Client commands: a burst (subscribing to everything on connect), then this rate.
+const COMMAND_BURST: f64 = 1500.0;
+const COMMANDS_PER_SEC: f64 = 30.0;
+/// The server pings this often; browsers answer by themselves.
+const PING_EVERY: Duration = Duration::from_secs(30);
+/// A client silent for this long is gone (a laptop asleep, a dropped network).
+const IDLE_TIMEOUT: Duration = Duration::from_secs(75);
+/// One message that can't be sent for this long: the client stopped reading.
+const SEND_TIMEOUT: Duration = Duration::from_secs(10);
+/// Sockets served at once unless `GATEWAY_MAX_CONNECTIONS` says otherwise.
+pub const DEFAULT_MAX_CONNECTIONS: usize = 10_000;
 /// Longest ticker accepted (`EXCHANGE:SYMBOL`): real ones are well under 30 characters.
 const MAX_TICKER_LEN: usize = 40;
 /// Client messages are tiny JSON commands.
@@ -47,11 +62,23 @@ pub enum ClientMsg {
 #[derive(Debug, Serialize)]
 #[serde(tag = "op", rename_all = "lowercase")]
 pub enum ServerMsg {
-    Hello { version: &'static str },
-    Subscribed { ticker: String, interval: String },
-    Unsubscribed { ticker: String, interval: String },
+    Hello {
+        version: &'static str,
+    },
+    Subscribed {
+        ticker: String,
+        interval: String,
+    },
+    Unsubscribed {
+        ticker: String,
+        interval: String,
+    },
     Pong,
-    Error { message: String },
+    /// Updates were lost (the gateway was cut off from Redis): reload recent bars.
+    Resync,
+    Error {
+        message: String,
+    },
 }
 
 /// Redis (un)subscriptions requested by the hub as topics appear and are pruned.
@@ -67,20 +94,32 @@ pub struct Hub {
     /// Sent while holding the `topics` lock, so commands are in topic-map order.
     cmds: mpsc::UnboundedSender<RedisCmd>,
     cmds_rx: Mutex<Option<mpsc::UnboundedReceiver<RedisCmd>>>,
+    /// To every socket.
+    all: broadcast::Sender<Arc<str>>,
+    redis_up: AtomicBool,
+    connections: Arc<Semaphore>,
 }
 
 impl Default for Hub {
     fn default() -> Self {
+        Self::new(DEFAULT_MAX_CONNECTIONS)
+    }
+}
+
+impl Hub {
+    #[must_use]
+    pub fn new(max_connections: usize) -> Self {
         let (cmds, rx) = mpsc::unbounded_channel();
         Self {
             topics: Mutex::default(),
             cmds,
             cmds_rx: Mutex::new(Some(rx)),
+            all: broadcast::channel(8).0,
+            redis_up: AtomicBool::new(false),
+            connections: Arc::new(Semaphore::new(max_connections)),
         }
     }
-}
 
-impl Hub {
     fn sender(&self, topic: &str) -> broadcast::Sender<Arc<str>> {
         let mut topics = self.topics.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(tx) = topics.get(topic) {
@@ -187,13 +226,55 @@ pub fn router(hub: Arc<Hub>) -> Router {
 }
 
 async fn health(State(hub): State<Arc<Hub>>) -> impl IntoResponse {
-    Json(serde_json::json!({ "status": "ok", "topics": hub.topic_count() }))
+    let up = hub.redis_up.load(Ordering::Relaxed);
+    let (code, status) = if up {
+        (StatusCode::OK, "ok")
+    } else {
+        (StatusCode::SERVICE_UNAVAILABLE, "redis unavailable")
+    };
+    (
+        code,
+        Json(serde_json::json!({ "status": status, "topics": hub.topic_count() })),
+    )
 }
 
-async fn ws_handler(ws: WebSocketUpgrade, State(hub): State<Arc<Hub>>) -> impl IntoResponse {
+async fn ws_handler(ws: WebSocketUpgrade, State(hub): State<Arc<Hub>>) -> Response {
+    let Ok(slot) = hub.connections.clone().try_acquire_owned() else {
+        tracing::warn!("connection limit reached");
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
     ws.max_message_size(MAX_MESSAGE_BYTES)
         .max_frame_size(MAX_MESSAGE_BYTES)
-        .on_upgrade(move |socket| handle_socket(socket, hub))
+        .on_upgrade(async move |socket| {
+            handle_socket(socket, hub).await;
+            drop(slot);
+        })
+}
+
+/// Token bucket over one client's commands.
+struct Budget {
+    left: f64,
+    at: Instant,
+}
+
+impl Budget {
+    fn new(now: Instant) -> Self {
+        Self {
+            left: COMMAND_BURST,
+            at: now,
+        }
+    }
+
+    fn take(&mut self, now: Instant) -> bool {
+        let refill = now.duration_since(self.at).as_secs_f64() * COMMANDS_PER_SEC;
+        self.left = (self.left + refill).min(COMMAND_BURST);
+        self.at = now;
+        if self.left < 1.0 {
+            return false;
+        }
+        self.left -= 1.0;
+        true
+    }
 }
 
 fn encode(msg: &ServerMsg) -> Arc<str> {
@@ -204,17 +285,27 @@ async fn handle_socket(socket: WebSocket, hub: Arc<Hub>) {
     let (mut sink, mut stream) = socket.split();
     let (out_tx, mut out_rx) = mpsc::channel::<Arc<str>>(512);
 
-    let writer = tokio::spawn(async move {
-        while let Some(text) = out_rx.recv().await {
-            if sink
-                .send(Message::Text(text.as_ref().into()))
-                .await
-                .is_err()
-            {
-                break;
+    let mut writer = tokio::spawn(async move {
+        let mut ping = tokio::time::interval(PING_EVERY);
+        ping.tick().await;
+        loop {
+            let msg = tokio::select! {
+                text = out_rx.recv() => match text {
+                    Some(text) => Message::Text(text.as_ref().into()),
+                    None => return,
+                },
+                _ = ping.tick() => Message::Ping(Bytes::new()),
+            };
+            if !matches!(
+                tokio::time::timeout(SEND_TIMEOUT, sink.send(msg)).await,
+                Ok(Ok(()))
+            ) {
+                return;
             }
         }
     });
+    let mut budget = Budget::new(Instant::now());
+    let announcements = tokio::spawn(forward(hub.all.subscribe(), out_tx.clone()));
 
     let _ = out_tx
         .send(encode(&ServerMsg::Hello {
@@ -223,7 +314,17 @@ async fn handle_socket(socket: WebSocket, hub: Arc<Hub>) {
         .await;
     let mut subs: HashMap<String, JoinHandle<()>> = HashMap::new();
 
-    while let Some(Ok(msg)) = stream.next().await {
+    loop {
+        let next = tokio::select! {
+            // The client stopped reading, or is gone.
+            _ = &mut writer => break,
+            next = tokio::time::timeout(IDLE_TIMEOUT, stream.next()) => next,
+        };
+        let Ok(Some(Ok(msg))) = next else { break };
+        if !budget.take(Instant::now()) {
+            tracing::debug!("client sends too many commands; closing");
+            break;
+        }
         let text = match msg {
             Message::Text(t) => t,
             Message::Close(_) => break,
@@ -263,6 +364,7 @@ async fn handle_socket(socket: WebSocket, hub: Arc<Hub>) {
     for task in subs.into_values() {
         task.abort();
     }
+    announcements.abort();
     writer.abort();
 }
 
@@ -291,12 +393,14 @@ pub async fn run_redis(url: String, hub: Arc<Hub>) {
         return;
     };
     let mut backoff = Duration::from_secs(1);
+    let mut connected_before = false;
     loop {
         let started = tokio::time::Instant::now();
-        match listen(&url, &hub, &mut cmds).await {
+        match listen(&url, &hub, &mut cmds, &mut connected_before).await {
             Ok(()) => tracing::warn!("redis pub/sub stream ended"),
             Err(e) => tracing::error!(error = %e, "redis pub/sub failed"),
         }
+        hub.redis_up.store(false, Ordering::Relaxed);
         // A connection that lived a while was healthy: start the backoff over, so a blip
         // after an earlier outage doesn't cost the maximum wait.
         if started.elapsed() > Duration::from_secs(60) {
@@ -309,7 +413,7 @@ pub async fn run_redis(url: String, hub: Arc<Hub>) {
 
 /// Periodic cleanup of topics without listeners. Runs forever.
 pub async fn prune_topics(hub: Arc<Hub>) {
-    let mut every = tokio::time::interval(Duration::from_secs(30));
+    let mut every = tokio::time::interval(Duration::from_secs(5));
     loop {
         every.tick().await;
         let dropped = hub.prune();
@@ -323,6 +427,7 @@ async fn listen(
     url: &str,
     hub: &Hub,
     cmds: &mut mpsc::UnboundedReceiver<RedisCmd>,
+    connected_before: &mut bool,
 ) -> redis::RedisResult<()> {
     let (mut sink, mut messages) = redis::Client::open(url)?.get_async_pubsub().await?.split();
     // Commands queued while disconnected are superseded by the current topic set; any
@@ -335,6 +440,11 @@ async fn listen(
         sink.subscribe(&channels).await?;
     }
     tracing::info!(topics = topics.len(), "redis listener connected");
+    hub.redis_up.store(true, Ordering::Relaxed);
+    // Pub/sub keeps nothing for a listener that was away.
+    if std::mem::replace(connected_before, true) {
+        let _ = hub.all.send(encode(&ServerMsg::Resync));
+    }
     loop {
         tokio::select! {
             msg = messages.next() => {
@@ -401,14 +511,31 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn health_is_ok() {
-        let res = router(Arc::default())
+    async fn health_follows_redis() {
+        let hub = Arc::new(Hub::default());
+        hub.redis_up.store(true, Ordering::Relaxed);
+        let res = router(hub)
             .oneshot(Request::get("/health").body(Body::empty()).unwrap())
             .await
             .unwrap();
         assert_eq!(res.status(), 200);
         let body = res.into_body().collect().await.unwrap().to_bytes();
         assert_eq!(&body[..], br#"{"status":"ok","topics":0}"#);
+        // Without Redis no client gets updates: that is not healthy.
+        let res = router(Arc::default())
+            .oneshot(Request::get("/health").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 503);
+    }
+
+    #[test]
+    fn commands_are_rate_limited_after_a_burst() {
+        let t = Instant::now();
+        let mut b = Budget::new(t);
+        assert_eq!((0..2000).filter(|_| b.take(t)).count(), 1500);
+        let later = t + Duration::from_secs(10);
+        assert_eq!((0..2000).filter(|_| b.take(later)).count(), 300);
     }
 
     #[test]

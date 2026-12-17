@@ -628,10 +628,14 @@ pub fn coinbase_candles(body: &str) -> Result<Vec<Bar>> {
     Ok(bars)
 }
 
+/// Kraken's legacy asset codes carry an X (crypto) or Z (cash) prefix. An explicit list:
+/// newer assets such as XAUT or ZAMA start with those letters by name.
 fn kraken_base(raw: &str) -> String {
     match raw {
         "XBT" | "XXBT" => "BTC".into(),
         "XDG" | "XXDG" => "DOGE".into(),
+        "XETC" | "XETH" | "XLTC" | "XMLN" | "XREP" | "XXLM" | "XXMR" | "XXRP" | "XZEC" | "ZAUD"
+        | "ZCAD" | "ZEUR" | "ZGBP" | "ZJPY" => raw[1..].into(),
         other => other.to_uppercase(),
     }
 }
@@ -845,6 +849,20 @@ pub fn yahoo_stats(body: &str) -> Result<Vec<(String, Stats)>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kraken_legacy_codes_become_plain_bases() {
+        for (raw, base) in [
+            ("XETH", "ETH"),
+            ("XXRP", "XRP"),
+            ("ZEUR", "EUR"),
+            ("XXBT", "BTC"),
+            ("XAUT", "XAUT"),
+            ("ZAMA", "ZAMA"),
+        ] {
+            assert_eq!(kraken_base(raw), base);
+        }
+    }
 
     #[test]
     fn coinbase_usd_products_and_candles() {

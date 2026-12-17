@@ -120,6 +120,8 @@ export function ChartView({ id }: { id: string }) {
   useEffect(() => setReplay(null), [ticker, interval]);
   /** The feed's current bars (for replay start and the volume profile). */
   const barsRef = useRef<readonly Bar[]>([]);
+  /** Ticker and interval of the bars on screen. */
+  const shownRef = useRef<string | null>(null);
   const drawingsForTicker = useWorkspace((s) => s.drawings[ticker]);
   const tickerRef = useRef(ticker);
   tickerRef.current = ticker;
@@ -135,11 +137,16 @@ export function ChartView({ id }: { id: string }) {
 
   useEffect(() => {
     let cancelled = false;
-    loadEngine().then((e) => !cancelled && setEngine(e));
+    loadEngine().then(
+      (e) => !cancelled && setEngine(e),
+      () =>
+        !cancelled &&
+        setFeedState({ status: 'error', message: 'the indicator engine did not download' }),
+    );
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [feedAttempt]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -250,14 +257,15 @@ export function ChartView({ id }: { id: string }) {
       dragging.current = phase === 'move';
       if (phase !== 'end') return;
       const order = paper.data?.openOrders.find((o) => o.id === orderId);
-      if (!order) return setLinesRev((n) => n + 1);
+      // Rounding to a guessed precision would move the order to another price.
+      if (!order || !symbol.data) return setLinesRev((n) => n + 1);
       const p = Number(price.toFixed(precision));
       modify.mutate(
         order.type === 'stop' ? { id: orderId, stopPrice: p } : { id: orderId, limitPrice: p },
         { onSettled: () => setLinesRev((n) => n + 1) },
       );
     });
-  }, [chart, paper.data, modify, precision]);
+  }, [chart, paper.data, modify, precision, symbol.data]);
 
   // Tools act on the active chart only.
   useEffect(() => {
@@ -293,6 +301,15 @@ export function ChartView({ id }: { id: string }) {
     // Replay owns the chart's data; a fresh feed starts when it ends (Fable #19).
     if (!chart || replay) return;
     const rt = getRealtime();
+    // Never the previous symbol's candles and price under the new one's name.
+    const shows = `${ticker}|${interval}`;
+    if (shownRef.current !== shows) {
+      shownRef.current = shows;
+      barsRef.current = [];
+      chart.setBars([]);
+      setLast(null);
+      setHovered(null);
+    }
     let all: Bar[] = [];
     // History changes publish at once; live ticks (up to ~10/s per symbol) only move the
     // chart's last bar immediately, and the React/legend/study work is coalesced: once per
@@ -301,7 +318,9 @@ export function ChartView({ id }: { id: string }) {
     let studyTimer: ReturnType<typeof setTimeout> | null = null;
     let studiedAt = 0;
     const studies = (now: boolean) => {
-      const wait = STUDY_EVERY - (performance.now() - studiedAt);
+      // Heavy studies run less often: at most a tenth of the main thread.
+      const every = Math.max(STUDY_EVERY, 10 * studyRef.current.cost());
+      const wait = every - (performance.now() - studiedAt);
       if (now || wait <= 0) {
         if (studyTimer !== null) clearTimeout(studyTimer);
         studyTimer = null;
@@ -573,7 +592,8 @@ export function ChartView({ id }: { id: string }) {
 
   // End-to-end tests read chart state (price range etc.) through this; dev builds only.
   useEffect(() => {
-    if (!chart || process.env.NODE_ENV === 'production') return;
+    // For tests only: CI builds for production with NEXT_PUBLIC_E2E set.
+    if (!chart || (process.env.NODE_ENV === 'production' && !process.env.NEXT_PUBLIC_E2E)) return;
     const w = window as unknown as { __charts?: Record<string, unknown> };
     (w.__charts ??= {})[id] = chart;
     return () => {
@@ -586,7 +606,8 @@ export function ChartView({ id }: { id: string }) {
     chart?.setSeriesStyle(seriesStyle);
   }, [chart, seriesStyle, theme]);
 
-  const legendBar = hovered ?? last?.bar ?? null;
+  // The running bar keeps changing while the pointer rests on it.
+  const legendBar = (hovered?.time === last?.bar.time ? last?.bar : hovered) ?? last?.bar ?? null;
   const prev = useMemo(() => (hovered ? undefined : last?.prev), [hovered, last]);
 
   return (

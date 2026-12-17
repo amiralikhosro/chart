@@ -258,22 +258,52 @@ pub async fn update_funding(pool: &PgPool, rows: &[(i32, crate::venue::Funding)]
     Ok(())
 }
 
-/// Live writes for many symbols in one statement (same guard as [`upsert_bars`]).
+/// Whether a written bar is the source's last word on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Version {
+    /// Finished and as published by the venue: replaces whatever is stored.
+    Settled,
+    /// A snapshot of a bar that may still change (or was built from trades or quotes): never
+    /// replaces one that has seen more volume, so backfill and live writes can race.
+    Open,
+}
+
+impl Version {
+    /// The upsert condition under which a new row replaces the stored one.
+    fn wins(self, t: &str) -> String {
+        match self {
+            Self::Settled => "true".into(),
+            Self::Open => format!("EXCLUDED.volume >= {t}.volume"),
+        }
+    }
+}
+
+/// Writes bars of many symbols in one statement. Rows already stored as they are get
+/// filtered out first: even a refused `ON CONFLICT` update locks, and so writes, its row.
 /// At most one row per (symbol, time): callers dedupe.
-pub async fn upsert_bars_multi(pool: &PgPool, table: Table, rows: &[(i32, Bar)]) -> Result<()> {
+pub async fn upsert_bars_multi(
+    pool: &PgPool,
+    table: Table,
+    rows: &[(i32, Bar)],
+    version: Version,
+) -> Result<()> {
     if rows.is_empty() {
         return Ok(());
     }
     let t = table.name();
+    let wins = version.wins(t);
     let sql = format!(
         "INSERT INTO {t} (symbol_id, ts, open, high, low, close, volume)
          SELECT u.id, to_timestamp(u.t::double precision), u.o, u.h, u.l, u.c, u.v
          FROM UNNEST($1::int[], $2::bigint[], $3::float8[], $4::float8[], $5::float8[], $6::float8[], $7::float8[])
            AS u(id, t, o, h, l, c, v)
+         WHERE (SELECT (b.open, b.high, b.low, b.close, b.volume) = (u.o, u.h, u.l, u.c, u.v)
+                FROM {t} b
+                WHERE b.symbol_id = u.id AND b.ts = to_timestamp(u.t::double precision)) IS NOT TRUE
          ON CONFLICT (symbol_id, ts) DO UPDATE
            SET open = EXCLUDED.open, high = EXCLUDED.high, low = EXCLUDED.low,
                close = EXCLUDED.close, volume = EXCLUDED.volume
-           WHERE EXCLUDED.volume >= {t}.volume"
+           WHERE {wins}"
     );
     let col = |f: fn(&Bar) -> f64| rows.iter().map(|(_, b)| f(b)).collect::<Vec<_>>();
     sqlx::query(sqlx::AssertSqlSafe(sql))
@@ -355,35 +385,16 @@ pub async fn seeds(
     Ok(out)
 }
 
-/// Batch upsert. The `volume >=` guard keeps a newer snapshot of a forming bar from
-/// being overwritten by an older one (backfill and live stream race on the latest bar).
-pub async fn upsert_bars(pool: &PgPool, table: Table, symbol_id: i32, bars: &[Bar]) -> Result<()> {
-    if bars.is_empty() {
-        return Ok(());
-    }
-    let t = table.name();
-    let sql = format!(
-        "INSERT INTO {t} (symbol_id, ts, open, high, low, close, volume)
-         SELECT $1, to_timestamp(u.t::double precision), u.o, u.h, u.l, u.c, u.v
-         FROM UNNEST($2::bigint[], $3::float8[], $4::float8[], $5::float8[], $6::float8[], $7::float8[])
-           AS u(t, o, h, l, c, v)
-         ON CONFLICT (symbol_id, ts) DO UPDATE
-           SET open = EXCLUDED.open, high = EXCLUDED.high, low = EXCLUDED.low,
-               close = EXCLUDED.close, volume = EXCLUDED.volume
-           WHERE EXCLUDED.volume >= {t}.volume"
-    );
-    // Table names come from the `Table` enum, never from input.
-    sqlx::query(sqlx::AssertSqlSafe(sql))
-        .bind(symbol_id)
-        .bind(bars.iter().map(|b| b.time).collect::<Vec<_>>())
-        .bind(bars.iter().map(|b| b.open).collect::<Vec<_>>())
-        .bind(bars.iter().map(|b| b.high).collect::<Vec<_>>())
-        .bind(bars.iter().map(|b| b.low).collect::<Vec<_>>())
-        .bind(bars.iter().map(|b| b.close).collect::<Vec<_>>())
-        .bind(bars.iter().map(|b| b.volume).collect::<Vec<_>>())
-        .execute(pool)
-        .await?;
-    Ok(())
+/// Batch upsert of one symbol's bars.
+pub async fn upsert_bars(
+    pool: &PgPool,
+    table: Table,
+    symbol_id: i32,
+    bars: &[Bar],
+    version: Version,
+) -> Result<()> {
+    let rows: Vec<(i32, Bar)> = bars.iter().map(|&b| (symbol_id, b)).collect();
+    upsert_bars_multi(pool, table, &rows, version).await
 }
 
 /// The 1m rows of `[from, to)` as one bar starting at `from`. The volume is at least that of a
@@ -441,23 +452,34 @@ pub async fn bar_at(pool: &PgPool, table: Table, symbol_id: i32, time: i64) -> R
     }))
 }
 
-/// Stored 1m bars per symbol and UTC day (days since the epoch) over the last `days`.
-pub async fn minutes_per_day(
+/// UTC days (since the epoch) of the last `days` already replaced by the archive's file.
+pub async fn archived_days(
     pool: &PgPool,
     ids: &[i32],
     days: i64,
-) -> Result<std::collections::HashMap<(i32, i64), i64>> {
-    let rows: Vec<(i32, i64, i64)> = sqlx::query_as(
-        "SELECT symbol_id, extract(epoch FROM time_bucket('1 day', ts))::bigint / 86400, count(*)
-         FROM market.bars_1m
-         WHERE symbol_id = ANY($1) AND ts > now() - $2 * INTERVAL '1 day'
-         GROUP BY 1, 2",
+) -> Result<std::collections::HashSet<(i32, i64)>> {
+    let rows: Vec<(i32, i64)> = sqlx::query_as(
+        "SELECT symbol_id, extract(epoch FROM day)::bigint / 86400
+         FROM market.archive_days
+         WHERE symbol_id = ANY($1) AND day > current_date - $2",
     )
     .bind(ids)
-    .bind(i32::try_from(days)?)
+    .bind(i32::try_from(days)? + 1)
     .fetch_all(pool)
     .await?;
-    Ok(rows.into_iter().map(|(id, d, n)| ((id, d), n)).collect())
+    Ok(rows.into_iter().collect())
+}
+
+pub async fn set_archived(pool: &PgPool, symbol_id: i32, day: i64) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO market.archive_days (symbol_id, day)
+         VALUES ($1, date '1970-01-01' + $2) ON CONFLICT DO NOTHING",
+    )
+    .bind(symbol_id)
+    .bind(i32::try_from(day)?)
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 /// 24h stats from stored 1m bars, for venues without a ticker endpoint.

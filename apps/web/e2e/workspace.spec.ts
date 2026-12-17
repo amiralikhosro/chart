@@ -2078,7 +2078,9 @@ test('accounts: sign-up asks for the emailed code, then signs in; unverified sig
   await dialog.getByRole('button', { name: 'Create account' }).click();
   await expect(dialog.getByRole('heading', { name: 'Check your email' })).toBeVisible();
   await expect(dialog).toContainText(user.email);
-  await expect(dialog).toContainText('Use code 123456');
+  // CI runs the production build, which must never offer the development code.
+  if (process.env.CI) await expect(dialog).not.toContainText('123456');
+  else await expect(dialog).toContainText('Use code 123456');
   await expect(dialog).toContainText(/resend in \d+s/);
 
   await dialog.getByLabel('Code', { exact: true }).fill('111111');

@@ -5,10 +5,15 @@ import { useLiveQuotes } from './use-quotes';
 export const APP_NAME = 'Charting Platform';
 
 /** "BTCUSDT 60,239.98 ▲ +1.46%" (the symbol alone until a price arrives). */
-export function priceTitle(ticker: string, price?: number, changePct?: number): string {
+export function priceTitle(
+  ticker: string,
+  price?: number,
+  changePct?: number,
+  precision?: number,
+): string {
   const sym = symbolOf(ticker);
   if (price === undefined) return `${sym} · ${APP_NAME}`;
-  const p = formatPrice(price, autoPrecision(price));
+  const p = formatPrice(price, precision ?? autoPrecision(price));
   if (changePct === undefined) return `${sym} ${p} · ${APP_NAME}`;
   return `${sym} ${p} ${changePct >= 0 ? '▲' : '▼'} ${formatPct(changePct)} · ${APP_NAME}`;
 }
@@ -17,7 +22,7 @@ export function priceTitle(ticker: string, price?: number, changePct?: number): 
 export function useDocumentTitle(ticker: string): void {
   const tickers = useMemo(() => [ticker], [ticker]);
   const quote = useLiveQuotes(tickers)(ticker);
-  const title = priceTitle(ticker, quote?.price, quote?.changePct);
+  const title = priceTitle(ticker, quote?.price, quote?.changePct, quote?.pricePrecision);
   useEffect(() => {
     document.title = title;
     // Next.js streams page metadata and may write <title> after this effect: put ours back.

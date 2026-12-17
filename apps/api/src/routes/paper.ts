@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { ModifyOrder, PlaceOrder, ResetAccount } from '@repo/types';
+import { bracketError } from '../paper/bracket';
 import type { PaperRepo } from '../paper/repo';
 import { serveUserEvents, type UserStream } from '../lib/user-stream';
 import type { GetUserId } from './layouts';
@@ -13,24 +14,13 @@ export interface PaperDeps {
   repo: PaperRepo;
   stream: UserStream;
   getUserId: GetUserId;
-  /** Latest price of a symbol with live data, null when it has none. */
-  lastPrice: (ticker: string) => Promise<number | null>;
+  /** Latest price and quote currency of a symbol with live data, null when it has none. */
+  lastPrice: (ticker: string) => Promise<{ price: number; quote: string } | null>;
   webOrigin: string | string[];
 }
 
-/**
- * Bracket sanity against the order's reference price (its limit/stop, or the last price
- * for market orders): a long's take-profit sits above and its stop-loss below.
- */
-export function bracketError(o: z.infer<typeof PlaceOrder>, last: number): string | null {
-  const ref = o.limitPrice ?? o.stopPrice ?? last;
-  const long = o.side === 'buy';
-  if (o.takeProfit !== undefined && (long ? o.takeProfit <= ref : o.takeProfit >= ref))
-    return `Take profit must be ${long ? 'above' : 'below'} the entry (${ref})`;
-  if (o.stopLoss !== undefined && (long ? o.stopLoss >= ref : o.stopLoss <= ref))
-    return `Stop loss must be ${long ? 'below' : 'above'} the entry (${ref})`;
-  return null;
-}
+/** Accounts are kept in USDT: profits in other currencies would need an exchange rate. */
+const ACCOUNT_QUOTES = new Set(['USDT', 'USD', 'USDC']);
 
 export function paperRoutes(app: FastifyInstance, deps: PaperDeps) {
   const { repo } = deps;
@@ -55,7 +45,11 @@ export function paperRoutes(app: FastifyInstance, deps: PaperDeps) {
         const last = await deps.lastPrice(body.data.ticker);
         if (last == null)
           return reply.code(400).send(bad(`No live market data for ${body.data.ticker}`));
-        const bracket = bracketError(body.data, last);
+        if (!ACCOUNT_QUOTES.has(last.quote) && !body.data.reduceOnly)
+          return reply
+            .code(400)
+            .send(bad(`Paper trading supports USD and USDT markets, not ${last.quote}`));
+        const bracket = bracketError(body.data, last.price);
         if (bracket) return reply.code(400).send(bad(bracket));
         const res = await repo.place(req.userId, body.data);
         if ('error' in res) return reply.code(409).send({ error: 'limit', message: res.error });
@@ -71,6 +65,10 @@ export function paperRoutes(app: FastifyInstance, deps: PaperDeps) {
         if (res === 'not_found') return reply.code(404).send({ error: 'not_found' });
         if (res === 'not_open')
           return reply.code(409).send({ error: 'conflict', message: 'Order is no longer open' });
+        if (res === 'bracket')
+          return reply
+            .code(400)
+            .send(bad('The order price must stay between its take profit and stop loss'));
         if (res === 'invalid')
           return reply.code(400).send(bad('That price does not apply to this order type'));
         return res;

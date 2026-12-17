@@ -30,7 +30,7 @@ use crate::backfill::Backfiller;
 use crate::binance::{Bar, Rest};
 use crate::listed::{self, LiveEvent};
 use crate::seconds::Seconds;
-use crate::store::{self, Table};
+use crate::store::{self, Table, Version};
 use crate::venue::{Trade, Venue, WsMsg};
 use crate::{Instrument, channel, proxy};
 
@@ -46,6 +46,9 @@ pub struct BarMsg<'a> {
 
 /// Base-table writes are batched across symbols at this cadence.
 pub const FLUSH_EVERY: Duration = Duration::from_secs(1);
+/// Running bars change with every trade; the database only needs them now and then (Redis
+/// has every update). Writing them each second rewrote thousands of rows a second.
+const FLUSH_RUNNING_EVERY: Duration = Duration::from_secs(5);
 /// Trade-driven bar updates are coalesced and published at this cadence (per symbol, the
 /// latest state: highs and lows in between are kept in the bar).
 pub const PUBLISH_EVERY: Duration = Duration::from_millis(100);
@@ -75,7 +78,7 @@ pub struct Group {
     agg: Aggregator,
     /// Unwritten base bars, keyed by (symbol, time): a closed bar and the next one's first
     /// update can both be pending.
-    dirty: HashMap<(i32, bool, i64), Bar>,
+    dirty: HashMap<(i32, bool, i64), (Bar, Version)>,
     /// Newest source bar time seen per (symbol, `is_minute`): the seed boundary.
     latest: HashMap<(i32, bool), i64>,
     /// Backfill trigger of the current connection, and whether a pass has covered it.
@@ -93,6 +96,10 @@ pub struct Group {
     seconds: Seconds,
     /// Newest quote per symbol (Dukascopy and the listed markets).
     quoted: HashMap<i32, Trade>,
+    /// Polled venues: start (unix seconds) of the next poll per (symbol, `is_minute`), so
+    /// failed or slow polls leave no hole.
+    polled: HashMap<(i32, bool), i64>,
+    running_flushed: tokio::time::Instant,
 }
 
 impl Group {
@@ -140,6 +147,8 @@ impl Group {
             touched: HashSet::new(),
             seconds: Seconds::default(),
             quoted: HashMap::new(),
+            polled: HashMap::new(),
+            running_flushed: tokio::time::Instant::now(),
         }
     }
 
@@ -173,12 +182,14 @@ impl Group {
                         continue;
                     }
                     tracing::info!(group = %self.name, venue = self.venue.exchange(), symbols = symbols.len(), "stream connected");
-                    backoff = Duration::from_secs(1);
+                    let connected = tokio::time::Instant::now();
                     // Subscribed first, then backfilled: no gap between history and live.
                     // Updates missed while disconnected invalidate every running bucket.
                     self.agg.reset();
                     // Bars from before the disconnect are stale: never publish them as closes.
                     self.open_bars.clear();
+                    // A seed must reach up to the first bar of this connection.
+                    self.latest.clear();
                     self.traded.clear();
                     self.touched.clear();
                     self.seconds.reset();
@@ -186,6 +197,11 @@ impl Group {
                     self.generation = self.backfiller.trigger();
                     if let Err(e) = self.consume(ws).await {
                         tracing::warn!(group = %self.name, error = %e, "stream ended");
+                    }
+                    // Only a connection that lived a while was healthy: a server that accepts
+                    // and drops must not get a reconnect and a backfill every second.
+                    if connected.elapsed() > Duration::from_secs(60) {
+                        backoff = Duration::from_secs(1);
                     }
                 }
                 Err(e) => tracing::error!(group = %self.name, error = %e, "stream connect failed"),
@@ -334,7 +350,13 @@ impl Group {
             match self.open_bars.get(&key).copied() {
                 // Finished: history only, clients never go back.
                 Some((running, _)) if bar.time < running.time => {
-                    self.dirty.insert((id, is_minute, bar.time), bar);
+                    // Minutes since it ended: the chart has caught up with the quotes.
+                    let version = if now_secs() - bar.time > 240 {
+                        Version::Settled
+                    } else {
+                        Version::Open
+                    };
+                    self.mark_dirty(id, is_minute, bar, version);
                 }
                 Some((running, _)) if bar.time == running.time => {
                     let merged = if quoted {
@@ -424,16 +446,46 @@ impl Group {
         step: i64,
         now: i64,
     ) {
-        let start = (now - 3 * step).max(0) * 1000;
+        let Some(key) = self
+            .by_symbol
+            .get(native)
+            .map(|i| (i.id, matches!(table, Table::Minute)))
+        else {
+            return;
+        };
+        let recent = now - 3 * step;
+        let start = self
+            .polled
+            .get(&key)
+            .map_or(recent, |&t| t.min(recent))
+            .max(0)
+            * 1000;
         match self.venue.klines(&self.rest, native, table, start).await {
-            Ok((bars, _)) => {
+            Ok((bars, next)) => {
+                // A long outage takes several pages: one per poll.
+                let caught_up = next.is_none_or(|n| n / 1000 >= now);
+                let last = bars.last().map_or(now, |b| b.time);
+                self.polled
+                    .insert(key, if caught_up { now - step } else { last });
                 for bar in bars {
                     let closed = now >= bar.time + step;
+                    // Late trades still change a finished bar for a few seconds, and an
+                    // outage can have skipped it: history takes the newest version.
+                    if closed
+                        && self
+                            .open_bars
+                            .get(&key)
+                            .is_some_and(|(running, _)| bar.time < running.time)
+                    {
+                        self.mark_dirty(key.0, key.1, bar, Version::Settled);
+                        continue;
+                    }
                     self.handle(native, interval, bar, closed).await;
                 }
             }
             Err(e) => {
-                tracing::debug!(group = %self.name, native, error = %e, "live poll failed");
+                self.polled.entry(key).or_insert(recent);
+                tracing::warn!(group = %self.name, native, error = %e, "live poll failed; the next one covers it");
             }
         }
     }
@@ -506,24 +558,42 @@ impl Group {
         if self.dirty.is_empty() {
             return;
         }
-        let (mut minute, mut day) = (Vec::new(), Vec::new());
-        for ((id, is_minute, _), bar) in self.dirty.drain() {
-            if is_minute {
-                minute.push((id, bar));
-            } else {
-                day.push((id, bar));
-            }
+        let all = self.running_flushed.elapsed() >= FLUSH_RUNNING_EVERY;
+        if all {
+            self.running_flushed = tokio::time::Instant::now();
         }
-        for (table, mut rows) in [(Table::Minute, minute), (Table::Day, day)] {
+        let mut batches: HashMap<(bool, bool), Vec<(i32, Bar)>> = HashMap::new();
+        // Finished bars go out every time: seeds read them back.
+        let latest = &self.latest;
+        for ((id, is_minute, _), (bar, version)) in
+            self.dirty
+                .extract_if(|(id, is_minute, time), (_, version)| {
+                    all || *version == Version::Settled
+                        || latest.get(&(*id, *is_minute)).is_none_or(|t| time < t)
+                })
+        {
+            batches
+                .entry((is_minute, version == Version::Settled))
+                .or_default()
+                .push((id, bar));
+        }
+        for ((is_minute, settled), mut rows) in batches {
+            let table = if is_minute { Table::Minute } else { Table::Day };
+            let version = if settled {
+                Version::Settled
+            } else {
+                Version::Open
+            };
             // Key order, like the backfill's per-symbol time-ordered writes: concurrent
             // upserts then lock rows in the same order instead of deadlocking.
             rows.sort_by_key(|(id, b)| (*id, b.time));
-            if let Err(e) = store::upsert_bars_multi(&self.pool, table, &rows).await {
+            if let Err(e) = store::upsert_bars_multi(&self.pool, table, &rows, version).await {
                 tracing::warn!(group = %self.name, error = %e, rows = rows.len(), "batch upsert failed; retrying next flush");
                 // Keep the rows unless a newer update for the same bar arrived meanwhile.
-                let is_minute = matches!(table, Table::Minute);
                 for (id, bar) in rows {
-                    self.dirty.entry((id, is_minute, bar.time)).or_insert(bar);
+                    self.dirty
+                        .entry((id, is_minute, bar.time))
+                        .or_insert((bar, version));
                 }
             }
         }
@@ -594,7 +664,7 @@ impl Group {
                     && ours.time == bar.time
                     && self.traded.get(&(id, is_minute)) == Some(&bar.time) =>
             {
-                merge_kline(ours, bar)
+                open_kline(ours, bar)
             }
             _ => bar,
         };
@@ -609,6 +679,21 @@ impl Group {
         self.touched.remove(&(id, is_minute));
         self.open_bars.insert((id, is_minute), (bar, closed));
         self.process(id, &ticker, interval, bar, closed).await;
+        if closed {
+            // The venue's own final bar, unlike closes inferred from the next one.
+            self.mark_dirty(id, is_minute, bar, Version::Settled);
+        }
+    }
+
+    /// Queues a bar for the next flush; a snapshot never displaces a settled one.
+    fn mark_dirty(&mut self, id: i32, is_minute: bool, bar: Bar, version: Version) {
+        let slot = self
+            .dirty
+            .entry((id, is_minute, bar.time))
+            .or_insert((bar, version));
+        if version == Version::Settled || slot.1 == Version::Open {
+            *slot = (bar, version);
+        }
     }
 
     /// Trades move the open 1m and 1D bars; publishing waits for the next publish tick.
@@ -701,7 +786,7 @@ impl Group {
             closed,
         };
         let is_minute = interval == "1m";
-        self.dirty.insert((id, is_minute, k.bar.time), k.bar);
+        self.mark_dirty(id, is_minute, k.bar, Version::Open);
         let latest = self.latest.entry((id, is_minute)).or_insert(k.bar.time);
         *latest = (*latest).max(k.bar.time);
 
@@ -801,6 +886,15 @@ fn apply_trade(bar: Bar, closed: bool, period: i64, t: &Trade) -> Option<Bar> {
         });
     }
     None
+}
+
+/// The running bar after an open kline. Its volume already counts the trades up to its push:
+/// keeping ours, with those trades added on top, would inflate the bar push after push.
+fn open_kline(ours: Bar, kline: Bar) -> Bar {
+    Bar {
+        volume: kline.volume,
+        ..merge_kline(ours, kline)
+    }
 }
 
 /// An open kline merged with what trades added since: the venue's open, the wider range,
@@ -905,5 +999,16 @@ mod tests {
             merge_kline(ours, wide),
             bar(600, 10.1, 13.0, 7.0, 11.5, 9.0)
         );
+    }
+
+    #[test]
+    fn klines_reset_the_volume_trades_were_counted_into_twice() {
+        // The kline at 6.0 already includes a 1.0 trade that arrives after it.
+        let kline = bar(600, 10.0, 11.0, 9.0, 10.5, 6.0);
+        let counted_twice = apply_trade(kline, false, 60, &trade(10.6, 1.0, 630_000)).unwrap();
+        assert!((counted_twice.volume - 7.0).abs() < 1e-9);
+        let next = open_kline(counted_twice, kline);
+        assert!((next.volume - 6.0).abs() < 1e-9);
+        assert!((next.close - 10.6).abs() < 1e-9); // still the newer price
     }
 }

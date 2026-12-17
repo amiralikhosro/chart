@@ -40,6 +40,10 @@ const MAX_1S_BARS = 3_600;
 const DELAYED_POLL_MS = 60_000;
 /** After reconnect, retry history merge while ingest gap-backfill may still be running. */
 const RESYNC_RETRIES = [0, 2_000, 5_000, 15_000, 30_000];
+/** Waits between tries of a failed first load (the last one repeats). */
+const LOAD_RETRIES = [2_000, 5_000, 15_000, 30_000];
+/** A live bar that skipped some asks the server at most this often whether they exist. */
+const GAP_CHECK_MS = 30_000;
 
 /**
  * Owns the data lifecycle of one chart for one ticker+interval: initial load, history
@@ -54,6 +58,12 @@ export class ChartFeed {
   private noMoreData = false;
   private disposed = false;
   private resyncGen = 0;
+  private loadAttempts = 0;
+  private loadTimer: ReturnType<typeof setTimeout> | null = null;
+  private gapTimer: ReturnType<typeof setTimeout> | null = null;
+  private gapCheckedAt = -Infinity;
+  /** Time of the running bar as last streamed: newer than the database's copy of it. */
+  private liveTime: number | null = null;
   private readonly abort = new AbortController();
   private readonly cleanups: (() => void)[] = [];
   private readonly step: number | null;
@@ -72,12 +82,18 @@ export class ChartFeed {
     this.onState({ status: 'loading' });
     this.cleanups.push(
       this.deps.subscribe(this.ticker, this.interval, (u) => this.onLive(u.bar)),
-      this.deps.onReconnect(() => void this.resync()),
+      this.deps.onReconnect(() => void (this.loaded ? this.resync() : this.load())),
       this.chart.onNearStart(() => void this.loadOlder()),
     );
+    await this.load();
+  }
+
+  private async load(): Promise<void> {
+    if (this.loadTimer) clearTimeout(this.loadTimer);
+    this.loadTimer = null;
     try {
       const res = await this.deps.fetchBars(this.args());
-      if (this.disposed) return;
+      if (this.disposed || this.loaded) return;
       // The feed owns its copy; the sink gets the response array untouched.
       this.bars = [...res.bars];
       this.noMoreData = res.noMoreData;
@@ -93,7 +109,11 @@ export class ChartFeed {
       this.pending = [];
       this.emitReady();
     } catch (e) {
-      if (!this.disposed) this.onState({ status: 'error', message: (e as Error).message });
+      if (this.disposed || this.loaded) return;
+      this.onState({ status: 'error', message: (e as Error).message });
+      const wait = LOAD_RETRIES[Math.min(this.loadAttempts++, LOAD_RETRIES.length - 1)]!;
+      if (this.loadTimer) clearTimeout(this.loadTimer);
+      this.loadTimer = setTimeout(() => void this.load(), wait);
     }
   }
 
@@ -132,6 +152,7 @@ export class ChartFeed {
   async resync(): Promise<void> {
     if (!this.loaded || this.disposed) return;
     const gen = ++this.resyncGen;
+    this.liveTime = null; // updates were missed: the database may know better
     for (let i = 0; i < RESYNC_RETRIES.length; i++) {
       const wait = RESYNC_RETRIES[i]!;
       if (wait > 0) await sleep(wait);
@@ -155,7 +176,7 @@ export class ChartFeed {
         this.noMoreData = res.noMoreData;
         this.chart.setBars(res.bars);
         this.emitReady();
-        return !hasHole(this.bars, this.step);
+        return !this.hasHole();
       }
       // Merge the overlapping tip by time so bars backfill wrote into a previous hole
       // replace sparse slots the chart still holds from the pre-backfill load.
@@ -163,9 +184,9 @@ export class ChartFeed {
         this.chart.setBars(this.bars);
         this.emitReady();
       } else {
-        for (const b of res.bars) if (b.time >= lastTime) this.onLive(b);
+        for (const b of res.bars) if (b.time >= lastTime) this.apply(b);
       }
-      return !hasHole(this.bars, this.step);
+      return !this.hasHole();
     } catch {
       return false; // Next retry / reconnect.
     }
@@ -175,8 +196,14 @@ export class ChartFeed {
    * Replace/insert every fetched bar into the in-memory series by `time`. Returns true
    * when the series changed (caller should push a full setBars).
    */
-  private mergeTip(fetched: readonly Bar[]): boolean {
-    if (fetched.length === 0 || this.bars.length === 0) return false;
+  private mergeTip(page: readonly Bar[]): boolean {
+    if (page.length === 0 || this.bars.length === 0) return false;
+    const running = this.bars.at(-1)!;
+    // The stored running bar trails the stream by seconds: ours must not jump back.
+    const fetched =
+      running.time === this.liveTime
+        ? page.map((b) => (b.time === running.time ? running : b))
+        : page;
     const from = fetched[0]!.time;
     const tipEnd = fetched.at(-1)!.time;
     // Server tip replaces the overlapping window (densified after backfill); keep older
@@ -196,6 +223,8 @@ export class ChartFeed {
   dispose(): void {
     this.disposed = true;
     this.resyncGen++;
+    if (this.loadTimer) clearTimeout(this.loadTimer);
+    if (this.gapTimer) clearTimeout(this.gapTimer);
     this.abort.abort();
     for (const c of this.cleanups) c();
   }
@@ -203,9 +232,16 @@ export class ChartFeed {
   private onLive(bar: Bar) {
     if (this.disposed) return;
     if (!this.loaded) {
+      // Only the newest version of each bar matters, however long history takes.
+      if (this.pending.at(-1)?.time === bar.time) this.pending.pop();
       this.pending.push(bar);
       return;
     }
+    if (bar.time >= (this.bars.at(-1)?.time ?? -Infinity)) this.liveTime = bar.time;
+    this.apply(bar);
+  }
+
+  private apply(bar: Bar) {
     const last = this.bars.at(-1);
     if (last && bar.time < last.time) return;
     if (last && bar.time === last.time) {
@@ -219,10 +255,33 @@ export class ChartFeed {
     const sparse = hasClosingHours(this.ticker);
     if (last && !sparse && this.step != null && this.step > 0 && bar.time > last.time + this.step) {
       this.fillQuiet(last, bar.time);
+      if (this.interval !== '1s') this.checkGap();
     }
     this.bars.push(bar);
     this.chart.updateBar(bar);
     this.trim1s();
+  }
+
+  /**
+   * Skipped bars are usually quiet minutes, drawn flat. They can also be updates lost on the
+   * way: ask the server once, and real bars replace the flat ones.
+   */
+  private checkGap() {
+    if (this.gapTimer) return;
+    const now = this.deps.now?.() ?? Date.now();
+    const wait = Math.max(1_000, this.gapCheckedAt + GAP_CHECK_MS - now);
+    this.gapTimer = setTimeout(() => {
+      this.gapTimer = null;
+      this.gapCheckedAt = this.deps.now?.() ?? Date.now();
+      void this.resyncOnce();
+    }, wait);
+  }
+
+  /** Two consecutive bars more than a step apart. Closed sessions are gaps by nature. */
+  private hasHole(): boolean {
+    const step = this.step;
+    if (step == null || hasClosingHours(this.ticker)) return false;
+    return this.bars.some((b, i) => i > 0 && b.time - this.bars[i - 1]!.time > step);
   }
 
   /** Append flat bars for every step in `(last.time, end)`; at most one retained 1s window. */
@@ -297,15 +356,6 @@ function sameBar(a: Bar, b: Bar | undefined): boolean {
     a.close === b.close &&
     a.volume === b.volume
   );
-}
-
-/** True when two consecutive bars are more than one step apart (a hole still on screen). */
-function hasHole(bars: readonly Bar[], step: number | null): boolean {
-  if (step == null || bars.length < 2) return false;
-  for (let i = 1; i < bars.length; i++) {
-    if (bars[i]!.time - bars[i - 1]!.time > step) return true;
-  }
-  return false;
 }
 
 function sleep(ms: number): Promise<void> {

@@ -1,9 +1,10 @@
 //! Finished days of Binance perpetuals from Binance's public download archive
 //! (`data.binance.vision`): one zipped CSV of 1m klines per symbol and UTC day, out a few
 //! hours after the day ends. Fills days the REST backfill could not get (it refuses some
-//! locations) or that fell into downtime. Days already complete are left alone.
+//! locations) or that fell into downtime, and settles days the live stream wrote: each
+//! finished day is taken from the archive once (`market.archive_days`).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::io::Read;
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,7 +16,7 @@ use sqlx::PgPool;
 use crate::Instrument;
 use crate::aggregate::civil_from_days;
 use crate::binance::Bar;
-use crate::store::{self, Table};
+use crate::store::{self, Table, Version};
 
 const DAYS: i64 = 30;
 const EVERY: Duration = Duration::from_secs(3600);
@@ -99,18 +100,26 @@ pub async fn run(pool: PgPool, instruments: Vec<Instrument>) {
     };
     let ids: Vec<i32> = instruments.iter().map(|i| i.id).collect();
     let instruments = Arc::new(instruments);
-    let mut absent: HashSet<(i32, i64)> = HashSet::new();
     loop {
-        match store::minutes_per_day(&pool, &ids, DAYS).await {
-            Ok(counts) => {
-                let missing = missing_days(&ids, &counts, &absent, now_days());
+        match store::archived_days(&pool, &ids, DAYS).await {
+            Ok(done) => {
+                let missing = missing_days(&ids, &done, now_days());
                 let results: Vec<_> = futures_util::stream::iter(missing)
                     .map(|(i, day)| {
                         let (http, pool, base) = (http.clone(), pool.clone(), base.clone());
                         let instruments = instruments.clone();
                         async move {
                             let inst = &instruments[i];
-                            let r = fill(&http, &pool, &base, inst.id, &inst.native, day).await;
+                            let mut r = fill(&http, &pool, &base, inst.id, &inst.native, day).await;
+                            let settled = match r {
+                                Ok(filled) => filled || now_days() - day > GIVE_UP_DAYS,
+                                Err(_) => false,
+                            };
+                            if settled
+                                && let Err(e) = store::set_archived(&pool, inst.id, day).await
+                            {
+                                r = Err(e);
+                            }
                             ((inst.id, day), r)
                         }
                     })
@@ -120,14 +129,7 @@ pub async fn run(pool: PgPool, instruments: Vec<Instrument>) {
                 let (mut filled, mut failed) = (0, 0);
                 for (key, r) in results {
                     match r {
-                        Ok(true) => {
-                            filled += 1;
-                            // Days with real gaps stay short of 1440 bars: once is enough.
-                            absent.insert(key);
-                        }
-                        Ok(false) if now_days() - key.1 > GIVE_UP_DAYS => {
-                            absent.insert(key);
-                        }
+                        Ok(true) => filled += 1,
                         Ok(false) => {}
                         Err(e) => {
                             failed += 1;
@@ -151,19 +153,12 @@ fn now_days() -> i64 {
         .map_or(0, |d| d.as_secs().cast_signed() / 86_400)
 }
 
-/// `(instrument index, UTC day)` of incomplete finished days, newest first.
-fn missing_days(
-    ids: &[i32],
-    counts: &HashMap<(i32, i64), i64>,
-    absent: &HashSet<(i32, i64)>,
-    today: i64,
-) -> Vec<(usize, i64)> {
+/// `(instrument index, UTC day)` of finished days not yet taken from the archive, newest first.
+fn missing_days(ids: &[i32], done: &HashSet<(i32, i64)>, today: i64) -> Vec<(usize, i64)> {
     (1..DAYS)
         .map(|n| today - n)
         .flat_map(|day| ids.iter().enumerate().map(move |(i, &id)| (i, id, day)))
-        .filter(|&(_, id, day)| {
-            counts.get(&(id, day)).copied().unwrap_or(0) < 1440 && !absent.contains(&(id, day))
-        })
+        .filter(|&(_, id, day)| !done.contains(&(id, day)))
         .map(|(i, _, day)| (i, day))
         .collect()
 }
@@ -179,8 +174,15 @@ async fn fill(
     let Some(minutes) = fetch(http, &format!("{base}{}", path(native, day))).await? else {
         return Ok(false);
     };
-    store::upsert_bars(pool, Table::Minute, id, &minutes).await?;
-    store::upsert_bars(pool, Table::Day, id, &crate::dukascopy::fold_days(&minutes)).await?;
+    store::upsert_bars(pool, Table::Minute, id, &minutes, Version::Settled).await?;
+    store::upsert_bars(
+        pool,
+        Table::Day,
+        id,
+        &crate::dukascopy::fold_days(&minutes),
+        Version::Settled,
+    )
+    .await?;
     Ok(true)
 }
 
@@ -209,14 +211,10 @@ mod tests {
     }
 
     #[test]
-    fn only_incomplete_finished_days_are_fetched() {
-        let counts = HashMap::from([((7, 99), 1440), ((7, 98), 12)]);
-        let absent = HashSet::from([(7, 97)]);
-        let days = missing_days(&[7], &counts, &absent, 100);
-        assert_eq!(days[..2], [(0, 98), (0, 96)]);
-        assert_eq!(
-            path("BTCUSDT", 20_803),
-            "/data/futures/um/daily/klines/BTCUSDT/1m/BTCUSDT-1m-2026-12-16.zip"
-        );
+    fn every_finished_day_is_taken_from_the_archive_once() {
+        let done = HashSet::from([(7, 99), (7, 97)]);
+        let days = missing_days(&[7], &done, 100);
+        assert_eq!(days[0], (0, 98)); // newest first, never today
+        assert_eq!(days.len(), usize::try_from(DAYS).unwrap() - 1 - 2);
     }
 }

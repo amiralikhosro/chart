@@ -20,10 +20,17 @@ pub enum TaState {
         seed: Sma,
         value: Option<f64>,
     },
-    Window {
+    Stdev(RollingStdev),
+    /// highest/lowest and how many bars ago (highestbars/lowestbars).
+    Extreme {
         n: usize,
-        buf: VecDeque<f64>,
-        kind: TaKind,
+        /// Values seen so far (na inputs don't count).
+        seen: usize,
+        /// (index, value) that can still become the extreme, best first: amortized O(1)
+        /// per bar however long the window is.
+        best: VecDeque<(usize, f64)>,
+        high: bool,
+        ago: bool,
     },
     /// change/roc: the last n+1 inputs.
     Lag {
@@ -50,12 +57,88 @@ pub enum TaState {
         buf: VecDeque<f64>,
         high: bool,
     },
-    /// highestbars/lowestbars: the last n inputs.
-    ExtremeBars {
-        n: usize,
-        buf: VecDeque<f64>,
-        high: bool,
-    },
+}
+
+/// Count, mean and summed squared deviations of a run of values; two of them merge exactly.
+#[derive(Debug, Clone, Copy, Default)]
+struct Moments {
+    n: f64,
+    mean: f64,
+    m2: f64,
+}
+
+impl Moments {
+    const fn of(x: f64) -> Self {
+        Self {
+            n: 1.0,
+            mean: x,
+            m2: 0.0,
+        }
+    }
+
+    fn merge(self, o: Self) -> Self {
+        let n = self.n + o.n;
+        if n == 0.0 {
+            return self;
+        }
+        let d = o.mean - self.mean;
+        Self {
+            n,
+            mean: self.mean + d * o.n / n,
+            m2: self.m2 + o.m2 + d * d * self.n * o.n / n,
+        }
+    }
+}
+
+/// Population standard deviation of the last `n` values. A queue of two stacks: nothing is
+/// ever subtracted, so it neither rescans the window nor drifts.
+pub struct RollingStdev {
+    n: usize,
+    /// Moments from each older value to the end of the older half; the oldest is on top.
+    older: Vec<Moments>,
+    newer: Vec<f64>,
+    newer_moments: Moments,
+}
+
+impl RollingStdev {
+    const fn new(n: usize) -> Self {
+        Self {
+            n,
+            older: Vec::new(),
+            newer: Vec::new(),
+            newer_moments: Moments {
+                n: 0.0,
+                mean: 0.0,
+                m2: 0.0,
+            },
+        }
+    }
+
+    fn next(&mut self, x: f64) -> Option<f64> {
+        if self.older.len() + self.newer.len() == self.n {
+            if self.older.is_empty() {
+                let mut m = Moments::default();
+                for v in self.newer.drain(..).rev() {
+                    m = Moments::of(v).merge(m);
+                    self.older.push(m);
+                }
+                self.newer_moments = Moments::default();
+            }
+            self.older.pop();
+        }
+        self.newer.push(x);
+        self.newer_moments = self.newer_moments.merge(Moments::of(x));
+        if self.older.len() + self.newer.len() < self.n {
+            return None;
+        }
+        let m = self
+            .older
+            .last()
+            .copied()
+            .unwrap_or_default()
+            .merge(self.newer_moments);
+        Some((m.m2 / m.n).sqrt())
+    }
 }
 
 impl TaState {
@@ -77,11 +160,16 @@ impl TaState {
                 seed: sma(),
                 value: None,
             },
-            TaKind::Stdev | TaKind::Highest | TaKind::Lowest => Self::Window {
-                n,
-                buf: VecDeque::with_capacity(n),
-                kind,
-            },
+            TaKind::Stdev => Self::Stdev(RollingStdev::new(n)),
+            TaKind::Highest | TaKind::Lowest | TaKind::HighestBars | TaKind::LowestBars => {
+                Self::Extreme {
+                    n,
+                    seen: 0,
+                    best: VecDeque::new(),
+                    high: matches!(kind, TaKind::Highest | TaKind::HighestBars),
+                    ago: matches!(kind, TaKind::HighestBars | TaKind::LowestBars),
+                }
+            }
             TaKind::Change | TaKind::Roc => Self::Lag {
                 n,
                 buf: VecDeque::with_capacity(n + 1),
@@ -110,11 +198,6 @@ impl TaState {
                     high: kind == TaKind::PivotHigh,
                 }
             }
-            TaKind::HighestBars | TaKind::LowestBars => Self::ExtremeBars {
-                n,
-                buf: VecDeque::with_capacity(n),
-                high: kind == TaKind::HighestBars,
-            },
         }
     }
 
@@ -136,25 +219,41 @@ impl TaState {
                 };
                 value.unwrap_or(f64::NAN)
             }
-            Self::Window { n, buf, kind } => {
+            Self::Stdev(w) => {
                 if x.is_nan() {
                     return f64::NAN;
                 }
-                buf.push_back(x);
-                if buf.len() > *n {
-                    buf.pop_front();
-                }
-                if buf.len() < *n {
+                w.next(x).unwrap_or(f64::NAN)
+            }
+            Self::Extreme {
+                n,
+                seen,
+                best,
+                high,
+                ago,
+            } => {
+                if x.is_nan() {
                     return f64::NAN;
                 }
-                match kind {
-                    TaKind::Highest => buf.iter().copied().fold(f64::NEG_INFINITY, f64::max),
-                    TaKind::Lowest => buf.iter().copied().fold(f64::INFINITY, f64::min),
-                    _ => {
-                        let len = *n as f64;
-                        let mean = buf.iter().sum::<f64>() / len;
-                        (buf.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / len).sqrt()
-                    }
+                // Equal values: the newest wins, as `highestbars` reports.
+                while best
+                    .back()
+                    .is_some_and(|&(_, v)| if *high { v <= x } else { v >= x })
+                {
+                    best.pop_back();
+                }
+                best.push_back((*seen, x));
+                *seen += 1;
+                if best[0].0 + *n < *seen {
+                    best.pop_front();
+                }
+                if *seen < *n {
+                    return f64::NAN;
+                }
+                if *ago {
+                    (*seen - 1 - best[0].0) as f64
+                } else {
+                    best[0].1
                 }
             }
             Self::Lag { n, buf, roc } => {
@@ -249,29 +348,6 @@ impl TaState {
                 };
                 if is_pivot { c } else { f64::NAN }
             }
-            Self::ExtremeBars { n, buf, high } => {
-                if x.is_nan() {
-                    return f64::NAN;
-                }
-                buf.push_back(x);
-                if buf.len() > *n {
-                    buf.pop_front();
-                }
-                if buf.len() < *n {
-                    return f64::NAN;
-                }
-                // Newest first, so ties report the most recent bar.
-                let mut best = 0;
-                for (ago, &v) in buf.iter().rev().enumerate() {
-                    let b = buf[buf.len() - 1 - best];
-                    if (*high && v > b) || (!*high && v < b) {
-                        best = ago;
-                    }
-                }
-                #[allow(clippy::cast_precision_loss)]
-                let ago = best as f64;
-                ago
-            }
         }
     }
 }
@@ -281,5 +357,76 @@ fn feed<I: Indicator>(ind: &mut I, x: f64) -> f64 {
         f64::NAN
     } else {
         ind.next(x).unwrap_or(f64::NAN)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The definitions, rescanning the window on every bar.
+    fn naive(kind: TaKind, w: &[f64]) -> f64 {
+        let newest = |f: fn(f64, f64) -> bool| {
+            let mut best = w.len() - 1;
+            for i in (0..w.len()).rev() {
+                if f(w[i], w[best]) {
+                    best = i;
+                }
+            }
+            best
+        };
+        let len = w.len() as f64;
+        match kind {
+            TaKind::Highest => w[newest(|a, b| a > b)],
+            TaKind::Lowest => w[newest(|a, b| a < b)],
+            TaKind::HighestBars => (w.len() - 1 - newest(|a, b| a > b)) as f64,
+            TaKind::LowestBars => (w.len() - 1 - newest(|a, b| a < b)) as f64,
+            _ => {
+                let mean = w.iter().sum::<f64>() / len;
+                (w.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / len).sqrt()
+            }
+        }
+    }
+
+    #[test]
+    fn windows_match_their_definitions() {
+        // Coarse steps give ties; the flat stretch must have a deviation of exactly 0.
+        let mut seed = 7u64;
+        let xs: Vec<f64> = (0..3_000)
+            .map(|i| {
+                seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                if (1_000..1_400).contains(&i) {
+                    0.1
+                } else {
+                    50_000.0 + ((seed >> 33) % 40) as f64 * 0.25
+                }
+            })
+            .collect();
+        for kind in [
+            TaKind::Highest,
+            TaKind::Lowest,
+            TaKind::HighestBars,
+            TaKind::LowestBars,
+            TaKind::Stdev,
+        ] {
+            for n in [1, 2, 14, 200] {
+                let mut s = TaState::new(kind, n as f64, 1.0);
+                for (i, &x) in xs.iter().enumerate() {
+                    let got = s.next(&[x], (x, x, x));
+                    if i + 1 < n {
+                        assert!(got.is_nan());
+                        continue;
+                    }
+                    let want = naive(kind, &xs[i + 1 - n..=i]);
+                    assert!(
+                        (got - want).abs() < 1e-9,
+                        "{kind:?}({n}) bar {i}: {got} {want}"
+                    );
+                }
+            }
+        }
+        let mut s = TaState::new(TaKind::Stdev, 20.0, 1.0);
+        let flat = (0..50).map(|_| s.next(&[0.1], (0.0, 0.0, 0.0))).last();
+        assert_eq!(flat, Some(0.0));
     }
 }

@@ -48,12 +48,12 @@ cp .env.production.example .env
 nano .env   # set PUBLIC_HOST, BETTER_AUTH_SECRET, RESEND_API_KEY
 ```
 
-| Variable | Value |
-| --- | --- |
-| `PUBLIC_HOST` | VM public IP or DNS name (no `http://`) |
-| `BETTER_AUTH_SECRET` | `openssl rand -base64 32` |
-| `RESEND_API_KEY` | `re_…` from Resend |
-| `MAIL_FROM` | Verified sender, or `Charting <onboarding@resend.dev>` for tests |
+| Variable             | Value                                                            |
+| -------------------- | ---------------------------------------------------------------- |
+| `PUBLIC_HOST`        | VM public IP or DNS name (no `http://`)                          |
+| `BETTER_AUTH_SECRET` | `openssl rand -base64 32`                                        |
+| `RESEND_API_KEY`     | `re_…` from Resend                                               |
+| `MAIL_FROM`          | Verified sender, or `Charting <onboarding@resend.dev>` for tests |
 
 `WEB_ORIGIN` / `BETTER_AUTH_URL` / `NEXT_PUBLIC_*` use `${PUBLIC_HOST}` — Compose expands them.
 
@@ -86,4 +86,5 @@ Sign up on the public URL — the OTP should arrive via Resend.
 - Rebuild the **web** image after changing `NEXT_PUBLIC_*` (they are baked in at build time).
 - Local Docker without the prod file stays `NODE_ENV=development` (OTP logged as `123456`, Resend optional).
 - Iran / Hub blocks: the Dockerfiles already prefer Arvan/DaoCloud mirrors; bootstrap retags `rust`/`node` from DaoCloud when needed.
-- For HTTPS later, put Caddy/nginx on 443 and point `WEB_ORIGIN` / `NEXT_PUBLIC_*` at `https://` / `wss://`.
+- HTTPS is needed before real users sign up: see [PRODUCTION_READINESS.md](PRODUCTION_READINESS.md#tls). It changes `WEB_ORIGIN`, `BETTER_AUTH_URL`, `NEXT_PUBLIC_*` and `TRUST_PROXY`.
+- The API refuses to start on a public address without `NODE_ENV=production`.

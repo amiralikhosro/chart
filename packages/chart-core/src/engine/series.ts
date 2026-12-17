@@ -121,6 +121,15 @@ export class Series {
     this.colors = colors ? [...colors] : null;
   }
 
+  /** Bars were added (+) or dropped (−) at the start: values stay on their bars. */
+  shiftValues(by: number): void {
+    if (this.close.length === 0) return;
+    const move = <T>(list: T[], empty: T) =>
+      by >= 0 ? [...new Array<T>(by).fill(empty), ...list] : list.slice(-by);
+    this.close = move(this.close, NaN);
+    if (this.colors) this.colors = move(this.colors, undefined);
+  }
+
   setValueAt(i: number, v: number, color?: string): void {
     this.close[i] = Number.isFinite(v) ? v : NaN;
     if (color !== undefined) {
@@ -169,9 +178,12 @@ export class Series {
   colorAt(i: number): string {
     const c = this.colors?.[i];
     if (c) return c;
-    if (this.ohlc) return this.close[i]! >= this.open[i]! ? this.options.upColor : this.options.downColor;
+    if (this.ohlc)
+      return this.close[i]! >= this.open[i]! ? this.options.upColor : this.options.downColor;
     if (this.type === 'baseline')
-      return this.close[i]! >= this.options.baseValue ? this.options.upColor : this.options.downColor;
+      return this.close[i]! >= this.options.baseValue
+        ? this.options.upColor
+        : this.options.downColor;
     return this.options.color;
   }
 }
@@ -285,7 +297,13 @@ function drawCandles(s: Series, r: RenderCtx): void {
       borders.add(borderColor, left, top, bw, border);
       borders.add(borderColor, left, bottom - border, bw, border);
       borders.add(borderColor, left, top + border, border, Math.max(0, h - 2 * border));
-      borders.add(borderColor, left + bw - border, top + border, border, Math.max(0, h - 2 * border));
+      borders.add(
+        borderColor,
+        left + bw - border,
+        top + border,
+        border,
+        Math.max(0, h - 2 * border),
+      );
     } else {
       bodies.add(hollow ? borderColor : color, left, top, bw, h);
     }
@@ -344,7 +362,13 @@ function drawHistogram(s: Series, r: RenderCtx): void {
     const cx = Math.round(r.x(i) * dpr);
     const yy = Math.round(y * dpr);
     const top = Math.min(yy, base);
-    batch.add(s.colors?.[i] ?? s.options.color, cx - Math.floor(w / 2), top, w, Math.max(1, Math.abs(base - yy)));
+    batch.add(
+      s.colors?.[i] ?? s.options.color,
+      cx - Math.floor(w / 2),
+      top,
+      w,
+      Math.max(1, Math.abs(base - yy)),
+    );
   }
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, r.originY);
