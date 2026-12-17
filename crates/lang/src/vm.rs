@@ -8,7 +8,8 @@ use std::collections::VecDeque;
 use serde::Serialize;
 
 use crate::compile::{
-    Compiled, ConstVal, Draw, Extend, HlineInfo, LabelPosition, LineStyle, MathFn, Node, Op, Series,
+    Compiled, ConstVal, Draw, Extend, HlineInfo, LabelPosition, LineStyle, MathFn, Node, Op,
+    Series, TaKind,
 };
 use crate::strategy::{Backtest, Broker, Order};
 use crate::ta::TaState;
@@ -124,6 +125,31 @@ pub fn resolve_inputs(c: &Compiled, given: &[f64]) -> Vec<f64> {
         .collect()
 }
 
+/// Bars a script needs before its newest values stop depending on where history starts:
+/// windows need their length, recursive averages (EMA, RSI…) several times that to forget
+/// their seed. `ta.cum` and `bar_index` always depend on it.
+#[must_use]
+pub fn warmup_bars(c: &Compiled, given_inputs: &[f64]) -> usize {
+    let inputs = resolve_inputs(c, given_inputs);
+    let konst = |cv: ConstVal| match cv {
+        ConstVal::Lit(v) => v,
+        ConstVal::Input(i) => inputs.get(i).copied().unwrap_or(1.0),
+    };
+    c.ta.iter()
+        .map(|s| {
+            let length = konst(s.length).max(1.0) + konst(s.length2).max(1.0);
+            let bars = match s.kind {
+                TaKind::Ema | TaKind::Rma | TaKind::Rsi | TaKind::Atr => 8.0 * length,
+                _ => length,
+            };
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let bars = bars.min(8.0 * crate::ta::MAX_LENGTH as f64) as usize;
+            bars
+        })
+        .max()
+        .unwrap_or(0)
+}
+
 pub fn run(c: &Compiled, given_inputs: &[f64], bars: Bars<'_>) -> Output {
     let n = bars.close.len();
     let inputs = resolve_inputs(c, given_inputs);
@@ -170,7 +196,7 @@ pub fn run(c: &Compiled, given_inputs: &[f64], bars: Bars<'_>) -> Output {
         }
         vm.exec(&c.ops);
         if let Some(b) = vm.broker.as_mut() {
-            b.mark(bars.close[i]);
+            b.mark(bars.close[i], bars.time[i]);
         }
     }
     let hlines = c
@@ -437,14 +463,15 @@ impl Vm<'_> {
                     let (x, y) = (self.eval(a), self.eval(b));
                     let bool = |v: bool| f64::from(u8::from(v));
                     match op {
-                        BinOp::Add => x + y,
-                        BinOp::Sub => x - y,
-                        BinOp::Mul => x * y,
+                        // Never infinite: one would stay in every average that saw it.
+                        BinOp::Add => clean(x + y),
+                        BinOp::Sub => clean(x - y),
+                        BinOp::Mul => clean(x * y),
                         BinOp::Div => {
                             if y == 0.0 {
                                 f64::NAN
                             } else {
-                                x / y
+                                clean(x / y)
                             }
                         }
                         BinOp::Rem => {
@@ -479,7 +506,7 @@ impl Vm<'_> {
                 let v: Vec<f64> = args.iter().map(|a| self.eval(a)).collect();
                 let a0 = v.first().copied().unwrap_or(f64::NAN);
                 let a1 = v.get(1).copied().unwrap_or(f64::NAN);
-                match f {
+                clean(match f {
                     MathFn::Abs => a0.abs(),
                     MathFn::Max => a0.max(a1),
                     MathFn::Min => a0.min(a1),
@@ -520,7 +547,7 @@ impl Vm<'_> {
                             | ch(alpha * 255.0);
                         f64::from(packed)
                     }
-                }
+                })
             }
             Node::Ta(state, args) => {
                 let vals: Vec<f64> = args.iter().map(|a| self.eval(a)).collect();

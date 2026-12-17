@@ -91,4 +91,25 @@ pub enum ExprKind {
 pub struct Expr {
     pub kind: ExprKind,
     pub span: Span,
+    /// Levels of the tree below and including this node (see `parser::MAX_TREE_DEPTH`).
+    pub height: usize,
+}
+
+impl ExprKind {
+    /// Height of a node of this kind, from its children's.
+    #[must_use]
+    pub fn height(&self) -> usize {
+        1 + match self {
+            Self::Neg(a) | Self::Not(a) | Self::History(_, a) => a.height,
+            Self::Binary(_, a, b) => a.height.max(b.height),
+            Self::Ternary(a, b, c) => a.height.max(b.height).max(c.height),
+            Self::Call(_, args) => args.iter().map(|a| a.value.height).max().unwrap_or(0),
+            Self::Num(_)
+            | Self::Str(_)
+            | Self::Color(_)
+            | Self::Bool(_)
+            | Self::Na
+            | Self::Name(_) => 0,
+        }
+    }
 }

@@ -243,6 +243,14 @@ pub struct Compiled {
 /// `ta.*` call sites per script: each keeps a window of up to `ta::MAX_LENGTH` bars and runs
 /// on every bar, so this bounds what one script (possibly another user's) can cost.
 pub const MAX_TA_CALLS: usize = 128;
+/// Each of these allocates a number (or more) per bar, and WASM memory never shrinks.
+pub const MAX_PLOTS: usize = 64;
+pub const MAX_ALERTS: usize = 64;
+pub const MAX_VARIABLES: usize = 500;
+/// `strategy.*` order statements: each can open and close a trade on every bar.
+pub const MAX_ORDER_CALLS: usize = 64;
+/// Every trade of a backtest carries its entry's id.
+pub const MAX_ID_LENGTH: usize = 64;
 
 #[derive(Debug, Clone, Copy)]
 enum Binding {
@@ -264,6 +272,7 @@ struct Checker {
     conditional: usize,
     /// line/label/box statements seen so far.
     drawing_calls: usize,
+    order_calls: usize,
     strategy: bool,
 }
 
@@ -281,6 +290,7 @@ pub fn compile(program: &Program) -> Result<Compiled, Vec<Diagnostic>> {
         warnings: Vec::new(),
         conditional: 0,
         drawing_calls: 0,
+        order_calls: 0,
         strategy: matches!(
             program.header.as_ref().map(|h| h.kind),
             Some(Kind::Strategy)
@@ -288,6 +298,7 @@ pub fn compile(program: &Program) -> Result<Compiled, Vec<Diagnostic>> {
     };
     let (name, overlay, strategy) = c.header(program);
     let ops = c.block(&program.body, true);
+    c.limits();
     if c.plots.is_empty() && c.hlines.is_empty() && c.drawing_calls == 0 && !c.strategy {
         c.warnings.push(Diagnostic::warning(
             Span {
@@ -322,6 +333,29 @@ pub fn compile(program: &Program) -> Result<Compiled, Vec<Diagnostic>> {
 }
 
 impl Checker {
+    /// Caps on everything a run keeps per bar.
+    fn limits(&mut self) {
+        let start = Span {
+            line: 1,
+            col: 1,
+            end_line: 1,
+            end_col: 1,
+        };
+        for (n, max, what) in [
+            (self.slots, MAX_VARIABLES, "variables"),
+            (self.plots.len(), MAX_PLOTS, "plots"),
+            (self.alerts.len(), MAX_ALERTS, "alert conditions"),
+            (self.order_calls, MAX_ORDER_CALLS, "strategy orders"),
+        ] {
+            if n > max {
+                self.err(
+                    start,
+                    format!("at most {max} {what} per script (this one has {n})"),
+                );
+            }
+        }
+    }
+
     fn err(&mut self, span: Span, msg: impl Into<String>) {
         self.errors.push(Diagnostic::error(span, msg));
     }
@@ -891,10 +925,13 @@ impl Checker {
                 None
             }
             "strategy.entry" => {
-                let id = Self::const_str(a[0]?).or_else(|| {
-                    self.err(a[0]?.span, "the entry id is a text literal");
-                    None
-                })?;
+                self.order_calls += 1;
+                let id = Self::const_str(a[0]?)
+                    .filter(|id| id.len() <= MAX_ID_LENGTH)
+                    .or_else(|| {
+                        self.err(a[0]?.span, "the entry id is a text literal");
+                        None
+                    })?;
                 let (direction, ty) = self.expr(a[1]?)?;
                 if !ty.fits(Ty::Num) {
                     self.err(a[1]?.span, "direction is strategy.long or strategy.short");
@@ -902,13 +939,19 @@ impl Checker {
                 Some(Op::Entry { id, direction })
             }
             "strategy.close" => {
-                let id = Self::const_str(a[0]?).or_else(|| {
-                    self.err(a[0]?.span, "the entry id is a text literal");
-                    None
-                })?;
+                self.order_calls += 1;
+                let id = Self::const_str(a[0]?)
+                    .filter(|id| id.len() <= MAX_ID_LENGTH)
+                    .or_else(|| {
+                        self.err(a[0]?.span, "the entry id is a text literal");
+                        None
+                    })?;
                 Some(Op::Close { id })
             }
-            "strategy.close_all" => Some(Op::CloseAll),
+            "strategy.close_all" => {
+                self.order_calls += 1;
+                Some(Op::CloseAll)
+            }
             _ => None,
         }
     }
