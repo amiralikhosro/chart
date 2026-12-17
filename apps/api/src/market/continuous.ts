@@ -4,7 +4,8 @@ import { barsSql } from './sql';
 
 type BarRow = Record<keyof Bar, string | number>;
 
-const alignDown = (t: number, step: number) => Math.floor(t / step) * step;
+const alignDown = (t: number, step: number, phase = 0) =>
+  Math.floor((t - phase) / step) * step + phase;
 
 /**
  * Fixed-step intervals whose bucket grid matches `floor(unix / step) * step` (epoch
@@ -23,6 +24,9 @@ export function densifyStep(interval: Interval, stepSeconds: number | null): num
  * illiquid symbols that leaves holes that chart as false price gaps vs continuous
  * exchange/broker candles. A page is `limit` slots in `[to - limit*step, to)` with quiet
  * slots filled flat at the previous close (zero volume). Only the response is densified.
+ *
+ * Daily bars start where the venue's day does (LBank's at 16:00 UTC), so their grid takes its
+ * phase from the stored bars.
  */
 export async function continuousPage(
   sql: Pick<Sql, 'unsafe'>,
@@ -34,8 +38,9 @@ export async function continuousPage(
   step: number,
 ): Promise<{ bars: Bar[]; noMoreData: boolean }> {
   // `upper` is an exclusive end (same contract as secondsPage); snap onto the step grid.
-  const to = alignDown(upper, step);
-  const pageFrom = Math.max(alignDown(first, step), to - limit * step);
+  const phase = interval === '1D' ? first % step : 0;
+  const to = alignDown(upper, step, phase);
+  const pageFrom = Math.max(alignDown(first, step, phase), to - limit * step);
   if (to <= pageFrom) {
     return { bars: [], noMoreData: true };
   }

@@ -12,7 +12,7 @@ use anyhow::{Context, Result, bail};
 
 use crate::aggregate::{civil_from_days, days_from_civil};
 use crate::binance::{Bar, Rest, SymbolMeta};
-use crate::store::{self, Table};
+use crate::store::{self, Table, Version};
 
 /// One spot instrument. `scale` turns the integer price into a quote.
 pub struct Spot {
@@ -319,8 +319,22 @@ async fn ticks_of_hour(rest: &Rest, native: &str, hour_ms: i64) -> Result<Option
 
 /// 1m first: 1s rows mark the hour as done. Both replace bars built from live quotes.
 async fn store_hour(pool: &sqlx::PgPool, id: i32, ticks: &[Tick]) -> Result<()> {
-    store::upsert_bars(pool, Table::Minute, id, &fold_ticks(ticks, 60_000)).await?;
-    store::upsert_bars(pool, Table::Second, id, &fold_ticks(ticks, 1_000)).await
+    store::upsert_bars(
+        pool,
+        Table::Minute,
+        id,
+        &fold_ticks(ticks, 60_000),
+        Version::Settled,
+    )
+    .await?;
+    store::upsert_bars(
+        pool,
+        Table::Second,
+        id,
+        &fold_ticks(ticks, 1_000),
+        Version::Settled,
+    )
+    .await
 }
 
 /// Hours of 1s history kept filled: just inside the 3-day retention of `bars_1s`.

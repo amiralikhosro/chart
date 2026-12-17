@@ -15,7 +15,7 @@ use tokio::sync::mpsc;
 
 use crate::Instrument;
 use crate::binance::Rest;
-use crate::store::{self, Table};
+use crate::store::{self, Table, Version};
 use crate::venue::Venue;
 
 fn now_ms() -> i64 {
@@ -74,9 +74,13 @@ pub async fn instrument(
     };
     let mut total = 0;
     loop {
+        // Bars that ended before the request are final; the last one may still be forming.
+        let settled = now_secs() - inst.venue.settles_after() - table.step_ms() / 1000;
         let (bars, next) = inst.venue.klines(rest, &inst.native, table, start).await?;
         if let Some(last) = bars.last() {
-            store::upsert_bars(pool, table, inst.id, &bars).await?;
+            let (done, open) = bars.split_at(bars.partition_point(|b| b.time <= settled));
+            store::upsert_bars(pool, table, inst.id, done, Version::Settled).await?;
+            store::upsert_bars(pool, table, inst.id, open, Version::Open).await?;
             store::set_backfilled_through(pool, table, inst.id, last.time).await?;
             total += bars.len();
         }

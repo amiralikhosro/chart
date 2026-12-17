@@ -285,6 +285,15 @@ impl Venue {
         )
     }
 
+    /// Seconds after a bar's end until the venue's REST version of it is final.
+    pub fn settles_after(self) -> i64 {
+        match self {
+            // Some exchanges report up to 20 minutes late.
+            Self::Yahoo => 25 * 60,
+            _ => 10,
+        }
+    }
+
     /// How often a REST-polled venue refreshes live bars.
     pub fn poll_every(self) -> std::time::Duration {
         std::time::Duration::from_secs(2)

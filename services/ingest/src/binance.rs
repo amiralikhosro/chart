@@ -391,7 +391,16 @@ impl Rest {
                         .and_then(|v| v.to_str().ok())
                         .and_then(|v| v.parse::<u64>().ok())
                         .unwrap_or(0);
-                    let body = r.text().await?;
+                    let body = match r.text().await {
+                        Ok(body) => body,
+                        // Cut off mid-body: as transient as a failed connection.
+                        Err(e) if attempt < 4 => {
+                            tracing::warn!(error = %e, attempt, "response cut off; retrying");
+                            tokio::time::sleep(Duration::from_secs(2u64.pow(attempt))).await;
+                            continue;
+                        }
+                        Err(e) => return Err(e.into()),
+                    };
                     if used > WEIGHT_SOFT_LIMIT {
                         // The window is a calendar minute: wait for the next one.
                         let secs = 61

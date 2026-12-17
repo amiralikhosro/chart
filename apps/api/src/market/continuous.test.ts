@@ -48,6 +48,19 @@ describe('continuousPage', () => {
     expect(page.noMoreData).toBe(false);
   });
 
+  it('keeps the daily grid of venues whose day starts at another hour', async () => {
+    const day = 86_400;
+    const first = 10 * day + 57_600; // LBank: 16:00 UTC
+    const rows = [row(first + 2 * day, 3), row(first + day, 2), row(first, 1)];
+    const now = first + 2 * day + 3600;
+    const page = await continuousPage(fakeSql(rows, null), 1, '1D', first, now + day, 5, day);
+    expect(page.bars.map((b) => [b.time, b.volume])).toEqual([
+      [first, 3],
+      [first + day, 3],
+      [first + 2 * day, 3],
+    ]);
+  });
+
   it('skips a hole of days instead of drawing a flat line, and keeps paging', async () => {
     const day = 86_400;
     const sql = fakeSql([row(20 * day, 44), row(20 * day - 7200, 43), row(5 * day, 60)], 60);

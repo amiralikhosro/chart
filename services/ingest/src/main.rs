@@ -25,6 +25,20 @@ fn env_num(key: &str, default: i64) -> i64 {
         .unwrap_or(default)
 }
 
+/// Ctrl+C, or the SIGTERM `docker stop` sends.
+async fn shutdown_signal() {
+    use tokio::signal::unix::{SignalKind, signal};
+    match signal(SignalKind::terminate()) {
+        Ok(mut term) => tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = term.recv() => {}
+        },
+        Err(_) => {
+            let _ = tokio::signal::ctrl_c().await;
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let _ = dotenvy::dotenv();
@@ -125,7 +139,7 @@ async fn main() -> Result<()> {
 
     tokio::select! {
         _ = supervisors.join_next() => tracing::error!("a venue supervisor exited"),
-        _ = tokio::signal::ctrl_c() => tracing::info!("shutting down"),
+        () = shutdown_signal() => tracing::info!("shutting down"),
     }
     Ok(())
 }

@@ -147,7 +147,9 @@ export function createMarketRepo(sql: Sql, depthSource = createDepthSource()): M
         [sym.id],
       );
       const first = range?.min == null ? null : Number(range.min);
-      const upper = to ?? nowSeconds + q.stepSeconds;
+      // Never past the running bar: densifying would invent flat bars in the future.
+      const end = nowSeconds + q.stepSeconds;
+      const upper = Math.min(to ?? end, end);
       if (first == null || upper <= first) {
         return { ticker, interval, bars: [], noMoreData: true };
       }
