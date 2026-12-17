@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { DrawContext } from './draw-utils';
-import type { DrawingOptions, ToolId } from './model';
+import { defaultFillOpacity, mainColorPatch } from './colors';
+import type { DrawingOptions, DrawingStyle, ToolId } from './model';
 import { TOOLS, TOOL_BY_ID, toolCapabilities } from './tools';
 
 const BASE = [
@@ -14,7 +15,8 @@ const BASE = [
 ];
 
 /** Every canvas call and property write of one draw, as a string to compare. */
-function trace(id: ToolId, options: DrawingOptions | undefined): string {
+const STYLE: DrawingStyle = { color: '#2f8cf0', width: 1, dash: 'solid' };
+function trace(id: ToolId, options: DrawingOptions | undefined, style = STYLE): string {
   const def = TOOL_BY_ID.get(id)!;
   const n = Math.max(def.clicks, def.open ? 4 : 0, def.freehand ? 4 : 0);
   const log: string[] = [];
@@ -38,7 +40,7 @@ function trace(id: ToolId, options: DrawingOptions | undefined): string {
     pts: data.map((d) => ({ x: d.time * 8, y: priceToY(d.price) })),
     data,
     rect: { left: 0, top: 0, right: 500, bottom: 300 },
-    style: { color: '#2f8cf0', width: 1, dash: 'solid' },
+    style,
     drawing: { text: 'hi', ...(options ? { options } : {}) },
     formatPrice: (p: number) => `$${p}`,
     barsBetween: () => 3,
@@ -114,10 +116,13 @@ describe('newly exposed settings', () => {
       expect(changes(id, { fillOpacity: 0.3 })).toBe(true);
   });
 
-  it('positions edit zone opacity only (zones keep the up/down colors)', () => {
+  it('positions edit the opacity and color of each zone', () => {
     for (const id of ['long-position', 'short-position'] as const) {
       expect(toolCapabilities(id)).toMatchObject({ fill: true, fillColor: false });
       expect(trace(id, { fillOpacity: 0.5 })).toContain('set fillStyle=rgba(0, 255, 0, 0.5)');
+      const own = trace(id, { targetColor: '#0000ff', stopColor: '#ffff00' });
+      expect(own).toContain('set fillStyle=rgba(0, 0, 255, 0.18)');
+      expect(own).toContain('set fillStyle=rgba(255, 255, 0, 0.18)');
     }
   });
 
@@ -144,5 +149,55 @@ describe('newly exposed settings', () => {
       ],
     };
     expect(trace('gann-fan', o)).not.toMatch(/NaN|Infinity|null/);
+  });
+});
+
+describe('colors', () => {
+  const tools = TOOLS.filter((t) => t.id !== 'fixed-range-volume-profile').map((t) => t.id);
+
+  it('changing the main color always changes the drawing, also over level colors', () => {
+    const dead = tools.filter((id) => {
+      const levels = toolCapabilities(id).levels?.map((value) => ({
+        value,
+        enabled: true,
+        color: '#00ff00',
+      }));
+      const options = levels ? { levels } : {};
+      const next = mainColorPatch({ tool: id, style: STYLE, options }, '#ff0000');
+      return !/#ff0000|rgba\(255, 0, 0, /.test(trace(id, next.options, next.style));
+    });
+    expect(dead).toEqual([]);
+  });
+
+  it('a new border color leaves the background as it was', () => {
+    const next = mainColorPatch({ tool: 'rectangle', style: STYLE }, '#ff0000');
+    const drawn = trace('rectangle', next.options, next.style);
+    expect(drawn).toContain('set strokeStyle=#ff0000');
+    expect(drawn).toContain('set fillStyle=rgba(47, 140, 240, 0.12)');
+    // A chosen background stays too.
+    const own = { tool: 'rectangle' as const, style: STYLE, options: { fillColor: '#00ff00' } };
+    expect(mainColorPatch(own, '#ff0000').options?.fillColor).toBe('#00ff00');
+  });
+
+  it('the default background opacity is the one the tool draws', () => {
+    const wrong = tools.filter((id) => {
+      const c = toolCapabilities(id);
+      return c.fill && !c.fillToggle && changes(id, { fillOpacity: defaultFillOpacity(id) });
+    });
+    expect(wrong).toEqual([]);
+  });
+
+  it('line width and style are offered exactly where they apply', () => {
+    const wrong: string[] = [];
+    for (const id of tools) {
+      const c = toolCapabilities(id);
+      // Text boxes have a border once their background has its own color.
+      const o = c.fillColor ? { fillColor: '#00ff00' } : undefined;
+      const base = trace(id, o);
+      if ((trace(id, o, { ...STYLE, width: 4 }) !== base) !== c.width) wrong.push(`${id}: width`);
+      if ((trace(id, o, { ...STYLE, dash: 'dotted' }) !== base) !== c.dash)
+        wrong.push(`${id}: dash`);
+    }
+    expect(wrong).toEqual([]);
   });
 });

@@ -23,6 +23,8 @@ export const DrawingRecord = z.object({
   options: z
     .object({
       fillColor: z.string().max(32).optional(),
+      targetColor: z.string().max(32).optional(),
+      stopColor: z.string().max(32).optional(),
       fillOpacity: z.number().min(0).max(1).optional(),
       extendLeft: z.boolean().optional(),
       extendRight: z.boolean().optional(),

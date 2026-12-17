@@ -1,8 +1,20 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { TOOLS, toolCapabilities, type DrawingStyle, type ToolId } from '@repo/chart-core';
+import {
+  TOOLS,
+  backgroundOf,
+  defaultFillOpacity,
+  mainColorOf,
+  mainColorPatch,
+  toolCapabilities,
+  type Drawing,
+  type DrawingOptions,
+  type DrawingStyle,
+  type ToolId,
+} from '@repo/chart-core';
 import { useAccess } from '@/lib/access';
+import { themeUpDown } from '@/lib/css-color';
 import { lineFromDrawing } from '@/lib/drawing-alerts';
 import { patchDrawings } from '@/lib/drawing-actions';
 import { startFloatDrag } from '@/lib/drag-float';
@@ -81,6 +93,29 @@ export function DrawingProperties() {
     else chart.updateDrawing(d.id, { style });
     setDrawingStyle(style);
   };
+  const caps = toolCapabilities(d.tool);
+  const theme = themeUpDown();
+  const patchAll = (patch: (x: Drawing) => Partial<Drawing>) => {
+    if (many) patchDrawings(selectedDrawings, patch);
+    else chart.updateDrawing(d.id, patch(d));
+  };
+  const setColor = (color: string) => {
+    patchAll((x) => mainColorPatch(x, color));
+    setDrawingStyle({ ...d.style, color });
+  };
+  // Only drawings that have the setting: a selection can mix tools.
+  const setOption = (has: (tool: ToolId) => boolean, o: Partial<DrawingOptions>) =>
+    patchAll((x) => (has(x.tool) ? { options: { ...x.options, ...o } } : {}));
+  const hasBackground = (tool: ToolId) =>
+    toolCapabilities(tool).fillColor && !toolCapabilities(tool).singleColor;
+  const isPosition = (tool: ToolId) => toolCapabilities(tool).position;
+  const fillOpacity = d.options?.fillOpacity ?? defaultFillOpacity(d.tool);
+  // One-color tools are painted with their fill, so that is the opacity that shows.
+  const opacity = caps.singleColor ? fillOpacity : (d.style.opacity ?? 1);
+  const setOpacity = (v: number) =>
+    caps.singleColor
+      ? setOption((tool) => toolCapabilities(tool).singleColor, { fillOpacity: v })
+      : setStyle({ opacity: v });
 
   return (
     <div
@@ -156,40 +191,73 @@ export function DrawingProperties() {
         </span>
       )}
       <ColorPicker
-        label="Color"
+        label={hasBackground(d.tool) ? 'Border color' : 'Color'}
         size="md"
-        value={d.style.color}
-        onChange={(color) => setStyle({ color })}
+        swatch={hasBackground(d.tool) ? 'border' : 'fill'}
+        value={mainColorOf(d, theme)}
+        onChange={setColor}
       />
+      {hasBackground(d.tool) && (
+        <ColorPicker
+          label="Background color"
+          size="md"
+          value={backgroundOf(d, theme)}
+          onChange={(fillColor) => setOption(hasBackground, { fillColor })}
+          opacity={fillOpacity}
+          onOpacity={(v) => setOption(hasBackground, { fillOpacity: v })}
+        />
+      )}
+      {isPosition(d.tool) && (
+        <>
+          <ColorPicker
+            label="Target color"
+            size="md"
+            value={d.options?.targetColor ?? theme.up}
+            onChange={(targetColor) => setOption(isPosition, { targetColor })}
+            opacity={fillOpacity}
+            onOpacity={(v) => setOption(isPosition, { fillOpacity: v })}
+          />
+          <ColorPicker
+            label="Stop color"
+            size="md"
+            value={d.options?.stopColor ?? theme.down}
+            onChange={(stopColor) => setOption(isPosition, { stopColor })}
+            opacity={fillOpacity}
+            onOpacity={(v) => setOption(isPosition, { fillOpacity: v })}
+          />
+        </>
+      )}
       <label className="flex items-center gap-1 px-0.5" title="Line opacity">
         <input
           type="range"
           aria-label="Line opacity"
           min={0}
           max={100}
-          value={Math.round((d.style.opacity ?? 1) * 100)}
-          onChange={(e) => setStyle({ opacity: Number(e.target.value) / 100 })}
+          value={Math.round(opacity * 100)}
+          onChange={(e) => setOpacity(Number(e.target.value) / 100)}
           className="w-16 accent-accent pointer-coarse:w-20"
         />
         <span className="w-8 text-right text-2xs text-fg-muted tabular-nums">
-          {Math.round((d.style.opacity ?? 1) * 100)}%
+          {Math.round(opacity * 100)}%
         </span>
       </label>
-      <div role="group" aria-label="Line width" className={group}>
-        {([1, 2, 3, 4] as const).map((w) => (
-          <button
-            key={w}
-            type="button"
-            aria-label={`Width ${w}`}
-            aria-pressed={d.style.width === w}
-            onClick={() => setStyle({ width: w })}
-            className={`${seg} ${d.style.width === w ? 'bg-surface-raised text-fg' : ''}`}
-          >
-            <span className="block w-4 rounded bg-current" style={{ height: w }} />
-          </button>
-        ))}
-      </div>
-      {toolCapabilities(d.tool).dash && (
+      {caps.width && (
+        <div role="group" aria-label="Line width" className={group}>
+          {([1, 2, 3, 4] as const).map((w) => (
+            <button
+              key={w}
+              type="button"
+              aria-label={`Width ${w}`}
+              aria-pressed={d.style.width === w}
+              onClick={() => setStyle({ width: w })}
+              className={`${seg} ${d.style.width === w ? 'bg-surface-raised text-fg' : ''}`}
+            >
+              <span className="block w-4 rounded bg-current" style={{ height: w }} />
+            </button>
+          ))}
+        </div>
+      )}
+      {caps.dash && (
         <div role="group" aria-label="Line style" className={group}>
           {(['solid', 'dashed', 'dotted'] as const).map((dash) => (
             <button

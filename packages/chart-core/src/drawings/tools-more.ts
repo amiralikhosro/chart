@@ -787,7 +787,13 @@ const highlighter: ToolDef = {
 
 // ---------------------------------------------------------------- annotations
 
-function textBox(c: DrawContext, text: string, at: Px, align: 'center' | 'left' = 'center') {
+function textBox(
+  c: DrawContext,
+  text: string,
+  at: Px,
+  align: 'center' | 'left' = 'center',
+  border = false,
+) {
   const { ctx } = c;
   const t = textStyle(c, 12);
   const h = t.size + 10;
@@ -804,6 +810,12 @@ function textBox(c: DrawContext, text: string, at: Px, align: 'center' | 'left' 
   ctx.beginPath();
   ctx.roundRect(left, at.y - h / 2, w, h, 4);
   ctx.fill();
+  // A background of its own leaves the drawing's color to the border.
+  const fill = c.drawing.options?.fillColor;
+  if (border && fill && fill !== c.style.color) {
+    stroke(ctx, { ...c.style, dash: 'solid' });
+    ctx.stroke();
+  }
   ctx.fillStyle = textColorOf(c.style, c.drawing.options, '#fff');
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
@@ -824,7 +836,7 @@ const callout: ToolDef = {
     const [a, b] = c.pts;
     if (!a) return;
     if (!b) {
-      textBox(c, c.drawing.text || 'Callout', a);
+      textBox(c, c.drawing.text || 'Callout', a, 'center', true);
       return;
     }
     stroke(c.ctx, { ...c.style, dash: 'solid' });
@@ -833,7 +845,7 @@ const callout: ToolDef = {
     c.ctx.beginPath();
     c.ctx.arc(a.x, a.y, 3, 0, Math.PI * 2);
     c.ctx.fill();
-    textBox(c, c.drawing.text || 'Callout', b);
+    textBox(c, c.drawing.text || 'Callout', b, 'center', true);
   },
   hit({ pts: [a, b], p, tol, drawing }) {
     if (!a || !b) return false;
@@ -862,7 +874,7 @@ const priceLabel: ToolDef = {
     ctx.lineTo(a.x + 8, a.y + 8);
     ctx.closePath();
     ctx.fill();
-    textBox(c, c.formatPrice(d.price), { x: a.x + 8, y: a.y }, 'left');
+    textBox(c, c.formatPrice(d.price), { x: a.x + 8, y: a.y }, 'left', true);
   },
   hit: ({ pts: [a], p, tol }) =>
     !!a && inRect(p, { left: a.x, right: a.x + 90, top: a.y - 11, bottom: a.y + 11 }, tol),

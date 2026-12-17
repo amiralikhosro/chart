@@ -205,9 +205,9 @@ function positionTool(id: 'long-position' | 'short-position', title: string): To
       const left = Math.min(e.x, t.x);
       const width = Math.abs(t.x - e.x);
       const zoneAlpha = c.drawing.options?.fillOpacity ?? 0.18;
-      c.ctx.fillStyle = withAlpha(c.colors.up, zoneAlpha);
+      c.ctx.fillStyle = withAlpha(c.drawing.options?.targetColor ?? c.colors.up, zoneAlpha);
       c.ctx.fillRect(left, Math.min(e.y, t.y), width, Math.abs(t.y - e.y));
-      c.ctx.fillStyle = withAlpha(c.colors.down, zoneAlpha);
+      c.ctx.fillStyle = withAlpha(c.drawing.options?.stopColor ?? c.colors.down, zoneAlpha);
       c.ctx.fillRect(left, Math.min(e.y, stopPx.y), width, Math.abs(stopPx.y - e.y));
       stroke(c.ctx, { ...c.style, width: 1, dash: 'solid' });
       line(c.ctx, { x: left, y: e.y }, { x: left + width, y: e.y });
@@ -528,8 +528,10 @@ export interface ToolCapabilities {
   extend: boolean;
   /** Fill color and opacity. */
   fill: boolean;
-  /** The fill color is editable (positions keep up/down colors: opacity only). */
+  /** One background color is editable (positions have a target and a stop color instead). */
   fillColor: boolean;
+  /** Painted in one color (marks, highlighter): no separate border and background. */
+  singleColor: boolean;
   /** The fill is optional (Fib background): an on/off switch, off by default. */
   fillToggle: boolean;
   /** Prices in labels can be turned off (level prices, price lines, ranges, positions). */
@@ -556,6 +558,8 @@ export interface ToolCapabilities {
   position: boolean;
   /** Drawn by dragging: no point list worth editing. */
   freehand: boolean;
+  /** Line width applies (marks, ranges, positions, Fib levels and plain text don't use it). */
+  width: boolean;
   /** Line dash applies (the highlighter is solid ink). */
   dash: boolean;
 }
@@ -572,8 +576,21 @@ const EXTEND = new Set<ToolId>([
   'fib-channel',
   'parallel-channel',
 ]);
-/** Their target/stop zones keep the up/down colors: only the opacity is editable. */
+/** Two zones, each with its own color (`targetColor`, `stopColor`). */
 const POSITIONS = new Set<ToolId>(['long-position', 'short-position']);
+const MARKS = new Set<ToolId>(['arrow-up', 'arrow-down', 'flag']);
+const FIXED_LINES = new Set<ToolId>([
+  ...MARKS,
+  ...POSITIONS,
+  'price-range',
+  'date-range',
+  'date-price-range',
+  'fib-retracement',
+  'fib-extension',
+  'text',
+]);
+/** Text boxes: their border is solid. */
+const BOXED_TEXT = new Set<ToolId>(['callout', 'price-label']);
 const FILL_TOGGLE = new Set<ToolId>(['fib-retracement', 'fib-extension', 'fib-channel']);
 const PRICES = new Set<ToolId>([
   'fixed-range-volume-profile',
@@ -677,6 +694,7 @@ export function toolCapabilities(id: ToolId): ToolCapabilities {
     extend: EXTEND.has(id),
     fill: FILL.has(id),
     fillColor: FILL.has(id) && !FILL_TOGGLE.has(id) && !POSITIONS.has(id),
+    singleColor: MARKS.has(id) || id === 'highlighter',
     fillToggle: FILL_TOGGLE.has(id),
     prices: PRICES.has(id),
     labels: LABELS.has(id),
@@ -693,6 +711,7 @@ export function toolCapabilities(id: ToolId): ToolCapabilities {
     percentLevels: id in LEVELS && !NAMED_LEVELS.has(id),
     position: id === 'long-position' || id === 'short-position',
     freehand: !!TOOL_BY_ID.get(id)?.freehand,
-    dash: id !== 'highlighter',
+    width: !FIXED_LINES.has(id),
+    dash: !FIXED_LINES.has(id) && id !== 'highlighter' && !BOXED_TEXT.has(id),
   };
 }

@@ -62,7 +62,10 @@ function RailItem(props: {
           title={props.title}
           disabled={props.disabled}
           onClick={props.onClick}
-          className={`relative grid min-w-0 flex-1 place-items-center rounded-md ${focusRing}`}
+          // With a menu, icon and arrow sit together in the middle of the entry.
+          className={`relative grid min-w-0 flex-1 items-center rounded-md ${
+            menu ? 'justify-items-end pr-0.5' : 'justify-items-center'
+          } ${focusRing}`}
         >
           {props.icon}
         </button>
@@ -74,7 +77,7 @@ function RailItem(props: {
             aria-haspopup="menu"
             aria-expanded={menu.open}
             onClick={menu.onToggle}
-            className={`grid w-6 shrink-0 place-items-center rounded-md ${ease} hover:bg-border hover:text-fg ${
+            className={`grid w-6 shrink-0 items-center justify-items-start rounded-md pl-0.5 ${ease} hover:bg-border hover:text-fg ${
               menu.open ? 'bg-border text-fg' : ''
             } ${focusRing}`}
           >

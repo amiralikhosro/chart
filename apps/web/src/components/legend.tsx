@@ -110,16 +110,16 @@ function CompareChips({ compare }: { compare: string[] }) {
       {compare.map((t) => (
         <li
           key={t}
-          className="flex items-center gap-1 rounded-md border border-border bg-surface/80 px-1.5 py-1 text-sm text-fg-muted"
+          className="flex items-center rounded border border-border bg-surface/80 pl-1.5 pr-0.5 text-xs text-fg-muted"
         >
           vs {symbolOf(t)}
           <button
             type="button"
             aria-label={`Stop comparing ${symbolOf(t)}`}
             onClick={() => removeCompare(t)}
-            className="grid size-8 place-items-center rounded-md hover:text-down"
+            className="grid size-6 place-items-center rounded hover:text-down pointer-coarse:size-8"
           >
-            <UiIcon name="close" size={14} />
+            <UiIcon name="close" size={12} />
           </button>
         </li>
       ))}

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useWorkspace } from '@/lib/store';
 
 export const DRAWING_COLORS = ['#2f8cf0', '#f0b429', '#e5484d', '#30a46c', '#a855f7', '#94a3b8'];
@@ -14,7 +15,9 @@ const MARGIN = 8;
  * One swatch button that opens a popover with the palette, the custom colors picked before
  * (saved per device, newest first) and a picker / hex field for any other color. A custom
  * color is saved once it stops changing, so dragging through the spectrum doesn't fill the
- * palette. The popover is `fixed` (never clipped by a scrolling dialog) and closes on Esc
+ * palette. The popover is `fixed` (never clipped by a scrolling dialog) and rendered in the
+ * dialog around it or the body: inside a transformed parent (the draggable properties bar)
+ * `fixed` would be relative to that parent and land off screen. It closes on Esc
  * (without closing the dialog around it), outside press, scroll or resize.
  */
 export function ColorPicker(props: {
@@ -23,6 +26,11 @@ export function ColorPicker(props: {
   onChange: (c: string) => void;
   /** Trigger size: `md` for the properties bar. */
   size?: 'sm' | 'md';
+  /** The swatch is a ring for borders, next to a solid one for the background. */
+  swatch?: 'fill' | 'border';
+  /** Adds an opacity slider (0–1) to the popover. */
+  opacity?: number;
+  onOpacity?: (opacity: number) => void;
 }) {
   const saved = useWorkspace((s) => s.savedColors);
   const addSavedColor = useWorkspace((s) => s.addSavedColor);
@@ -141,46 +149,67 @@ export function ColorPicker(props: {
         } ${open ? 'bg-surface-raised' : ''}`}
       >
         <span
-          className="size-4 rounded-sm border border-fg/25"
-          style={{ background: props.value }}
+          className={`size-4 rounded-sm ${props.swatch === 'border' ? 'border-[3px]' : 'border border-fg/25'}`}
+          style={
+            props.swatch === 'border' ? { borderColor: props.value } : { background: props.value }
+          }
           aria-hidden
         />
       </button>
-      {open && (
-        <div
-          ref={pop}
-          role="group"
-          aria-label={props.label}
-          data-esc-layer
-          // Leaving by Tab closes it; a null target (native color dialog) does not.
-          onBlur={(e) => {
-            const to = e.relatedTarget as Node | null;
-            if (to && !pop.current?.contains(to) && !trigger.current?.contains(to)) close(false);
-          }}
-          className="fixed z-[60] grid w-56 gap-2 rounded-md border border-border bg-surface-raised p-2 shadow-menu"
-          style={{ top: 0, left: 0 }}
-        >
-          <div className="flex flex-wrap gap-1.5">
-            {DRAWING_COLORS.map((c) => swatch(c, false))}
-          </div>
-          {saved.length > 0 && (
-            <div className="grid gap-1 border-t border-border pt-2">
-              <span className="text-xs text-fg-muted">Saved</span>
-              <div className="flex flex-wrap gap-1.5">{saved.map((c) => swatch(c, true))}</div>
+      {open &&
+        createPortal(
+          <div
+            ref={pop}
+            role="group"
+            aria-label={props.label}
+            data-esc-layer
+            // Leaving by Tab closes it; a null target (native color dialog) does not.
+            onBlur={(e) => {
+              const to = e.relatedTarget as Node | null;
+              if (to && !pop.current?.contains(to) && !trigger.current?.contains(to)) close(false);
+            }}
+            className="fixed z-[60] grid w-56 grid-cols-[minmax(0,1fr)] gap-2 rounded-md border border-border bg-surface-raised p-2 shadow-menu"
+            style={{ top: 0, left: 0 }}
+          >
+            <div className="flex flex-wrap gap-1.5">
+              {DRAWING_COLORS.map((c) => swatch(c, false))}
             </div>
-          )}
-          <div className="flex items-center gap-2 border-t border-border pt-2">
-            <input
-              type="color"
-              aria-label={`${props.label} (custom)`}
-              value={HEX.test(props.value) ? props.value : '#2f8cf0'}
-              onChange={(e) => custom(e.target.value)}
-              className="h-8 w-9 shrink-0 cursor-pointer rounded-md border border-border bg-transparent p-0.5"
-            />
-            <HexField label={props.label} value={props.value} onCommit={custom} />
-          </div>
-        </div>
-      )}
+            {saved.length > 0 && (
+              <div className="grid gap-1 border-t border-border pt-2">
+                <span className="text-xs text-fg-muted">Saved</span>
+                <div className="flex flex-wrap gap-1.5">{saved.map((c) => swatch(c, true))}</div>
+              </div>
+            )}
+            <div className="flex items-center gap-2 border-t border-border pt-2">
+              <input
+                type="color"
+                aria-label={`${props.label} (custom)`}
+                value={HEX.test(props.value) ? props.value : '#2f8cf0'}
+                onChange={(e) => custom(e.target.value)}
+                className="h-8 w-9 shrink-0 cursor-pointer rounded-md border border-border bg-transparent p-0.5"
+              />
+              <HexField label={props.label} value={props.value} onCommit={custom} />
+            </div>
+            {props.onOpacity && (
+              <label className="flex items-center gap-2 border-t border-border pt-2 text-xs text-fg-muted">
+                Opacity
+                <input
+                  type="range"
+                  aria-label={`${props.label} opacity`}
+                  min={0}
+                  max={100}
+                  value={Math.round((props.opacity ?? 1) * 100)}
+                  onChange={(e) => props.onOpacity!(Number(e.target.value) / 100)}
+                  className="min-w-0 flex-1 accent-accent"
+                />
+                <span className="w-8 text-right tabular-nums">
+                  {Math.round((props.opacity ?? 1) * 100)}%
+                </span>
+              </label>
+            )}
+          </div>,
+          trigger.current?.closest('[role="dialog"]') ?? document.body,
+        )}
     </span>
   );
 }
