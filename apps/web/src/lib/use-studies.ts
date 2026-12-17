@@ -39,7 +39,16 @@ export function useStudies(opts: {
   const latest = useRef(opts);
   latest.current = opts;
 
+  /** Duration of the last run (ms). */
+  const cost = useRef(0);
+
   const recompute = () => {
+    const started = performance.now();
+    compute();
+    cost.current = performance.now() - started;
+  };
+
+  const compute = () => {
     frame.current = null;
     const { chart, engine, studies, interval, palette, precision } = latest.current;
     if (!chart || !engine || !palette) return;
@@ -167,6 +176,7 @@ export function useStudies(opts: {
 
   return {
     /** Call with the full, current bar array whenever it changes. */
+    cost: () => cost.current,
     onBars(bars: readonly Bar[]) {
       barsRef.current = bars;
       schedule();

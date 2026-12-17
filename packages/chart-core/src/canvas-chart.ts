@@ -16,8 +16,7 @@ import type {
 import { planStudyUpdate, type StudySnapshot } from './study-plan';
 import { ChartEngine, type Pane } from './engine/chart';
 import { priceFormatter, volumeFormatter, type PriceFormatter } from './engine/format';
-import type {
-  Series} from './engine/series';
+import type { Series } from './engine/series';
 import {
   DEFAULT_SERIES_OPTIONS,
   withAlpha,
@@ -295,7 +294,8 @@ export class CanvasChart implements ChartCore {
     const s = this.engine.mainPane.scale;
     const modes = ['normal', 'log', 'percent', 'indexed'] as const;
     // Stale saved modes fall back to linear.
-    s.mode = this.compares.size > 0 ? 'percent' : (modes.find((m) => m === this.scale.mode) ?? 'normal');
+    s.mode =
+      this.compares.size > 0 ? 'percent' : (modes.find((m) => m === this.scale.mode) ?? 'normal');
     s.invert = this.scale.invert;
     s.autoScale = true;
     this.engine.requestRedraw();
@@ -388,10 +388,17 @@ export class CanvasChart implements ChartCore {
     this.generation++;
     this.bars = [...older, ...this.bars];
     this.reindex();
+    this.shiftStudies(older.length);
     this.loadMainData();
     for (const c of this.compares.values()) this.alignCompare(c);
     this.applyMarkers();
     this.drawings.setBars(this.bars);
+  }
+
+  /** Until they are recomputed for the new history, studies stay on the bars they belong to. */
+  private shiftStudies(by: number): void {
+    for (const state of this.studies.values())
+      for (const s of state.series.values()) s.shiftValues(by);
   }
 
   dropOldestBars(count: number): void {
@@ -400,6 +407,7 @@ export class CanvasChart implements ChartCore {
     this.generation++;
     this.bars.splice(0, n);
     this.reindex();
+    this.shiftStudies(-n);
     this.loadMainData();
     for (const c of this.compares.values()) this.alignCompare(c);
     this.applyMarkers();
@@ -633,7 +641,9 @@ export class CanvasChart implements ChartCore {
   }
 
   onCrosshairBar(callback: (bar: Bar | null) => void): Unsubscribe {
-    return this.engine.onCrosshair((index) => callback(index === null ? null : (this.bars[index] ?? null)));
+    return this.engine.onCrosshair((index) =>
+      callback(index === null ? null : (this.bars[index] ?? null)),
+    );
   }
 
   onCrosshairTime(callback: (time: number | null) => void): Unsubscribe {
@@ -799,7 +809,13 @@ export class CanvasChart implements ChartCore {
 
   private layerColors() {
     const t = this.theme;
-    return { up: t.up, down: t.down, text: t.labelText, labelBg: t.labelBg, anchorFill: t.anchorFill };
+    return {
+      up: t.up,
+      down: t.down,
+      text: t.labelText,
+      labelBg: t.labelBg,
+      anchorFill: t.anchorFill,
+    };
   }
 
   private profileColors() {
@@ -850,7 +866,13 @@ export class CanvasChart implements ChartCore {
       case 'step-line':
         return { ...common, color: t.line, lineWidth, step: true };
       case 'area':
-        return { ...common, color: t.line, lineWidth, areaTop: t.areaTop, areaBottom: t.areaBottom };
+        return {
+          ...common,
+          color: t.line,
+          lineWidth,
+          areaTop: t.areaTop,
+          areaBottom: t.areaBottom,
+        };
       case 'baseline':
         return {
           ...common,

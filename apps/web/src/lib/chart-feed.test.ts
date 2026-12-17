@@ -130,6 +130,49 @@ describe('ChartFeed', () => {
     }
   });
 
+  it('retries a failed first load by itself', async () => {
+    vi.useFakeTimers();
+    const { chart, deps, push } = setup([page([bar(60), bar(120)])]);
+    const ok = deps.fetchBars;
+    deps.fetchBars = vi.fn(async () => {
+      deps.fetchBars = ok;
+      throw new Error('503');
+    });
+    const states: string[] = [];
+    const feed = new ChartFeed(chart, deps, 'T', '1m', (s) => states.push(s.status));
+    await feed.start();
+    push(bar(180, 1));
+    push(bar(180, 2));
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(states).toEqual(['loading', 'error', 'ready']);
+    expect(chart.updateBar).toHaveBeenCalledTimes(1); // one version of the pending bar
+    expect(chart.updateBar).toHaveBeenCalledWith(bar(180, 2));
+    feed.dispose();
+    vi.useRealTimers();
+  });
+
+  it('replaces flat candles drawn over lost updates with the real bars', async () => {
+    vi.useFakeTimers();
+    const { chart, deps, push } = setup([
+      page([bar(60), bar(120)]),
+      page([bar(120), bar(180, 7), bar(240, 8), bar(300, 1)]),
+    ]);
+    const feed = new ChartFeed(chart, deps, 'T', '1m');
+    await feed.start();
+    push(bar(300, 9));
+    await vi.advanceTimersByTimeAsync(1_000);
+    // The running bar keeps the streamed value: the stored copy is older.
+    expect(chart.setBars).toHaveBeenLastCalledWith([
+      bar(60),
+      bar(120),
+      bar(180, 7),
+      bar(240, 8),
+      bar(300, 9),
+    ]);
+    feed.dispose();
+    vi.useRealTimers();
+  });
+
   it('ignores results that land after dispose', async () => {
     let release!: (r: BarsResponse) => void;
     const { chart, deps } = setup([]);

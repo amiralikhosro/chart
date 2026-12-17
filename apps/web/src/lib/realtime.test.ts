@@ -74,6 +74,41 @@ describe('Realtime', () => {
     expect(ws.sent.at(-1)).toEqual({ op: 'unsubscribe', ticker: 'A:BTC', interval: '1m' });
   });
 
+  it('replaces a socket that stops answering', () => {
+    const rt = make();
+    const onReconnect = vi.fn();
+    rt.onReconnect(onReconnect);
+    rt.subscribe('A:BTC', '1m', () => {});
+    const ws = FakeSocket.all[0]!;
+    ws.open();
+    vi.advanceTimersByTime(25_000);
+    expect(ws.sent.at(-1)).toEqual({ op: 'ping' });
+    ws.receive({ op: 'pong' });
+    vi.advanceTimersByTime(25_000); // asked again, and this time nothing comes back
+    expect(rt.status).toBe('open');
+    vi.advanceTimersByTime(10_000);
+    expect(rt.status).toBe('closed');
+    vi.advanceTimersByTime(2_000);
+    FakeSocket.all[1]!.open();
+    expect(onReconnect).toHaveBeenCalledTimes(1);
+    rt.dispose();
+  });
+
+  it('signals missed updates when the first connection needed retries or the gateway says so', () => {
+    const rt = make();
+    const missed = vi.fn();
+    rt.onReconnect(missed);
+    rt.subscribe('A:BTC', '1m', () => {});
+    FakeSocket.all[0]!.close();
+    vi.advanceTimersByTime(2_000);
+    FakeSocket.all[1]!.open();
+    expect(missed).toHaveBeenCalledTimes(1);
+    FakeSocket.all[1]!.receive({ op: 'resync' });
+    vi.advanceTimersByTime(5_000);
+    expect(missed).toHaveBeenCalledTimes(2);
+    rt.dispose();
+  });
+
   it('reconnects with backoff, resubscribes, and signals reconnect', () => {
     const rt = make();
     const onReconnect = vi.fn();
