@@ -9,11 +9,21 @@ CREATE TABLE IF NOT EXISTS market.archive_days (
   PRIMARY KEY (symbol_id, day)
 );
 
+-- Only what is not compressed yet (7 days): rewriting older chunks would unpack them whole.
+-- Older complete days count as done.
+INSERT INTO market.archive_days (symbol_id, day)
+SELECT b.symbol_id, (b.ts AT TIME ZONE 'UTC')::date
+FROM market.bars_1m b
+JOIN market.symbols s ON s.id = b.symbol_id
+WHERE s.exchange = 'BINANCE' AND s.asset_class = 'futures'
+  AND b.ts > now() - INTERVAL '31 days'
+  AND b.ts < date_trunc('day', now(), 'UTC') - INTERVAL '6 days'
+GROUP BY 1, 2
+HAVING count(*) >= 1440;
+
 -- Venues whose trades moved the stored minute: re-fetch what the live stream wrote.
 UPDATE market.backfill_state b
-SET through_ts = least(b.through_ts,
-      now() - CASE WHEN s.tier = 'top' AND s.exchange = 'BINANCE' THEN INTERVAL '30 days'
-                   ELSE INTERVAL '8 days' END)
+SET through_ts = least(b.through_ts, now() - INTERVAL '6 days')
 FROM market.symbols s
 WHERE s.id = b.symbol_id AND b.base_table = 'bars_1m' AND s.tier IS NOT NULL
   AND (s.exchange IN ('BINANCE', 'BYBIT') OR (s.exchange = 'LBANK' AND s.asset_class = 'futures'));

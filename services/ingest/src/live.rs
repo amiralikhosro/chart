@@ -46,6 +46,9 @@ pub struct BarMsg<'a> {
 
 /// Base-table writes are batched across symbols at this cadence.
 pub const FLUSH_EVERY: Duration = Duration::from_secs(1);
+/// Running bars change with every trade; the database only needs them now and then (Redis
+/// has every update). Writing them each second rewrote thousands of rows a second.
+const FLUSH_RUNNING_EVERY: Duration = Duration::from_secs(5);
 /// Trade-driven bar updates are coalesced and published at this cadence (per symbol, the
 /// latest state: highs and lows in between are kept in the bar).
 pub const PUBLISH_EVERY: Duration = Duration::from_millis(100);
@@ -96,6 +99,7 @@ pub struct Group {
     /// Polled venues: start (unix seconds) of the next poll per (symbol, `is_minute`), so
     /// failed or slow polls leave no hole.
     polled: HashMap<(i32, bool), i64>,
+    running_flushed: tokio::time::Instant,
 }
 
 impl Group {
@@ -144,6 +148,7 @@ impl Group {
             seconds: Seconds::default(),
             quoted: HashMap::new(),
             polled: HashMap::new(),
+            running_flushed: tokio::time::Instant::now(),
         }
     }
 
@@ -553,8 +558,20 @@ impl Group {
         if self.dirty.is_empty() {
             return;
         }
+        let all = self.running_flushed.elapsed() >= FLUSH_RUNNING_EVERY;
+        if all {
+            self.running_flushed = tokio::time::Instant::now();
+        }
         let mut batches: HashMap<(bool, bool), Vec<(i32, Bar)>> = HashMap::new();
-        for ((id, is_minute, _), (bar, version)) in self.dirty.drain() {
+        // Finished bars go out every time: seeds read them back.
+        let latest = &self.latest;
+        for ((id, is_minute, _), (bar, version)) in
+            self.dirty
+                .extract_if(|(id, is_minute, time), (_, version)| {
+                    all || *version == Version::Settled
+                        || latest.get(&(*id, *is_minute)).is_none_or(|t| time < t)
+                })
+        {
             batches
                 .entry((is_minute, version == Version::Settled))
                 .or_default()

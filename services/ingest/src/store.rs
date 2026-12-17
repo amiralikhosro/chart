@@ -272,17 +272,14 @@ impl Version {
     /// The upsert condition under which a new row replaces the stored one.
     fn wins(self, t: &str) -> String {
         match self {
-            // Unchanged rows are left alone: a re-fetch would rewrite whole chunks.
-            Self::Settled => format!(
-                "({t}.open, {t}.high, {t}.low, {t}.close, {t}.volume) IS DISTINCT FROM
-                 (EXCLUDED.open, EXCLUDED.high, EXCLUDED.low, EXCLUDED.close, EXCLUDED.volume)"
-            ),
+            Self::Settled => "true".into(),
             Self::Open => format!("EXCLUDED.volume >= {t}.volume"),
         }
     }
 }
 
-/// Live writes for many symbols in one statement.
+/// Writes bars of many symbols in one statement. Rows already stored as they are get
+/// filtered out first: even a refused `ON CONFLICT` update locks, and so writes, its row.
 /// At most one row per (symbol, time): callers dedupe.
 pub async fn upsert_bars_multi(
     pool: &PgPool,
@@ -300,6 +297,9 @@ pub async fn upsert_bars_multi(
          SELECT u.id, to_timestamp(u.t::double precision), u.o, u.h, u.l, u.c, u.v
          FROM UNNEST($1::int[], $2::bigint[], $3::float8[], $4::float8[], $5::float8[], $6::float8[], $7::float8[])
            AS u(id, t, o, h, l, c, v)
+         WHERE (SELECT (b.open, b.high, b.low, b.close, b.volume) = (u.o, u.h, u.l, u.c, u.v)
+                FROM {t} b
+                WHERE b.symbol_id = u.id AND b.ts = to_timestamp(u.t::double precision)) IS NOT TRUE
          ON CONFLICT (symbol_id, ts) DO UPDATE
            SET open = EXCLUDED.open, high = EXCLUDED.high, low = EXCLUDED.low,
                close = EXCLUDED.close, volume = EXCLUDED.volume
@@ -393,33 +393,8 @@ pub async fn upsert_bars(
     bars: &[Bar],
     version: Version,
 ) -> Result<()> {
-    if bars.is_empty() {
-        return Ok(());
-    }
-    let t = table.name();
-    let wins = version.wins(t);
-    let sql = format!(
-        "INSERT INTO {t} (symbol_id, ts, open, high, low, close, volume)
-         SELECT $1, to_timestamp(u.t::double precision), u.o, u.h, u.l, u.c, u.v
-         FROM UNNEST($2::bigint[], $3::float8[], $4::float8[], $5::float8[], $6::float8[], $7::float8[])
-           AS u(t, o, h, l, c, v)
-         ON CONFLICT (symbol_id, ts) DO UPDATE
-           SET open = EXCLUDED.open, high = EXCLUDED.high, low = EXCLUDED.low,
-               close = EXCLUDED.close, volume = EXCLUDED.volume
-           WHERE {wins}"
-    );
-    // Table names come from the `Table` enum, never from input.
-    sqlx::query(sqlx::AssertSqlSafe(sql))
-        .bind(symbol_id)
-        .bind(bars.iter().map(|b| b.time).collect::<Vec<_>>())
-        .bind(bars.iter().map(|b| b.open).collect::<Vec<_>>())
-        .bind(bars.iter().map(|b| b.high).collect::<Vec<_>>())
-        .bind(bars.iter().map(|b| b.low).collect::<Vec<_>>())
-        .bind(bars.iter().map(|b| b.close).collect::<Vec<_>>())
-        .bind(bars.iter().map(|b| b.volume).collect::<Vec<_>>())
-        .execute(pool)
-        .await?;
-    Ok(())
+    let rows: Vec<(i32, Bar)> = bars.iter().map(|&b| (symbol_id, b)).collect();
+    upsert_bars_multi(pool, table, &rows, version).await
 }
 
 /// The 1m rows of `[from, to)` as one bar starting at `from`. The volume is at least that of a
