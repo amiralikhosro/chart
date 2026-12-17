@@ -49,6 +49,42 @@ impl History {
         self.volume.push(b.volume);
     }
 
+    /// Flat bars in slots without a trade, up to `end` (exclusive), as on the chart. Holes over
+    /// a day are missing data, not quiet, and stay (`maxQuietGap` in @repo/types).
+    #[must_use]
+    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+    pub fn fill_quiet(&self, step: i64, end: i64) -> Self {
+        let longest = (3 * step).max(86_400);
+        let mut out = Self::default();
+        for i in 0..self.len() {
+            let time = self.time[i] as i64;
+            out.push(Bar {
+                time,
+                open: self.open[i],
+                high: self.high[i],
+                low: self.low[i],
+                close: self.close[i],
+                volume: self.volume[i],
+            });
+            let next = self.time.get(i + 1).map_or(end, |t| *t as i64);
+            if next - time - step > longest {
+                continue;
+            }
+            let close = self.close[i];
+            for t in (1..).map(|k| time + k * step).take_while(|t| *t < next) {
+                out.push(Bar {
+                    time: t,
+                    open: close,
+                    high: close,
+                    low: close,
+                    close,
+                    volume: 0.0,
+                });
+            }
+        }
+        out
+    }
+
     /// Puts the just-closed bar in place: it replaces a stored bar with the same time
     /// (stored copies may lag the stream) or extends the history.
     pub fn merge_last(&mut self, b: Bar) {
@@ -284,5 +320,25 @@ mod tests {
         assert!(s.watching("X:Y", "4h").is_empty());
         s.replace_user("u", vec![]);
         assert!(s.is_empty());
+    }
+
+    #[test]
+    fn quiet_minutes_are_flat_bars_but_long_holes_stay() {
+        let mut h = History::default();
+        let day = 86_400;
+        for (time, close) in [(0, 1.0), (180, 2.0), (2 * day, 3.0)] {
+            h.push(Bar {
+                time,
+                open: close,
+                high: close,
+                low: close,
+                close,
+                volume: 5.0,
+            });
+        }
+        let f = h.fill_quiet(60, 2 * day + 120);
+        assert_eq!(f.time, [0.0, 60.0, 120.0, 180.0, 172_800.0, 172_860.0]);
+        assert_eq!(f.close, [1.0, 1.0, 1.0, 2.0, 3.0, 3.0]);
+        assert_eq!(f.volume, [5.0, 0.0, 0.0, 5.0, 5.0, 0.0]);
     }
 }

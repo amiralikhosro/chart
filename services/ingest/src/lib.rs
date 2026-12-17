@@ -10,6 +10,7 @@ pub mod binance;
 pub mod dukascopy;
 pub mod listed;
 pub mod live;
+pub mod outage;
 pub mod providers;
 pub mod proxy;
 pub mod quotes;

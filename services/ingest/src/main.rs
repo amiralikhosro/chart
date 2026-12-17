@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -6,6 +6,7 @@ use anyhow::{Context, Result};
 use ingest::backfill::Backfiller;
 use ingest::binance::Rest;
 use ingest::live::Group;
+use ingest::outage::Publisher;
 use ingest::stats::{self, PolledStats, StatsFeed, TickerStream};
 use ingest::trades::TradeFeed;
 use ingest::universe::{self, Tier};
@@ -23,6 +24,23 @@ fn env_num(key: &str, default: i64) -> i64 {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(default)
+}
+
+/// The venues to follow.
+fn venues() -> Vec<Venue> {
+    env(
+        "INGEST_VENUES",
+        "binance,lbank,bybit,okx,binance-perp,bybit-perp,okx-perp,lbank-perp,coinbase,kraken,yahoo,dukascopy",
+    )
+    .split(',')
+    .filter_map(|v| {
+        let parsed = Venue::parse(v);
+        if parsed.is_none() && !v.trim().is_empty() {
+            tracing::warn!(venue = v, "unknown venue ignored");
+        }
+        parsed
+    })
+    .collect()
 }
 
 /// Ctrl+C, or the SIGTERM `docker stop` sends.
@@ -64,24 +82,22 @@ async fn main() -> Result<()> {
         .await
         .context("market migrations")?;
 
-    let redis = redis::Client::open(env("REDIS_URL", "redis://localhost:6379"))?
-        .get_connection_manager()
+    // The live loops' own connections, so a backfill can't hold them up; and they give up soon,
+    // because what waits for them stops reading its socket.
+    let live_pool = PgPoolOptions::new()
+        .max_connections(8)
+        .acquire_timeout(Duration::from_secs(2))
+        .connect_with((*pool.connect_options()).clone())
         .await
+        .context("connect postgres")?;
+
+    let redis = redis::Client::open(env("REDIS_URL", "redis://localhost:6379"))?
+        .get_connection_manager_with_config(Publisher::config())
+        .await
+        .map(Publisher::new)
         .context("connect redis")?;
 
-    let venues: Vec<Venue> = env(
-        "INGEST_VENUES",
-        "binance,lbank,bybit,okx,binance-perp,bybit-perp,okx-perp,lbank-perp,coinbase,kraken,yahoo,dukascopy",
-    )
-    .split(',')
-    .filter_map(|v| {
-        let parsed = Venue::parse(v);
-        if parsed.is_none() && !v.trim().is_empty() {
-            tracing::warn!(venue = v, "unknown venue ignored");
-        }
-        parsed
-    })
-    .collect();
+    let venues = venues();
     let days_top = env_num("BACKFILL_1M_DAYS", 30);
     let days_standard = env_num("BACKFILL_1M_DAYS_STANDARD", 7);
     // ~Jan 2020 → now: daily/weekly/monthly history (1W/1M are derived from 1D).
@@ -99,6 +115,7 @@ async fn main() -> Result<()> {
     // bringing HTTPS_PROXY (or a v2ray node) online does not require restarting ingest.
     for venue in venues {
         let pool = pool.clone();
+        let live_pool = live_pool.clone();
         let redis = redis.clone();
         let deep_bases = deep_bases.clone();
         supervisors.spawn(async move {
@@ -108,6 +125,7 @@ async fn main() -> Result<()> {
                 match start_venue(
                     venue,
                     &pool,
+                    &live_pool,
                     &redis,
                     &mut tasks,
                     days_top,
@@ -117,18 +135,23 @@ async fn main() -> Result<()> {
                 )
                 .await
                 {
-                    Ok(n) => {
-                        tracing::info!(venue = venue.key(), tracked = n, "venue started");
+                    Ok(universe) => {
+                        tracing::info!(
+                            venue = venue.key(),
+                            tracked = universe.symbols.len(),
+                            "venue started"
+                        );
                         backoff = Duration::from_secs(5);
                         // Drive stream/stats tasks; if any exit, restart the whole venue.
-                        if tasks.join_next().await.is_some() {
-                            tracing::error!(
+                        tokio::select! {
+                            _ = tasks.join_next() => tracing::error!(
                                 venue = venue.key(),
                                 "a stream task exited; restarting venue"
-                            );
-                            tasks.abort_all();
-                            while tasks.join_next().await.is_some() {}
+                            ),
+                            () = universe_changed(venue, &universe) => {}
                         }
+                        tasks.abort_all();
+                        while tasks.join_next().await.is_some() {}
                     }
                     Err(e) => {
                         tracing::error!(
@@ -152,7 +175,7 @@ async fn main() -> Result<()> {
     Ok(())
 }
 
-/// The venue's tracked symbols with tiers: an `INGEST_SYMBOLS` pin (Binance spot only), else
+/// The venue's tracked symbols with tiers: an `INGEST_SYMBOLS_<VENUE>` pin, else
 /// the top by volume, sized by `INGEST_MAX_SYMBOLS[_<VENUE>]` / `INGEST_TOP[_<VENUE>]`.
 async fn select_universe(
     venue: Venue,
@@ -178,24 +201,56 @@ async fn select_universe(
         size("INGEST_MAX_SYMBOLS", max_default),
         size("INGEST_TOP", top_default),
     );
-    Ok(match std::env::var("INGEST_SYMBOLS") {
-        // An explicit list pins Binance's symbols (all top tier).
-        Ok(list) if venue == Venue::Binance && !list.trim().is_empty() => {
-            let symbols: Vec<String> = list
-                .split(',')
-                .map(|s| s.trim().to_uppercase())
-                .filter(|s| !s.is_empty())
-                .collect();
-            let metas = rest.exchange_info(&symbols).await.context("exchangeInfo")?;
-            universe::select(metas, tickers, usize::MAX, usize::MAX)
-        }
-        _ => universe::select(
-            venue.universe(rest).await.context("universe")?,
-            tickers,
-            max,
-            top,
-        ),
+    let Some(pins) = pinned(venue) else {
+        let metas = venue.universe(rest).await.context("universe")?;
+        return Ok(universe::select(metas, tickers, max, top));
+    };
+    // An explicit list: all top tier.
+    let metas = if venue == Venue::Binance {
+        rest.exchange_info(&pins).await.context("exchangeInfo")?
+    } else {
+        let mut metas = venue.universe(rest).await.context("universe")?;
+        metas.retain(|m| pins.contains(&m.symbol));
+        metas
+    };
+    for missing in pins
+        .iter()
+        .filter(|p| !metas.iter().any(|m| m.symbol == **p))
+    {
+        tracing::warn!(
+            venue = venue.key(),
+            symbol = missing,
+            "pinned symbol not listed"
+        );
+    }
+    Ok(universe::select(metas, tickers, usize::MAX, usize::MAX))
+}
+
+/// The symbols `INGEST_SYMBOLS_<VENUE>` limits a venue to (`INGEST_SYMBOLS` is Binance spot's).
+fn pinned(venue: Venue) -> Option<Vec<String>> {
+    let list = |key: &str| parse_pins(venue, &std::env::var(key).ok()?);
+    list(&format!("INGEST_SYMBOLS_{}", venue.key())).or_else(|| {
+        (venue == Venue::Binance)
+            .then(|| list("INGEST_SYMBOLS"))
+            .flatten()
     })
+}
+
+/// `btcusdt, SOLUSDT` as our symbols; perpetuals may be written without their `.P`.
+fn parse_pins(venue: Venue, list: &str) -> Option<Vec<String>> {
+    let pins: Vec<String> = list
+        .split(',')
+        .map(|s| s.trim().to_uppercase())
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            if s.ends_with(venue.suffix()) {
+                s
+            } else {
+                s + venue.suffix()
+            }
+        })
+        .collect();
+    (!pins.is_empty()).then_some(pins)
 }
 
 /// Base asset of a venue symbol (`BTCUSDT` / `GOLDUSDT.P` → `BTC` / `GOLD`).
@@ -235,21 +290,72 @@ fn minute_days(venue: Venue, tier: Tier, deep: bool, top: i64, standard: i64) ->
     }
 }
 
+/// What a venue was started with.
+struct Universe {
+    symbols: HashSet<String>,
+    /// From the database, since the venue's REST did not answer.
+    cached: bool,
+}
+
+/// Coins get listed and delisted.
+const CHECK_UNIVERSE: Duration = Duration::from_hours(24);
+/// Stored symbols lack details (OKX contract sizes, without which there are no 1s bars).
+const CHECK_CACHED_UNIVERSE: Duration = Duration::from_secs(600);
+
+/// Returns when the venue should be started again with other symbols.
+async fn universe_changed(venue: Venue, started: &Universe) {
+    loop {
+        tokio::time::sleep(if started.cached {
+            CHECK_CACHED_UNIVERSE
+        } else {
+            CHECK_UNIVERSE
+        })
+        .await;
+        let now = match Rest::new(&venue.rest_base()) {
+            Ok(rest) => load_rest_universe(venue, &rest.paced(venue.pace())).await,
+            Err(e) => Err(e),
+        };
+        let symbols: HashSet<String> = match now {
+            Ok((_, selected)) => selected.into_iter().map(|(m, _)| m.symbol).collect(),
+            Err(e) => {
+                tracing::debug!(
+                    venue = venue.key(),
+                    error = format!("{e:#}"),
+                    "symbol list not checked"
+                );
+                continue;
+            }
+        };
+        if started.cached || symbols != started.symbols {
+            tracing::info!(
+                venue = venue.key(),
+                new = symbols.difference(&started.symbols).count(),
+                gone = started.symbols.difference(&symbols).count(),
+                "symbol list changed; restarting venue"
+            );
+            return;
+        }
+    }
+}
+
 /// Registers a venue's universe and spawns its stream groups and stats feed.
 #[allow(clippy::too_many_arguments)]
 async fn start_venue(
     venue: Venue,
     pool: &sqlx::PgPool,
-    redis: &redis::aio::ConnectionManager,
+    live_pool: &sqlx::PgPool,
+    redis: &Publisher,
     tasks: &mut tokio::task::JoinSet<()>,
     days_top: i64,
     days_standard: i64,
     day_days: i64,
     deep_bases: &std::collections::HashSet<String>,
-) -> Result<usize> {
+) -> Result<Universe> {
     let rest = Arc::new(Rest::new(&venue.rest_base())?.paced(venue.pace()));
     let trade_limit = trade_stream_limit(venue);
-    let (instruments, ids) = match load_rest_universe(venue, &rest).await {
+    let listed = load_rest_universe(venue, &rest).await;
+    let cached = listed.is_err();
+    let (instruments, ids) = match listed {
         Ok((tickers, selected)) => {
             register_rest(
                 venue,
@@ -285,7 +391,7 @@ async fn start_venue(
         let group = Group::new(
             format!("{}-{n}", venue.key().to_lowercase()),
             venue,
-            pool.clone(),
+            live_pool.clone(),
             redis.clone(),
             rest.clone(),
             backfiller,
@@ -317,7 +423,7 @@ async fn start_venue(
             let feed = TradeFeed::new(
                 format!("{}-trades-{n}", venue.key().to_lowercase()),
                 venue,
-                pool.clone(),
+                live_pool.clone(),
                 redis.clone(),
                 &chunk,
             );
@@ -329,7 +435,10 @@ async fn start_venue(
         }
     }
     spawn_stats(venue, rest, pool, ids, &instruments, tasks);
-    Ok(instruments.len())
+    Ok(Universe {
+        symbols: instruments.into_iter().map(|i| i.symbol).collect(),
+        cached,
+    })
 }
 
 /// Keeps the venue's 24h stats (and funding) fresh.
@@ -473,7 +582,19 @@ async fn register_cached(
     days_standard: i64,
     deep_bases: &std::collections::HashSet<String>,
 ) -> Result<(Vec<Instrument>, HashMap<String, i32>)> {
-    let cached = store::load_tracked(pool, venue).await?;
+    let pins = pinned(venue);
+    if let Some(pins) = &pins {
+        let tickers: Vec<String> = pins
+            .iter()
+            .map(|p| format!("{}:{p}", venue.exchange()))
+            .collect();
+        store::track(pool, &tickers).await?;
+    }
+    let mut cached = store::load_tracked(pool, venue).await?;
+    // The others stay tracked: without the venue's list they could not be found again.
+    if let Some(pins) = &pins {
+        cached.retain(|row| pins.iter().any(|p| p == row.symbol()));
+    }
     if cached.is_empty() {
         return Err(rest_err);
     }
@@ -529,6 +650,20 @@ mod tests {
         assert_eq!(base_of("UGOLDUSDT"), "UGOLD");
         assert_eq!(base_of("BTCUSD"), "BTC");
         assert_eq!(base_of("ETHUSD.P"), "ETH");
+    }
+
+    #[test]
+    fn pins_are_written_as_our_symbols() {
+        let pins = |venue, list| parse_pins(venue, list).unwrap_or_default();
+        assert_eq!(
+            pins(Venue::Lbank, "btcusdt, SOLUSDT,"),
+            ["BTCUSDT", "SOLUSDT"]
+        );
+        assert_eq!(
+            pins(Venue::LbankPerp, "GOLDUSDT,BTCUSDT.P"),
+            ["GOLDUSDT.P", "BTCUSDT.P"]
+        );
+        assert_eq!(parse_pins(Venue::Lbank, " , "), None);
     }
 
     #[test]

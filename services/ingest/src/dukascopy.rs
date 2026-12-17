@@ -317,7 +317,7 @@ async fn ticks_of_hour(rest: &Rest, native: &str, hour_ms: i64) -> Result<Option
     Ok(Some(decode_ticks(&bytes, hour_ms, scale)?))
 }
 
-/// 1m first: 1s rows mark the hour as done. Both replace bars built from live quotes.
+/// 1m first, with the day they belong to: 1s rows mark the hour as done. They replace bars built from live quotes.
 async fn store_hour(pool: &sqlx::PgPool, id: i32, ticks: &[Tick]) -> Result<()> {
     store::upsert_bars(
         pool,
@@ -327,6 +327,9 @@ async fn store_hour(pool: &sqlx::PgPool, id: i32, ticks: &[Tick]) -> Result<()> 
         Version::Settled,
     )
     .await?;
+    if let Some(t) = ticks.first() {
+        store::day_from_minutes(pool, id, day_start_ms(t.time_ms) / 1000).await?;
+    }
     store::upsert_bars(
         pool,
         Table::Second,

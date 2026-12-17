@@ -90,9 +90,14 @@ impl Derived {
         }
     }
 
+    /// Made of 1m bars (else of 1D bars).
+    pub fn from_minute(self) -> bool {
+        !FROM_DAY.contains(&self)
+    }
+
     /// Source bar length in seconds.
     pub fn source_step(self) -> i64 {
-        if FROM_DAY.contains(&self) { DAY } else { 60 }
+        if self.from_minute() { 60 } else { DAY }
     }
 
     /// Calendar length in months for the month-based intervals.
@@ -185,6 +190,8 @@ struct Bucket {
     boundary: i64,
     done: Option<Bar>,
     cur: Option<Bar>,
+    /// Its close was published.
+    closed: bool,
 }
 
 fn combine(a: Option<Bar>, b: Bar) -> Bar {
@@ -208,6 +215,7 @@ impl Bucket {
             boundary: start,
             done: None,
             cur: None,
+            closed: false,
         }
     }
 
@@ -217,7 +225,30 @@ impl Bucket {
             boundary: s.boundary,
             done: s.agg,
             cur: None,
+            closed: false,
         }
+    }
+
+    /// The bar so far, if an update of it was seen.
+    fn bar(&self) -> Option<Bar> {
+        Some(Bar {
+            time: self.start,
+            ..combine(self.done, self.cur?)
+        })
+    }
+
+    /// The last update of a bucket whose final source bar never came: a quiet market has none.
+    fn close(&mut self, interval: Derived) -> Option<Update> {
+        if self.closed {
+            return None;
+        }
+        let bar = self.bar()?;
+        self.closed = true;
+        Some(Update {
+            interval,
+            bar,
+            closed: true,
+        })
     }
 }
 
@@ -229,6 +260,7 @@ pub struct Aggregator {
     pending: HashSet<(i32, Derived)>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Update {
     pub interval: Derived,
     pub bar: Bar,
@@ -248,9 +280,34 @@ impl Aggregator {
         self.buckets.clear();
     }
 
-    /// Keys waiting for a seed.
-    pub fn take_pending(&mut self) -> Vec<(i32, Derived)> {
-        self.pending.drain().collect()
+    /// Like [`Self::reset`], for what one symbol's minutes or days make.
+    pub fn reset_source(&mut self, symbol: i32, minute: bool) {
+        for (key, _) in self
+            .buckets
+            .extract_if(|(id, iv), _| *id == symbol && iv.from_minute() == minute)
+        {
+            self.pending.insert(key);
+        }
+    }
+
+    /// Keys waiting for a seed whose source, (symbol, is it 1m), is ready to give one.
+    pub fn take_pending(&mut self, ready: impl Fn((i32, bool)) -> bool) -> Vec<(i32, Derived)> {
+        self.pending
+            .extract_if(|(id, iv)| ready((*id, iv.from_minute())))
+            .collect()
+    }
+
+    /// Closes the buckets that ended `grace` seconds ago, as far as their source knows.
+    pub fn close_due(&mut self, now: i64, grace: i64) -> Vec<(i32, Update)> {
+        self.buckets
+            .iter_mut()
+            .filter(|((_, iv), b)| {
+                // Not just the bucket's end: LBank's days run past it.
+                b.cur
+                    .is_some_and(|c| iv.next(b.start).max(c.time + iv.source_step()) + grace <= now)
+            })
+            .filter_map(|(&(id, iv), b)| Some((id, b.close(iv)?)))
+            .collect()
     }
 
     /// Feed one update of a source bar (1m for intraday, 1D for 1W/1M). `closed`: the
@@ -269,32 +326,39 @@ impl Aggregator {
         };
         targets
             .iter()
-            .filter_map(|&iv| self.apply(symbol, iv, src, closed))
+            .flat_map(|&iv| self.apply(symbol, iv, src, closed))
+            .flatten()
             .collect()
     }
 
-    fn apply(&mut self, symbol: i32, iv: Derived, src: Bar, closed: bool) -> Option<Update> {
+    /// Up to two updates: the close of the bucket before, and the one `src` belongs to.
+    fn apply(&mut self, symbol: i32, iv: Derived, src: Bar, closed: bool) -> [Option<Update>; 2] {
         let key = (symbol, iv);
         let start = iv.bucket(src.time);
+        let ended = self
+            .buckets
+            .get_mut(&key)
+            .filter(|b| b.start < start)
+            .and_then(|b| b.close(iv));
         let b = match self.buckets.get_mut(&key) {
             Some(b) if start == b.start => b,
-            Some(b) if start < b.start => return None, // stale update of an older bucket
+            Some(b) if start < b.start => return [None, None], // stale update of an older bucket
             _ => {
                 if src.time != start {
                     // Mid-bucket without knowing its earlier source bars: wait for a seed.
                     self.buckets.remove(&key);
                     self.pending.insert(key);
-                    return None;
+                    return [ended, None];
                 }
                 self.buckets.insert(key, Bucket::fresh(start));
                 self.buckets.get_mut(&key).expect("just inserted")
             }
         };
         if src.time < b.boundary {
-            return None; // already counted by the seed
+            return [ended, None]; // already counted by the seed
         }
         match b.cur {
-            Some(c) if src.time < c.time => return None,
+            Some(c) if src.time < c.time => return [ended, None],
             Some(c) if src.time > c.time => b.done = Some(combine(b.done, c)),
             _ => {}
         }
@@ -305,12 +369,14 @@ impl Aggregator {
         };
         // The last source bar of the bucket closes it. `<=`, not `==`: LBank's days start at
         // 16:00 UTC, so its last day of a week/month ends past the bucket boundary.
-        let closed = closed && iv.next(b.start) <= src.time + iv.source_step();
-        Some(Update {
+        // Closed once, it stays so: what comes later corrects it.
+        b.closed |= closed && iv.next(b.start) <= src.time + iv.source_step();
+        let update = Update {
             interval: iv,
             bar,
-            closed,
-        })
+            closed: b.closed,
+        };
+        [ended, Some(update)]
     }
 }
 
@@ -559,7 +625,7 @@ mod tests {
         // First update we see is 10 minutes into the hour: nothing published for 1h.
         let u = a.on_source(7, true, bar(T0 + 600, 5.0, 6.0, 4.0, 5.5, 2.0), false);
         assert!(!u.iter().any(|u| u.interval == Derived::H1));
-        assert!(a.take_pending().contains(&(7, Derived::H1)));
+        assert!(a.take_pending(|_| true).contains(&(7, Derived::H1)));
         // Seed: the stored minutes 00..09 of the hour.
         a.seed(
             7,
@@ -615,10 +681,57 @@ mod tests {
         let mut a = Aggregator::default();
         a.on_source(1, true, bar(T0, 1.0, 1.0, 1.0, 1.0, 1.0), false);
         a.reset();
-        assert!(a.take_pending().contains(&(1, Derived::H1)));
-        assert!(
-            a.on_source(1, true, bar(T0 + 60, 1.0, 1.0, 1.0, 1.0, 1.0), false)
-                .is_empty()
+        assert!(a.take_pending(|_| true).contains(&(1, Derived::H1)));
+        let u = a.on_source(1, true, bar(T0 + 60, 1.0, 1.0, 1.0, 1.0, 1.0), false);
+        assert_eq!(u, []);
+    }
+
+    #[test]
+    fn a_bucket_without_its_last_minute_closes_once() {
+        let m5 = |u: Vec<Update>| -> Vec<(i64, bool)> {
+            u.iter()
+                .filter(|u| u.interval == Derived::M5)
+                .map(|u| (u.bar.time, u.closed))
+                .collect()
+        };
+        let at = |min: i64| bar(T0 + min * 60, 1.0, 1.0, 1.0, 1.0, 1.0);
+        // The next trade comes two buckets later: the close goes out before it.
+        let mut a = Aggregator::default();
+        assert_eq!(m5(a.on_source(1, true, at(0), true)), [(T0, false)]);
+        assert_eq!(
+            m5(a.on_source(1, true, at(10), false)),
+            [(T0, true), (T0 + 600, false)]
         );
+        // Mid-bucket, the new one waits for its seed, but the old one still closes.
+        assert_eq!(m5(a.on_source(1, true, at(17), false)), [(T0 + 600, true)]);
+
+        // No trade at all: the clock closes it, once.
+        let mut a = Aggregator::default();
+        a.on_source(1, true, at(0), true);
+        let due = |a: &mut Aggregator, now| {
+            m5(a.close_due(now, 15).into_iter().map(|(_, u)| u).collect())
+        };
+        assert_eq!(due(&mut a, T0 + 314), []);
+        assert_eq!(due(&mut a, T0 + 315), [(T0, true)]);
+        assert_eq!(due(&mut a, T0 + 999), []);
+        // A late minute corrects the closed bar; it doesn't open again.
+        assert_eq!(m5(a.on_source(1, true, at(4), false)), [(T0, true)]);
+        assert_eq!(m5(a.on_source(1, true, at(5), false)), [(T0 + 300, false)]);
+    }
+
+    #[test]
+    fn symbols_become_ready_one_by_one() {
+        let mut a = Aggregator::default();
+        for id in [1, 2] {
+            a.on_source(id, true, bar(T0 + 60, 1.0, 1.0, 1.0, 1.0, 1.0), false);
+        }
+        let first = a.take_pending(|(id, minute)| id == 1 && minute);
+        assert!(!first.is_empty() && first.iter().all(|(id, _)| *id == 1));
+        assert!(a.take_pending(|_| true).iter().all(|(id, _)| *id == 2));
+        // Starting one symbol over leaves the other's bars alone.
+        a.on_source(1, true, bar(T0 + DAY, 1.0, 1.0, 1.0, 1.0, 1.0), false);
+        a.on_source(2, true, bar(T0 + DAY, 1.0, 1.0, 1.0, 1.0, 1.0), false);
+        a.reset_source(1, true);
+        assert!(a.take_pending(|_| true).iter().all(|(id, _)| *id == 1));
     }
 }

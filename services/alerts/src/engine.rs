@@ -44,8 +44,14 @@ impl Condition {
     /// `m`: the range traded since then, so a wick through the level between two updates
     /// still counts as a cross.
     pub fn met_range(self, prev: Option<f64>, m: Move, level: f64) -> bool {
-        let up = prev.is_some_and(|p| p < level && m.hi >= level);
-        let down = prev.is_some_and(|p| p > level && m.lo <= level);
+        self.met_moving(prev, m, level, level)
+    }
+
+    /// Like `met_range` for a level that moves: `was` at the previous price, `level` now. A
+    /// sloped line crosses the price too, also when the price itself stands still.
+    pub fn met_moving(self, prev: Option<f64>, m: Move, was: f64, level: f64) -> bool {
+        let up = prev.is_some_and(|p| p < was && m.hi >= level);
+        let down = prev.is_some_and(|p| p > was && m.lo <= level);
         let cur = m.close;
         match self {
             Self::Crossing => up || down,
@@ -66,12 +72,21 @@ pub struct Move {
 }
 
 /// One live bar update (cumulative OHLC of the forming bar).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct BarTick {
     pub time: i64,
     pub high: f64,
     pub low: f64,
     pub close: f64,
+}
+
+/// The last update of a ticker: what a later one is compared with. Kept across restarts, so
+/// nothing that happened in between is missed or counted twice.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Seen {
+    pub bar: BarTick,
+    /// UNIX time it arrived.
+    pub at: f64,
 }
 
 /// A drawn line: two (time, price) points, t1 < t2, and where it continues past them.
@@ -119,6 +134,8 @@ pub struct AlertDef {
     pub level: f64,
     /// Drawing alerts: the level moves along this line.
     pub line: Option<Line>,
+    /// UNIX time it was created, edited or resumed: what happened before is not its business.
+    pub armed: f64,
     /// `once` alerts leave the engine when they fire; others re-fire after the cooldown.
     pub once: bool,
     pub message: String,
@@ -151,7 +168,7 @@ pub const COOLDOWN: Duration = Duration::from_secs(60);
 pub struct Engine {
     by_ticker: HashMap<String, Vec<AlertDef>>,
     last_price: HashMap<String, f64>,
-    last_bar: HashMap<String, BarTick>,
+    last_bar: HashMap<String, Seen>,
     last_fired: HashMap<String, Instant>,
 }
 
@@ -213,11 +230,42 @@ impl Engine {
         self.last_price.entry(ticker.to_owned()).or_insert(price);
     }
 
+    /// What was last seen of every ticker that has alerts.
+    pub fn memory(&self) -> HashMap<String, Seen> {
+        self.by_ticker
+            .keys()
+            .filter_map(|t| Some((t.clone(), *self.last_bar.get(t)?)))
+            .collect()
+    }
+
+    /// Continue from an earlier run's memory (before any live update).
+    pub fn remember(&mut self, memory: HashMap<String, Seen>) {
+        for (ticker, seen) in memory {
+            self.last_price.insert(ticker.clone(), seen.bar.close);
+            self.last_bar.insert(ticker, seen);
+        }
+    }
+
+    /// Whole minutes between the last update and one for `time`, on a ticker with fixed-level
+    /// alerts: quiet ones, or ones the venue connection missed (history will tell).
+    pub fn gap(&self, ticker: &str, time: i64) -> Option<Seen> {
+        let seen = self.last_bar.get(ticker)?;
+        (time - seen.bar.time > 60
+            && self
+                .by_ticker
+                .get(ticker)
+                .is_some_and(|l| l.iter().any(|a| a.line.is_none())))
+        .then_some(*seen)
+    }
+
     /// Feed a live bar update. Only the part of the bar's range that is new since the
     /// previous update counts: a wick made before this service saw the bar does not.
     pub fn on_bar(&mut self, ticker: &str, bar: BarTick, now: Instant, unix: f64) -> Vec<Fire> {
         let prev = self.last_price.get(ticker).copied();
-        let last = self.last_bar.insert(ticker.to_owned(), bar);
+        let seen = Seen { bar, at: unix };
+        let last = self.last_bar.insert(ticker.to_owned(), seen);
+        let since = last.map(|s| s.at);
+        let last = last.map(|s| s.bar);
         let anchor = prev.unwrap_or(bar.close);
         let (lo, hi) = match last {
             // Same bar: a new extreme means price went there since the last update.
@@ -247,20 +295,21 @@ impl Engine {
                 close: bar.close,
             },
             now,
-            unix,
+            (since, unix),
         )
     }
 
-    /// Alerts whose level was crossed while this service wasn't watching: `prev` is the last
-    /// close before the gap, `m` the range traded in it. Fixed levels only (a drawing's
-    /// level moved meanwhile). `known`: alerts that already existed when the gap began.
+    /// Alerts whose level was crossed while this service wasn't watching: `from` is the last
+    /// update before the gap, `m` the range traded in it. Fixed levels only (a drawing's
+    /// level moved meanwhile). `noticed`: when the gap ended; what fired since then has seen
+    /// the price's return and isn't repeated.
     pub fn missed(
         &mut self,
         ticker: &str,
-        prev: f64,
+        from: Seen,
         m: Move,
         now: Instant,
-        known: &std::collections::HashSet<String>,
+        noticed: Option<Instant>,
     ) -> Vec<Fire> {
         let Some(alerts) = self.by_ticker.get_mut(ticker) else {
             return Vec::new();
@@ -268,8 +317,9 @@ impl Engine {
         let mut fires = Vec::new();
         alerts.retain(|a| {
             if a.line.is_some()
-                || !known.contains(&a.id)
-                || !a.condition.met_range(Some(prev), m, a.level)
+                || a.armed > from.at
+                || !a.condition.met_range(Some(from.bar.close), m, a.level)
+                || noticed.is_some_and(|n| self.last_fired.get(&a.id).is_some_and(|f| *f >= n))
             {
                 return true;
             }
@@ -297,7 +347,7 @@ impl Engine {
                 close: price,
             },
             now,
-            unix,
+            (None, unix),
         )
     }
 
@@ -307,7 +357,7 @@ impl Engine {
         prev: Option<f64>,
         m: Move,
         now: Instant,
-        unix: f64,
+        (since, unix): (Option<f64>, f64),
     ) -> Vec<Fire> {
         self.last_price.insert(ticker.to_owned(), m.close);
         let price = m.close;
@@ -317,11 +367,14 @@ impl Engine {
         let mut fired = Vec::new();
         let last_fired = &mut self.last_fired;
         list.retain(|a| {
-            // A drawn line is tested at its price now: over one update it barely moves.
             let Some(level) = a.level_at(unix) else {
                 return true;
             };
-            if !a.condition.met_range(prev, m, level) {
+            // A drawn line moved since the previous price: compare that one with where it was.
+            let was = since
+                .and_then(|t| a.level_at(t.max(a.armed)))
+                .unwrap_or(level);
+            if !a.condition.met_moving(prev, m, was, level) {
                 return true;
             }
             if !a.once
@@ -355,6 +408,7 @@ mod tests {
             condition,
             level,
             line: None,
+            armed: 0.0,
             once,
             message: String::new(),
             webhook_url: None,
@@ -384,22 +438,27 @@ mod tests {
     #[test]
     fn crossings_during_an_outage_fire_once_afterwards() {
         let mut e = Engine::default();
+        let mut new = alert("new", Condition::CrossingUp, 100.0, true);
+        new.armed = 1000.0;
         e.replace_all(vec![
             alert("crossed", Condition::CrossingUp, 100.0, true),
-            alert("new", Condition::CrossingUp, 100.0, true),
+            new,
             alert("far", Condition::CrossingUp, 200.0, true),
         ]);
-        let known = ["crossed".to_owned(), "far".to_owned()].into();
+        let from = Seen {
+            bar: tick(0, 97.0, 97.0, 97.0),
+            at: 10.0,
+        };
         // Went to 105 and came back: only the bars of the gap show it.
         let m = Move {
             lo: 95.0,
             hi: 105.0,
             close: 98.0,
         };
-        let fires = e.missed("X:Y", 97.0, m, Instant::now(), &known);
+        let fires = e.missed("X:Y", from, m, Instant::now(), None);
         assert_eq!(fires.len(), 1);
         assert_eq!(fires[0].alert.id, "crossed");
-        assert_eq!(e.missed("X:Y", 97.0, m, Instant::now(), &known).len(), 0);
+        assert_eq!(e.missed("X:Y", from, m, Instant::now(), None).len(), 0);
         assert_eq!(e.len(), 2);
     }
 
@@ -489,6 +548,73 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[test]
+    fn a_restart_within_a_minute_misses_nothing_and_repeats_nothing() {
+        let alerts = || {
+            vec![
+                alert("wick", Condition::CrossingUp, 100.0, true),
+                alert("old", Condition::CrossingUp, 99.2, true),
+            ]
+        };
+        let mut before = Engine::default();
+        before.replace_all(alerts());
+        // The bar's high of 99.5 was made before the first price seen: not a cross.
+        before.on_bar("X:Y", tick(60, 99.5, 98.0, 99.0), Instant::now(), 70.0);
+        let memory = serde_json::to_string(&before.memory()).unwrap();
+
+        let mut after = Engine::default();
+        after.replace_all(alerts());
+        after.remember(serde_json::from_str(&memory).unwrap());
+        // Meanwhile the price went to 100.4 and back.
+        let fired = after.on_bar("X:Y", tick(60, 100.4, 98.0, 99.1), Instant::now(), 85.0);
+        assert!(fired.iter().any(|f| f.alert.id == "wick"));
+        let quiet = after.on_bar("X:Y", tick(60, 100.4, 98.0, 99.1), Instant::now(), 86.0);
+        assert_eq!(quiet.len(), 0);
+    }
+
+    #[test]
+    fn a_hole_in_the_stream_is_noticed_once_and_not_fired_twice() {
+        let mut e = Engine::default();
+        e.replace_all(vec![alert("a", Condition::Crossing, 100.0, false)]);
+        let t = Instant::now();
+        e.on_bar("X:Y", tick(60, 99.0, 99.0, 99.0), t, 61.0);
+        assert!(e.gap("X:Y", 120).is_none(), "the next minute is no gap");
+        let from = e.gap("X:Y", 600).unwrap();
+        // The first update after it crosses by itself…
+        assert_eq!(
+            e.on_bar("X:Y", tick(600, 101.0, 101.0, 101.0), t, 601.0)
+                .len(),
+            1
+        );
+        // …so the history of the hole, read later, adds nothing.
+        let m = Move {
+            lo: 99.0,
+            hi: 101.5,
+            close: 101.0,
+        };
+        let later = e.missed("X:Y", from, m, t + COOLDOWN * 2, Some(t));
+        assert_eq!(later.len(), 0);
+    }
+
+    #[test]
+    fn a_line_that_overtakes_a_still_price_crosses_it() {
+        let mut e = Engine::default();
+        let mut a = alert("t", Condition::Crossing, 0.0, true);
+        a.line = Some(Line {
+            t1: 0.0,
+            p1: 100.0,
+            t2: 1000.0,
+            p2: 110.0,
+            extend: Extend::Right,
+        });
+        e.replace_all(vec![a]);
+        let t = Instant::now();
+        // The line is at 105, then 106: the price stands at 105.5 throughout.
+        let still = |time| tick(time, 105.5, 105.5, 105.5);
+        assert_eq!(e.on_bar("X:Y", still(480), t, 500.0).len(), 0);
+        assert_eq!(e.on_bar("X:Y", still(540), t, 600.0).len(), 1);
     }
 
     #[test]

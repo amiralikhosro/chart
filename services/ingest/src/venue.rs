@@ -196,7 +196,16 @@ impl Venue {
                 base.to_ascii_lowercase(),
                 quote.to_ascii_lowercase()
             ),
-            Self::Okx | Self::Coinbase | Self::Kraken => format!("{base}-{quote}"),
+            Self::Okx | Self::Coinbase => format!("{base}-{quote}"),
+            // Its REST names pairs by its own codes for two coins.
+            Self::Kraken => {
+                let base = match base {
+                    "BTC" => "XBT",
+                    "DOGE" => "XDG",
+                    other => other,
+                };
+                format!("{base}{quote}")
+            }
             Self::OkxPerp => format!("{base}-{quote}-SWAP"),
             // Their own spelling (`^GSPC`, `EURUSD=X`, `LIGHTCMDUSD`), only in the catalogs.
             Self::Yahoo => providers::LISTED
@@ -652,6 +661,17 @@ impl Venue {
         table: Table,
         start_ms: i64,
     ) -> Result<(Vec<Bar>, Option<i64>)> {
+        let (bars, next) = self.klines_as_sent(rest, native, table, start_ms).await?;
+        Ok((bars.into_iter().map(Bar::consistent).collect(), next))
+    }
+
+    async fn klines_as_sent(
+        self,
+        rest: &Rest,
+        native: &str,
+        table: Table,
+        start_ms: i64,
+    ) -> Result<(Vec<Bar>, Option<i64>)> {
         let step = table.step_ms();
         let minute = matches!(table, Table::Minute);
         match self {
@@ -836,10 +856,10 @@ impl Venue {
         }
     }
 
-    /// Reconnect when a stream sends nothing for this long. `LBank` spot pushes klines only on
-    /// trades and never answers pings, so its long tail can be silent for over a minute.
-    pub fn idle_timeout(self) -> std::time::Duration {
-        std::time::Duration::from_secs(if self == Self::Lbank { 300 } else { 60 })
+    /// Finished bars come without saying so, as their last push, which often misses their last
+    /// trades: closes are inferred, and the bars fetched again later.
+    pub fn infers_closes(self) -> bool {
+        self.spot() == Self::Lbank
     }
 
     /// Client keepalive to send every ~20 s, if the venue wants one.
@@ -857,6 +877,23 @@ impl Venue {
     }
 
     pub fn parse_ws(self, text: &str) -> WsMsg {
+        match self.parse_as_sent(text) {
+            WsMsg::Kline {
+                native,
+                interval,
+                bar,
+                closed,
+            } => WsMsg::Kline {
+                native,
+                interval,
+                bar: bar.consistent(),
+                closed,
+            },
+            other => other,
+        }
+    }
+
+    fn parse_as_sent(self, text: &str) -> WsMsg {
         if self.spot() == Self::Binance {
             if let Ok(k) = binance::parse_ws(text) {
                 return WsMsg::Kline {
@@ -1316,6 +1353,28 @@ mod tests {
     use super::*;
 
     const T: i64 = 1_795_958_760; // 2026-11-29 13:26:00 UTC
+
+    #[test]
+    fn stored_symbols_keep_their_native_names() {
+        let native = |v: Venue, base: &str, quote: &str| {
+            v.stream_native(&format!("{base}{quote}{}", v.suffix()), base, quote)
+        };
+        assert_eq!(native(Venue::Kraken, "BTC", "USD"), "XBTUSD");
+        assert_eq!(native(Venue::Kraken, "DOGE", "USD"), "XDGUSD");
+        assert_eq!(native(Venue::Kraken, "SOL", "USD"), "SOLUSD");
+        assert_eq!(native(Venue::Coinbase, "BTC", "USD"), "BTC-USD");
+        assert_eq!(native(Venue::OkxPerp, "BTC", "USDT"), "BTC-USDT-SWAP");
+        assert_eq!(native(Venue::Lbank, "BTC", "USDT"), "btc_usdt");
+    }
+
+    #[test]
+    fn lbank_bars_open_inside_their_range() {
+        let text = r#"{"type":"kbar","pair":"a_usdt","kbar":{"slot":"1min","t":"2026-12-17T20:00:00.000","o":"9","h":"12","l":"10","c":"11","v":"3"}}"#;
+        let WsMsg::Kline { bar, .. } = Venue::Lbank.parse_ws(text) else {
+            panic!("a kline");
+        };
+        assert_eq!((bar.open, bar.high, bar.low), (10.0, 12.0, 10.0));
+    }
 
     #[test]
     fn lbank_kbar_times_are_utc_plus_8() {

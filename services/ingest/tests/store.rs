@@ -58,4 +58,37 @@ async fn a_finished_bar_replaces_an_inflated_snapshot_and_stays() {
     // A late snapshot does not undo it.
     live(bar(5.0, 9.9)).await;
     assert_eq!(stored(&pool).await, (6.0, 10.0));
+
+    // A spot symbol's day is rebuilt from its minutes once they have all its volume.
+    sqlx::raw_sql("CREATE TABLE market.bars_1d (LIKE market.bars_1m INCLUDING ALL)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let day = async || -> (f64, f64) {
+        ingest::store::day_from_minutes(&pool, 2, 0).await.unwrap();
+        sqlx::query_as("SELECT close, volume FROM market.bars_1d")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    let before = Bar {
+        time: 0,
+        ..bar(3.0, 25.0)
+    };
+    upsert_bars(&pool, Table::Day, 2, &[before], Version::Open)
+        .await
+        .unwrap();
+    for (time, volume, expected) in [
+        (3600, 20.0, (3.0, 25.0)), // minutes still missing
+        (7200, 10.0, (5.0, 30.0)),
+    ] {
+        let minute = Bar {
+            time,
+            ..bar(5.0, volume)
+        };
+        upsert_bars(&pool, Table::Minute, 2, &[minute], Version::Settled)
+            .await
+            .unwrap();
+        assert_eq!(day().await, expected);
+    }
 }

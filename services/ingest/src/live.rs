@@ -1,8 +1,8 @@
 //! Live kline streams. Symbols are split into connection groups; each group subscribes to
 //! the native 1m and 1D klines of its symbols, writes them to the base tables in batches,
 //! derives every other interval (`aggregate.rs`) and publishes all of them to Redis.
-//! Every (re)connect triggers a gap backfill; derived intervals publish again once the
-//! group's history is contiguous (backfill done) and their buckets are seeded from it.
+//! Every (re)connect triggers a gap backfill; a symbol's derived intervals publish again once
+//! its history is contiguous and their buckets are seeded from it.
 //!
 //! Where trades share the kline socket the group also follows the venue's trade stream: trades move
 //! the open 1m/1D bar between kline pushes (Binance spot klines come every ~2 s), and the
@@ -19,16 +19,16 @@ use std::time::Duration;
 
 use anyhow::Result;
 use futures_util::{SinkExt, StreamExt};
-use redis::aio::ConnectionManager;
 use serde::Serialize;
 use sqlx::PgPool;
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 
-use crate::aggregate::{Aggregator, Derived, FROM_DAY};
-use crate::backfill::Backfiller;
+use crate::aggregate::{Aggregator, Derived};
+use crate::backfill::{Backfiller, Progress};
 use crate::binance::{Bar, Rest};
 use crate::listed::{self, LiveEvent};
+use crate::outage::{Outage, Publisher};
 use crate::seconds::Seconds;
 use crate::store::{self, Table, Version};
 use crate::venue::{Trade, Venue, WsMsg};
@@ -55,6 +55,13 @@ pub const PUBLISH_EVERY: Duration = Duration::from_millis(100);
 /// Client keepalive cadence for venues that need one (Bybit, OKX drop idle sockets).
 pub const HEARTBEAT_EVERY: Duration = Duration::from_secs(20);
 
+/// Reconnect a stream that sends nothing for this long: servers answer the pings sent every 20 s
+/// (or push constantly, like Binance), so it is dead.
+pub const IDLE: Duration = Duration::from_secs(60);
+
+/// How often finished bars are fetched again where pushes leave them incomplete (`LBank`).
+const SETTLE_EVERY: Duration = Duration::from_secs(600);
+
 /// How often bars built from quotes pick up what files or charts changed in the DB.
 const QUOTE_REFRESH: Duration = Duration::from_secs(600);
 
@@ -66,10 +73,10 @@ pub struct Group {
     pub name: String,
     pub venue: Venue,
     pub pool: PgPool,
-    pub redis: ConnectionManager,
+    pub redis: Publisher,
     pub rest: Arc<Rest>,
     pub backfiller: Arc<Backfiller>,
-    pub backfill_done: mpsc::UnboundedReceiver<u64>,
+    pub backfill: mpsc::UnboundedReceiver<Progress>,
     /// Instruments by the venue's symbol spelling.
     by_symbol: HashMap<String, Instrument>,
     /// Newest bar per (symbol, `is_minute`) and whether its close was published: venues
@@ -81,9 +88,14 @@ pub struct Group {
     dirty: HashMap<(i32, bool, i64), (Bar, Version)>,
     /// Newest source bar time seen per (symbol, `is_minute`): the seed boundary.
     latest: HashMap<(i32, bool), i64>,
-    /// Backfill trigger of the current connection, and whether a pass has covered it.
+    /// Backfill trigger of the current connection.
     generation: u64,
-    contiguous: bool,
+    /// (symbol, `is_minute`) whose stored history reaches this connection's first bars:
+    /// larger bars can be seeded from it.
+    ready: HashSet<(i32, bool)>,
+    /// Those a finished pass could not fetch, seeded from what is there.
+    unfetched: HashSet<(i32, bool)>,
+    database: Outage,
     /// Symbols whose trade stream is followed.
     trade_natives: Vec<String>,
     /// Tickers by instrument id (publishing trade-driven updates).
@@ -107,10 +119,10 @@ impl Group {
         name: String,
         venue: Venue,
         pool: PgPool,
-        redis: ConnectionManager,
+        redis: Publisher,
         rest: Arc<Rest>,
         backfiller: Arc<Backfiller>,
-        backfill_done: mpsc::UnboundedReceiver<u64>,
+        backfill: mpsc::UnboundedReceiver<Progress>,
     ) -> Self {
         let by_symbol: HashMap<String, Instrument> = backfiller
             .insts
@@ -133,14 +145,16 @@ impl Group {
             redis,
             rest,
             backfiller,
-            backfill_done,
+            backfill,
             by_symbol,
             open_bars: HashMap::new(),
             agg: Aggregator::default(),
             dirty: HashMap::new(),
             latest: HashMap::new(),
             generation: 0,
-            contiguous: false,
+            ready: HashSet::new(),
+            unfetched: HashSet::new(),
+            database: Outage::database(),
             trade_natives,
             tickers,
             traded: HashMap::new(),
@@ -193,7 +207,8 @@ impl Group {
                     self.traded.clear();
                     self.touched.clear();
                     self.seconds.reset();
-                    self.contiguous = false;
+                    self.ready.clear();
+                    self.unfetched.clear();
                     self.generation = self.backfiller.trigger();
                     if let Err(e) = self.consume(ws).await {
                         tracing::warn!(group = %self.name, error = %e, "stream ended");
@@ -227,7 +242,7 @@ impl Group {
         self.generation = self.backfiller.trigger();
         // Both hosts are slow or paced: a backfill pass can take many minutes.
         // Larger live bars start from what is stored, and every refresh corrects them.
-        self.contiguous = true;
+        self.ready = self.sources();
         let mut flush = tokio::time::interval(FLUSH_EVERY);
         let mut publish = tokio::time::interval(PUBLISH_EVERY);
         publish.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -246,18 +261,16 @@ impl Group {
                     }
                 },
                 _ = publish.tick(), if self.needs_publish() => self.publish_touched().await,
-                Some(covers) = self.backfill_done.recv() => {
-                    if covers >= self.generation {
+                Some(progress) = self.backfill.recv() => {
+                    if matches!(progress, Progress::Done { .. }) {
                         self.reload_from_db().await;
                     }
                 }
                 _ = refresh.tick() => self.reload_from_db().await,
                 _ = flush.tick() => {
-                    self.close_quiet().await;
                     self.flush().await;
-                    if self.contiguous {
-                        self.seed_pending().await;
-                    }
+                    self.seed_pending().await;
+                    self.close_quiet().await;
                 }
             }
         }
@@ -380,21 +393,83 @@ impl Group {
         }
     }
 
-    /// Closes minutes nothing followed (see [`CLOSE_AFTER`]).
+    /// Closes what ended without a close from the venue or a next bar, of every interval: in a
+    /// quiet market that can take hours, and script alerts run when a bar closes.
     async fn close_quiet(&mut self) {
         let now = now_secs();
-        let quiet: Vec<(i32, Bar)> = self
+        let grace = self.close_grace();
+        let quotes = matches!(self.venue, Venue::Dukascopy | Venue::Yahoo);
+        let quiet: Vec<((i32, bool), Bar)> = self
             .open_bars
             .iter()
             .filter(|((_, is_minute), (bar, closed))| {
-                *is_minute && !closed && now - bar.time > CLOSE_AFTER
+                // Other venues say when a bar is final.
+                let inferred = if quotes {
+                    *is_minute
+                } else {
+                    self.venue.infers_closes()
+                };
+                let period = if *is_minute { 60 } else { 86_400 };
+                inferred && !closed && now - bar.time > period + grace
             })
-            .map(|(&(id, _), &(bar, _))| (id, bar))
+            .map(|(&key, &(bar, _))| (key, bar))
             .collect();
-        for (id, bar) in quiet {
-            self.open_bars.insert((id, true), (bar, true));
+        let mut pipe = redis::pipe();
+        for ((id, is_minute), bar) in quiet {
+            self.open_bars.insert((id, is_minute), (bar, true));
             if let Some(ticker) = self.tickers.get(&id).cloned() {
-                self.process(id, &ticker, "1m", bar, true).await;
+                let interval = if is_minute { "1m" } else { "1D" };
+                self.stage(&mut pipe, id, &ticker, interval, bar, true);
+            }
+        }
+        for (id, u) in self.agg.close_due(now, grace) {
+            if let Some(ticker) = self.tickers.get(&id) {
+                enqueue_bar(&mut pipe, ticker, u.interval.name(), u.bar, true);
+            }
+        }
+        self.redis.send(&pipe).await;
+    }
+
+    /// Seconds after a bar's end in which its last update can still come.
+    fn close_grace(&self) -> i64 {
+        match self.venue {
+            Venue::Dukascopy | Venue::Yahoo => CLOSE_AFTER,
+            v if v.polls_rest() => 120,
+            _ => 15,
+        }
+    }
+
+    /// Every (symbol, `is_minute`) of the group.
+    fn sources(&self) -> HashSet<(i32, bool)> {
+        self.tickers
+            .keys()
+            .flat_map(|&id| [(id, true), (id, false)])
+            .collect()
+    }
+
+    /// Larger bars start from stored history as soon as their own symbol's is complete.
+    fn on_backfill(&mut self, progress: Progress) {
+        match progress {
+            Progress::Ready {
+                covers,
+                id,
+                is_minute,
+            } => {
+                // The pass rewrote bars its buckets may already include: start those over.
+                if covers >= self.generation && self.ready.insert((id, is_minute)) {
+                    self.agg.reset_source(id, is_minute);
+                }
+            }
+            Progress::Done { covers } => {
+                if covers >= self.generation && self.ready != self.sources() {
+                    // Not fetched (the venue refuses, or the symbol is gone): what is stored
+                    // has to do until a later try succeeds.
+                    for key in self.sources() {
+                        if !self.ready.contains(&key) && self.unfetched.insert(key) {
+                            self.agg.reset_source(key.0, key.1);
+                        }
+                    }
+                }
             }
         }
     }
@@ -409,7 +484,7 @@ impl Group {
         );
         self.agg.reset();
         self.open_bars.clear();
-        self.contiguous = false;
+        self.ready.clear();
         self.generation = self.backfiller.trigger();
         let natives: Vec<String> = self.by_symbol.keys().cloned().collect();
         let mut cycle = 0u32;
@@ -423,17 +498,12 @@ impl Group {
                 }
             }
             cycle = cycle.wrapping_add(1);
-            while let Ok(covers) = self.backfill_done.try_recv() {
-                if covers >= self.generation && !self.contiguous {
-                    self.contiguous = true;
-                    self.agg.reset();
-                    tracing::info!(group = %self.name, "history contiguous; seeding derived intervals");
-                }
+            while let Ok(progress) = self.backfill.try_recv() {
+                self.on_backfill(progress);
             }
             self.flush().await;
-            if self.contiguous {
-                self.seed_pending().await;
-            }
+            self.seed_pending().await;
+            self.close_quiet().await;
             tokio::time::sleep(self.venue.poll_every()).await;
         }
     }
@@ -496,6 +566,7 @@ impl Group {
         publish_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut last_msg = tokio::time::Instant::now();
         let mut last_beat = tokio::time::Instant::now();
+        let mut settled = tokio::time::Instant::now();
         let mut unparsed = 0;
         loop {
             tokio::select! {
@@ -524,19 +595,11 @@ impl Group {
                 _ = publish_tick.tick(), if self.needs_publish() => {
                     self.publish_touched().await;
                 }
-                Some(covers) = self.backfill_done.recv() => {
-                    if covers >= self.generation && !self.contiguous {
-                        self.contiguous = true;
-                        // The pass rewrote bars buckets may already include: start over.
-                        self.agg.reset();
-                        tracing::info!(group = %self.name, "history contiguous; seeding derived intervals");
-                    }
-                }
+                Some(progress) = self.backfill.recv() => self.on_backfill(progress),
                 _ = tick.tick() => {
                     // Binance silently stalls sometimes: reconnect when nothing arrives.
-                    let idle = self.venue.idle_timeout();
-                    if last_msg.elapsed() > idle {
-                        anyhow::bail!("idle for {idle:?}");
+                    if last_msg.elapsed() > IDLE {
+                        anyhow::bail!("idle for {IDLE:?}");
                     }
                     if let Some(beat) = self.venue.heartbeat()
                         && last_beat.elapsed() >= HEARTBEAT_EVERY
@@ -544,10 +607,14 @@ impl Group {
                         last_beat = tokio::time::Instant::now();
                         ws.send(Message::Text(beat.into())).await?;
                     }
-                    self.flush().await;
-                    if self.contiguous {
-                        self.seed_pending().await;
+                    if self.venue.infers_closes() && settled.elapsed() > SETTLE_EVERY {
+                        settled = tokio::time::Instant::now();
+                        // Not a new generation: the larger bars carry on meanwhile.
+                        self.backfiller.trigger();
                     }
+                    self.flush().await;
+                    self.seed_pending().await;
+                    self.close_quiet().await;
                 }
             }
         }
@@ -555,7 +622,7 @@ impl Group {
 
     async fn flush(&mut self) {
         self.seconds.flush(&self.pool, &self.name).await;
-        if self.dirty.is_empty() {
+        if self.dirty.is_empty() || !self.database.over() {
             return;
         }
         let all = self.running_flushed.elapsed() >= FLUSH_RUNNING_EVERY;
@@ -587,7 +654,15 @@ impl Group {
             // Key order, like the backfill's per-symbol time-ordered writes: concurrent
             // upserts then lock rows in the same order instead of deadlocking.
             rows.sort_by_key(|(id, b)| (*id, b.time));
-            if let Err(e) = store::upsert_bars_multi(&self.pool, table, &rows, version).await {
+            // One failure is enough to wait for: the other batches would only block longer.
+            let written = if self.database.over() {
+                let r = store::upsert_bars_multi(&self.pool, table, &rows, version).await;
+                self.database.record(r.is_ok());
+                r
+            } else {
+                Err(anyhow::anyhow!("database not answering"))
+            };
+            if let Err(e) = written {
                 tracing::warn!(group = %self.name, error = %e, rows = rows.len(), "batch upsert failed; retrying next flush");
                 // Keep the rows unless a newer update for the same bar arrived meanwhile.
                 for (id, bar) in rows {
@@ -602,13 +677,18 @@ impl Group {
     /// Seed every bucket that saw an update without one. Base bars are flushed first, so
     /// the seed sees every closed source bar before the boundary.
     async fn seed_pending(&mut self) {
-        let pending = self.agg.take_pending();
+        if !self.database.over() {
+            return;
+        }
+        let pending = self
+            .agg
+            .take_pending(|key| self.ready.contains(&key) || self.unfetched.contains(&key));
         if pending.is_empty() {
             return;
         }
         let (mut minute, mut day) = (Vec::new(), Vec::new());
         for (id, iv) in pending {
-            let is_minute = !FROM_DAY.contains(&iv);
+            let is_minute = iv.from_minute();
             if let Some(&boundary) = self.latest.get(&(id, is_minute)) {
                 if is_minute {
                     minute.push((id, iv, boundary));
@@ -627,7 +707,11 @@ impl Group {
                     }
                 }
                 // The keys become pending again on their next update and retry then.
-                Err(e) => tracing::error!(group = %self.name, error = %e, "seeding failed"),
+                Err(e) => {
+                    self.database.record(false);
+                    tracing::error!(group = %self.name, error = %e, "seeding failed");
+                    break;
+                }
             }
         }
         // The seed covers stored bars *before* the boundary (the newest source bar seen).
@@ -742,7 +826,7 @@ impl Group {
             let interval = if is_minute { "1m" } else { "1D" };
             self.stage(&mut pipe, id, &ticker, interval, bar, false);
         }
-        self.send(pipe).await;
+        self.redis.send(&pipe).await;
         self.seconds.publish(&mut self.redis, &self.tickers).await;
     }
 
@@ -756,17 +840,7 @@ impl Group {
     ) {
         let mut pipe = redis::pipe();
         self.stage(&mut pipe, id, ticker, interval, bar, closed);
-        self.send(pipe).await;
-    }
-
-    async fn send(&mut self, pipe: redis::Pipeline) {
-        if pipe.is_empty() {
-            return;
-        }
-        let published: redis::RedisResult<()> = pipe.query_async(&mut self.redis).await;
-        if let Err(e) = published {
-            tracing::warn!(error = %e, "redis publish failed");
-        }
+        self.redis.send(&pipe).await;
     }
 
     /// Records a source bar for the DB flush, derives the other intervals and queues the

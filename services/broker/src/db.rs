@@ -13,6 +13,10 @@ const OPEN_ORDERS: &str = "SELECT o.id::text, o.account_id::text, o.ticker, o.si
      o.type::text AS type, coalesce(o.limit_price, o.stop_price, 0) AS price \
      FROM paper_order o WHERE o.status = 'open'";
 
+/// When one update reaches both sides of a bracket, which came first is unknown: the stop is
+/// taken, the worse of the two. The rest in the order they were placed.
+const ORDER_BY: &str = "ORDER BY (o.type = 'stop') DESC, o.created_at, o.id";
+
 fn to_order(r: &sqlx::postgres::PgRow) -> Option<Order> {
     Some(Order {
         id: r.get("id"),
@@ -35,7 +39,10 @@ fn to_order(r: &sqlx::postgres::PgRow) -> Option<Order> {
 
 /// Open orders of every account, grouped by account.
 pub async fn load_all(pool: &PgPool) -> Result<Vec<(String, Vec<Order>)>> {
-    let rows = sqlx::query(OPEN_ORDERS).fetch_all(pool).await?;
+    let sql = format!("{OPEN_ORDERS} {ORDER_BY}");
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+        .fetch_all(pool)
+        .await?;
     let mut by: std::collections::HashMap<String, Vec<Order>> = std::collections::HashMap::new();
     for o in rows.iter().filter_map(to_order) {
         by.entry(o.account_id.clone()).or_default().push(o);
@@ -44,7 +51,7 @@ pub async fn load_all(pool: &PgPool) -> Result<Vec<(String, Vec<Order>)>> {
 }
 
 pub async fn load_account(pool: &PgPool, account_id: &str) -> Result<Vec<Order>> {
-    let sql = format!("{OPEN_ORDERS} AND o.account_id = $1::uuid");
+    let sql = format!("{OPEN_ORDERS} AND o.account_id = $1::uuid {ORDER_BY}");
     Ok(sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(account_id)
         .fetch_all(pool)
@@ -106,6 +113,27 @@ struct Locked {
     take_profit: Option<f64>,
     stop_loss: Option<f64>,
     oco_group: Option<String>,
+}
+
+/// Trouble that passes (connection lost, server restarting, deadlock), not a refused statement.
+#[must_use]
+pub fn transient(e: &anyhow::Error) -> bool {
+    match e.downcast_ref::<sqlx::Error>() {
+        Some(sqlx::Error::Database(d)) => d.code().is_some_and(|c| {
+            ["08", "40", "53", "57"]
+                .iter()
+                .any(|class| c.starts_with(class))
+        }),
+        Some(
+            sqlx::Error::Io(_)
+            | sqlx::Error::Tls(_)
+            | sqlx::Error::PoolTimedOut
+            | sqlx::Error::PoolClosed
+            | sqlx::Error::Protocol(_)
+            | sqlx::Error::WorkerCrashed,
+        ) => true,
+        _ => false,
+    }
 }
 
 const fn side_str(s: Side) -> &'static str {
@@ -229,8 +257,13 @@ pub async fn fill(pool: &PgPool, order: &Order, price: f64) -> Result<Option<Out
     let fee = q.abs() * price * fee_rate;
     let applied = ledger::apply(current, q, price);
     let new_balance = balance + applied.realized - fee;
-    let grows = applied.position.qty.abs() > current.qty.abs() + DUST;
-    if grows && others + ledger::notional(applied.position) > new_balance {
+    // The part of this fill that opened or added to a position (the rest closed one).
+    let opened = if applied.position.qty.signum() == q.signum() {
+        q.abs().min(applied.position.qty.abs())
+    } else {
+        0.0
+    };
+    if opened > DUST && others + ledger::notional(applied.position) > new_balance {
         let reason = "Insufficient buying power".to_owned();
         finish(&mut tx, order_id, "rejected", &reason).await?;
         tx.commit().await?;
@@ -316,10 +349,12 @@ pub async fn fill(pool: &PgPool, order: &Order, price: f64) -> Result<Option<Out
         .execute(&mut *tx)
         .await?;
     }
-    // Bracket: take-profit limit and stop-loss stop that close exactly what this filled.
+    // Bracket: take-profit limit and stop-loss stop that close exactly what this opened. An
+    // order that only closed a position has nothing to protect: its exits would wait for, and
+    // then close, a later position.
     let exit = if o.side == Side::Buy { "sell" } else { "buy" };
     for (kind, level) in [("limit", o.take_profit), ("stop", o.stop_loss)] {
-        if let Some(level) = level {
+        if let Some(level) = level.filter(|_| opened > DUST) {
             sqlx::query(
                 "INSERT INTO paper_order
                    (account_id, ticker, side, type, qty, limit_price, stop_price, reduce_only, parent_id, oco_group)
@@ -331,7 +366,7 @@ pub async fn fill(pool: &PgPool, order: &Order, price: f64) -> Result<Option<Out
             .bind(&o.ticker)
             .bind(exit)
             .bind(kind)
-            .bind(q.abs())
+            .bind(opened)
             .bind(level)
             .bind(order_id)
             .execute(&mut *tx)

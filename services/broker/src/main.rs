@@ -159,7 +159,7 @@ async fn watch_changes(ctx: Arc<Ctx>, mut listener: PgListener) {
 async fn execute(ctx: Arc<Ctx>, mut triggers: mpsc::UnboundedReceiver<Trigger>) {
     while let Some(t) = triggers.recv().await {
         let account = t.order.account_id.clone();
-        match db::fill(&ctx.pool, &t.order, t.price).await {
+        match retry(|| db::fill(&ctx.pool, &t.order, t.price)).await {
             Ok(Some(out)) => {
                 tracing::info!(
                     order = %t.order.id, ticker = %t.order.ticker, price = t.price,
@@ -180,6 +180,25 @@ async fn execute(ctx: Arc<Ctx>, mut triggers: mpsc::UnboundedReceiver<Trigger>) 
         // Brackets/OCO changed the account's open orders (and a failed fill must return).
         reload_account(&ctx, &account).await;
     }
+}
+
+/// Waits between tries of a fill the database couldn't take.
+const FILL_RETRIES: [u64; 3] = [1, 4, 10];
+
+/// A triggered order must fill at its trigger: a reloaded one is checked against the last price
+/// only, and a stop hit by a wick would be forgotten. The guarded UPDATE in `fill` keeps a
+/// repeated try from filling twice.
+async fn retry<T, F: Future<Output = Result<T>>>(mut f: impl FnMut() -> F) -> Result<T> {
+    for wait in FILL_RETRIES {
+        match f().await {
+            Err(e) if db::transient(&e) => {
+                tracing::warn!(error = %e, wait, "fill not stored; retrying");
+                tokio::time::sleep(Duration::from_secs(wait)).await;
+            }
+            done => return done,
+        }
+    }
+    f().await
 }
 
 async fn watch_prices(ctx: Arc<Ctx>, client: redis::Client) {
@@ -221,4 +240,37 @@ async fn price_loop(ctx: &Arc<Ctx>, client: &redis::Client) -> redis::RedisResul
         enqueue(ctx, t);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_fill_survives_a_short_database_outage_but_not_a_refusal() {
+        let tries = Cell::new(0);
+        let filled = retry(|| {
+            tries.set(tries.get() + 1);
+            let n = tries.get();
+            async move {
+                if n < 3 {
+                    Err(sqlx::Error::PoolTimedOut.into())
+                } else {
+                    Ok(n)
+                }
+            }
+        })
+        .await;
+        assert_eq!(filled.unwrap(), 3);
+
+        tries.set(0);
+        let refused: Result<()> = retry(|| {
+            tries.set(tries.get() + 1);
+            async { Err(sqlx::Error::RowNotFound.into()) }
+        })
+        .await;
+        assert!(refused.is_err());
+        assert_eq!(tries.get(), 1);
+    }
 }
