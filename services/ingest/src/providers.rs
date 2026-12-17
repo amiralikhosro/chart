@@ -814,7 +814,7 @@ pub fn yahoo_chart(body: &str, minute: bool) -> Result<YahooChart> {
     }
     let regular = &meta["currentTradingPeriod"]["regular"];
     Ok(YahooChart {
-        bars: out,
+        bars: out.into_iter().map(Bar::consistent).collect(),
         session: int(&regular["start"]).zip(int(&regular["end"])),
     })
 }

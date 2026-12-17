@@ -59,6 +59,29 @@ export function clipLine(
   ];
 }
 
+/**
+ * Indices of the points that keep a line's shape within `tolerance` px (Douglas-Peucker): the
+ * first and last always, and every point that would lie further from the line without it.
+ */
+export function simplify(points: readonly Px[], tolerance: number): number[] {
+  if (points.length < 3) return points.map((_, i) => i);
+  const keep = new Set([0, points.length - 1]);
+  const todo: [number, number][] = [[0, points.length - 1]];
+  for (let range = todo.pop(); range; range = todo.pop()) {
+    const [a, b] = range;
+    let far = -1;
+    let most = tolerance;
+    for (let i = a + 1; i < b; i++) {
+      const d = distToSegment(points[i]!, points[a]!, points[b]!);
+      if (d > most) [far, most] = [i, d];
+    }
+    if (far < 0) continue;
+    keep.add(far);
+    todo.push([a, far], [far, b]);
+  }
+  return [...keep].sort((a, b) => a - b);
+}
+
 export function inRect(p: Px, r: Rect, tol = 0): boolean {
   return p.x >= r.left - tol && p.x <= r.right + tol && p.y >= r.top - tol && p.y <= r.bottom + tol;
 }

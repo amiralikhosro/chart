@@ -4,15 +4,14 @@
 
 use std::collections::{HashMap, HashSet};
 
-use redis::aio::ConnectionManager;
 use sqlx::PgPool;
 
 use crate::binance::Bar;
 use crate::live::enqueue_bar;
+use crate::outage::{Outage, Publisher};
 use crate::store::{self, Table, Version};
 use crate::venue::Trade;
 
-#[derive(Default)]
 pub struct Seconds {
     /// Open bar per symbol.
     open: HashMap<i32, Bar>,
@@ -24,6 +23,20 @@ pub struct Seconds {
     touched: HashSet<i32>,
     /// Bars that just closed (published with `closed: true` on the next tick).
     closed: Vec<(i32, Bar)>,
+    database: Outage,
+}
+
+impl Default for Seconds {
+    fn default() -> Self {
+        Self {
+            open: HashMap::new(),
+            last: HashMap::new(),
+            dirty: HashMap::new(),
+            touched: HashSet::new(),
+            closed: Vec::new(),
+            database: Outage::database(),
+        }
+    }
 }
 
 impl Seconds {
@@ -103,7 +116,7 @@ impl Seconds {
 
     /// Publish closed, then open bars, in one Redis pipeline: a round trip per symbol would
     /// stall the caller under load (hundreds of symbols × 10 Hz).
-    pub async fn publish(&mut self, redis: &mut ConnectionManager, tickers: &HashMap<i32, String>) {
+    pub async fn publish(&mut self, redis: &mut Publisher, tickers: &HashMap<i32, String>) {
         self.expire(now_secs());
         let mut pipe = redis::pipe();
         for (id, bar) in self.closed.drain(..) {
@@ -116,24 +129,20 @@ impl Seconds {
                 enqueue_bar(&mut pipe, ticker, "1s", bar, false);
             }
         }
-        if pipe.is_empty() {
-            return;
-        }
-        let published: redis::RedisResult<()> = pipe.query_async(redis).await;
-        if let Err(e) = published {
-            tracing::warn!(error = %e, "1s redis publish failed");
-        }
+        redis.send(&pipe).await;
     }
 
     /// Write pending bars; rows of a failed batch are retried on the next flush.
     pub async fn flush(&mut self, pool: &PgPool, name: &str) {
-        if self.dirty.is_empty() {
+        if self.dirty.is_empty() || !self.database.over() {
             return;
         }
         let mut rows: Vec<(i32, Bar)> =
             self.dirty.drain().map(|((id, _), bar)| (id, bar)).collect();
         rows.sort_by_key(|(id, b)| (*id, b.time));
-        if let Err(e) = store::upsert_bars_multi(pool, Table::Second, &rows, Version::Open).await {
+        let written = store::upsert_bars_multi(pool, Table::Second, &rows, Version::Open).await;
+        self.database.record(written.is_ok());
+        if let Err(e) = written {
             tracing::warn!(group = name, error = %e, rows = rows.len(), "1s batch upsert failed; retrying next flush");
             for (id, bar) in rows {
                 self.dirty.entry((id, bar.time)).or_insert(bar);

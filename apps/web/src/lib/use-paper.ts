@@ -4,6 +4,7 @@ import { openEventStream } from './event-stream';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { PaperEvent, type ModifyOrder, type PaperState, type PlaceOrder } from '@repo/types';
+import { fetchQuotes } from './api';
 import { authClient } from './auth-client';
 import { formatPrice, symbolOf } from './format';
 import { markToMarket } from './paper-math';
@@ -111,7 +112,20 @@ export function useAccountView(state: PaperState | undefined, extraTickers: stri
     () => [...(state?.positions.map((p) => p.ticker) ?? []), ...extraTickers],
     [state, extraTickers],
   );
-  const prices = useLivePrices(tickers);
+  const live = useLivePrices(tickers);
+  // Closed markets send no ticks: their last price comes from the quotes, or the equity would
+  // leave out those positions' profit and loss until the market opens.
+  const key = [...new Set(tickers)].sort();
+  const { data: quotes } = useQuery({
+    queryKey: ['quotes', key],
+    queryFn: ({ signal }) => fetchQuotes(key, signal),
+    enabled: key.length > 0 && state !== undefined,
+    refetchInterval: 60_000,
+  });
+  const prices = useMemo(
+    () => ({ ...Object.fromEntries((quotes ?? []).map((q) => [q.ticker, q.price])), ...live }),
+    [quotes, live],
+  );
   return { view: state ? markToMarket(state, prices) : null, prices };
 }
 

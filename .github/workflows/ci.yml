@@ -50,7 +50,7 @@ jobs:
       - name: Database tests
         env: { PGPASSWORD: app }
         run: |
-          for crate in broker ingest; do
+          for crate in alerts broker ingest; do
             psql -h localhost -U app -d postgres -c "CREATE DATABASE ${crate}_test"
             TEST_DATABASE_URL="postgres://app:app@localhost:5432/${crate}_test" \
               cargo test -p "$crate" -- --ignored

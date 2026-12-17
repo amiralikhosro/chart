@@ -125,6 +125,13 @@ export const Alert = z.object({
   message: z.string(),
   webhookUrl: z.string().nullable(),
   status: AlertStatus,
+  /** Why the server paused it (a script that no longer runs). */
+  error: z.string().nullable().default(null),
+  /** Its newest fire had a webhook: HTTP status, 0 not reached, null still unknown. */
+  lastWebhook: z
+    .object({ status: z.number().int().nullable(), at: z.string() })
+    .nullable()
+    .default(null),
   lastTriggeredAt: z.string().nullable(),
   createdAt: z.string(),
 });

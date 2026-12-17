@@ -8,6 +8,9 @@ pub struct Sma {
     period: usize,
     window: VecDeque<f64>,
     sum: f64,
+    /// Newest values that are all equal, and bars since the sum was last taken afresh.
+    run: usize,
+    age: usize,
 }
 
 impl Sma {
@@ -19,23 +22,40 @@ impl Sma {
             period,
             window: VecDeque::with_capacity(period),
             sum: 0.0,
+            run: 0,
+            age: 0,
         })
     }
 }
 
 impl Indicator for Sma {
     fn next(&mut self, value: f64) -> Option<f64> {
+        self.run = if self.window.back() == Some(&value) {
+            self.run + 1
+        } else {
+            1
+        };
         self.window.push_back(value);
         self.sum += value;
         if self.window.len() > self.period {
             self.sum -= self.window.pop_front().unwrap_or(0.0);
+            self.age += 1;
+            if self.age >= self.period {
+                (self.sum, self.age) = (self.window.iter().sum(), 0);
+            }
         }
-        (self.window.len() == self.period).then(|| self.sum / self.period as f64)
+        (self.window.len() == self.period).then(|| {
+            if self.run >= self.period {
+                value
+            } else {
+                self.sum / self.period as f64
+            }
+        })
     }
 
     fn reset(&mut self) {
         self.window.clear();
-        self.sum = 0.0;
+        (self.sum, self.run, self.age) = (0.0, 0, 0);
     }
 }
 

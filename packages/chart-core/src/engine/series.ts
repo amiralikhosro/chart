@@ -207,18 +207,20 @@ export interface RenderCtx {
 
 /** Rectangles batched per color, filled in bitmap pixels (crisp at any DPR). */
 class RectBatch {
-  private readonly paths = new Map<string, Path2D>();
+  /** null: a transparent color, nothing to draw. */
+  private readonly paths = new Map<string, Path2D | null>();
   add(color: string, x: number, y: number, w: number, h: number): void {
-    if (w <= 0 || h <= 0 || isTransparent(color)) return;
+    if (w <= 0 || h <= 0) return;
     let p = this.paths.get(color);
-    if (!p) {
-      p = new Path2D();
+    if (p === undefined) {
+      p = isTransparent(color) ? null : new Path2D();
       this.paths.set(color, p);
     }
-    p.rect(x, y, w, h);
+    p?.rect(x, y, w, h);
   }
   fill(ctx: CanvasRenderingContext2D): void {
     for (const [color, p] of this.paths) {
+      if (!p) continue;
       ctx.fillStyle = color;
       ctx.fill(p);
     }

@@ -5,7 +5,7 @@ import { applyBoxHandle, boxCursor, boxHandlePx, boxHandles, type BoxHandle } fr
 import { suspendInteraction } from '../interaction';
 import type { AxisLabel, ChartApi, PaneApi, Primitive } from '../engine/types';
 import type { Bar } from '@repo/types';
-import type { Px, Rect } from './geometry';
+import { simplify, type Px, type Rect } from './geometry';
 import {
   DEFAULT_STYLE,
   type Drawing,
@@ -31,6 +31,8 @@ const BODY_HIT = 5;
 const MAGNET_PX = 16;
 /** Open drawings: a press this close (px) to the last vertex is not a new vertex. */
 const OPEN_DUP_PX = 6;
+/** Brush samples closer than this (px) to the line without them are not stored. */
+const BRUSH_TOLERANCE = 0.5;
 
 export interface LayerColors {
   up: string;
@@ -401,7 +403,8 @@ export class DrawingLayer implements Primitive {
       const va = Math.min(100, Math.max(10, d.options?.valueArea ?? 70)) / 100;
       const lastTime = this.bars.at(-1)?.time ?? Infinity;
       // Ranges over the live bar change with every tick; older ones only when history does.
-      const rev = to >= lastTime ? `live${this.barsRev}` : `n${this.bars.length}`;
+      const rev =
+        to >= lastTime ? `live${this.barsRev}` : `n${this.bars[0]?.time}:${this.bars.length}`;
       const key = `${from}|${to}|${rows}|${va}|${rev}`;
       const hit = this.profileCache.get(d.id);
       if (hit?.key === key) return hit.data;
@@ -908,6 +911,19 @@ export class DrawingLayer implements Primitive {
     this.refresh();
   };
 
+  /** A stroke as it is stored: without samples that don't change its shape, and rounded. */
+  private compact(points: DrawingPoint[]): DrawingPoint[] {
+    const px = points.map((q) => this.toPx(q));
+    const keep = px.every((p) => p !== null)
+      ? simplify(px as Px[], BRUSH_TOLERANCE).map((i) => points[i]!)
+      : points;
+    return keep.map((q) => ({
+      ...q,
+      time: Math.round(q.time * 100) / 100,
+      price: Number(q.price.toPrecision(10)),
+    }));
+  }
+
   private onPointerUp = (e: PointerEvent): void => {
     const box = this.box;
     if (box && e.pointerId === box.pointerId) {
@@ -947,7 +963,8 @@ export class DrawingLayer implements Primitive {
     const stroke = this.creating?.stroke;
     if (stroke && e.pointerId === stroke.pointerId) {
       this.chart.element.releasePointerCapture?.(e.pointerId);
-      if (this.creating!.points.length >= 2) this.finishCreation(this.creating!.points);
+      if (this.creating!.points.length >= 2)
+        this.finishCreation(this.compact(this.creating!.points));
       else this.endGesture();
       this.refresh();
       return;

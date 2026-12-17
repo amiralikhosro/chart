@@ -8,13 +8,13 @@ use std::time::Duration;
 
 use anyhow::Result;
 use futures_util::{SinkExt, StreamExt};
-use redis::aio::ConnectionManager;
 use serde_json::Value;
 use sqlx::PgPool;
 use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::Message;
 
-use crate::live::{FLUSH_EVERY, HEARTBEAT_EVERY, PUBLISH_EVERY};
+use crate::live::{FLUSH_EVERY, HEARTBEAT_EVERY, IDLE, PUBLISH_EVERY};
+use crate::outage::Publisher;
 use crate::seconds::Seconds;
 use crate::venue::{Trade, Venue, WsMsg, int, num, utc_ms, utc8_ms};
 use crate::{Instrument, proxy};
@@ -194,7 +194,7 @@ pub struct TradeFeed {
     name: String,
     venue: Venue,
     pool: PgPool,
-    redis: ConnectionManager,
+    redis: Publisher,
     /// Instrument id and contract size by the stream's symbol spelling.
     by_name: HashMap<String, (i32, f64)>,
     tickers: HashMap<i32, String>,
@@ -206,7 +206,7 @@ impl TradeFeed {
         name: String,
         venue: Venue,
         pool: PgPool,
-        redis: ConnectionManager,
+        redis: Publisher,
         instruments: &[Instrument],
     ) -> Self {
         Self {
@@ -284,9 +284,8 @@ impl TradeFeed {
                     self.seconds.publish(&mut self.redis, &self.tickers).await;
                 }
                 _ = flush.tick() => {
-                    let idle = self.venue.idle_timeout();
-                    if last_msg.elapsed() > idle {
-                        anyhow::bail!("idle for {idle:?}");
+                    if last_msg.elapsed() > IDLE {
+                        anyhow::bail!("idle for {IDLE:?}");
                     }
                     if let Some(beat) = self.venue.heartbeat()
                         && last_beat.elapsed() >= HEARTBEAT_EVERY

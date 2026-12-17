@@ -39,6 +39,8 @@ How the code works today (2026-12-17). Plans are in [PLAN.md](PLAN.md), the work
 3. The gateway subscribes to exactly the channels its clients watch.
 4. The browser replaces the bar with the same time. It never adds up bars itself.
 
+Waiting for Redis or Postgres never holds up the sockets for long: during an outage messages are dropped, and bars wait in memory. A larger interval resumes after a reconnect as soon as its own symbol's history is complete, and every bar is closed by the venue, by the next bar, or by the clock.
+
 Redis delivery can lose messages. Three things repair that: the gateway sends `resync` after it lost Redis, the browser checks for missing bars, and it loads history again after a reconnect.
 
 ### History
@@ -56,7 +58,7 @@ Rows that would not change are skipped. Ingest does not wait for fsync (`synchro
 
 ### Alerts
 
-Price and drawing alerts run on each live 1-minute update. Script alerts run when a bar closes, over stored history plus that bar. A fire is one guarded `UPDATE`, so it happens once. After an outage of up to 24 hours, price crossings are looked up in the stored bars.
+Price and drawing alerts run on each live 1-minute update. Script alerts run when a bar closes, over stored history plus that bar. A fire is one guarded `UPDATE`, so it happens once. After an outage of up to 24 hours, or when the stream skipped minutes, price crossings are looked up in the stored bars. The last update of each watched symbol is kept in Redis (`alerts:memory`). A script that cannot run is paused with the reason.
 
 ### Paper orders
 
@@ -79,7 +81,7 @@ The API writes the order and notifies the broker through Postgres (`paper_change
 
 ### Redis
 
-Mostly a message bus: `bars:*`, `alerts:user:*`, `paper:user:*`. The one stored key is `alerts:seen`, the time up to which alerts were evaluated. Losing Redis's data loses no user data.
+Mostly a message bus: `bars:*`, `alerts:user:*`, `paper:user:*`. The one stored key is `alerts:memory`, the last update seen of each watched symbol. Losing Redis's data loses no user data.
 
 ## Data sources and their delay
 

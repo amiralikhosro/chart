@@ -1,10 +1,13 @@
 import type { Layout } from '@repo/types';
 import { LayoutHttpError, layoutsApi } from './layouts-api';
+import { stable } from './stable-json';
 import { DEFAULT_LAYOUT_STATE, layoutStateOf, useWorkspace } from './store';
 import { useToasts } from './toasts';
 
 const AUTOSAVE_MS = 1000;
 const MAX_BACKOFF_MS = 30_000;
+
+const today = () => new Date().toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 
 /**
  * Owns every write to the signed-in user's account layouts.
@@ -16,6 +19,8 @@ const MAX_BACKOFF_MS = 30_000;
  *   into the store or onto a different layout.
  * - `synced` is the serialized state the server holds for the open layout; a save is
  *   sent only when the local state differs (no echo saves after open/adopt).
+ * - `unsavedEdits` (stored on the device) is true from the first change the server doesn't
+ *   hold until a save covers it, so a reload never drops them for the older server copy.
  */
 class LayoutSync {
   private generation = 0;
@@ -29,6 +34,8 @@ class LayoutSync {
   private guest = false;
   /** Signed in, but the account's layouts can't be reached yet (retrying). */
   private offline = false;
+  /** The user was told the server refuses this layout (until a save succeeds again). */
+  private refused = false;
   /** A symbol opened by link (`/?symbol=`) that must survive the account layout loading. */
   private linked: string | null = null;
 
@@ -49,11 +56,16 @@ class LayoutSync {
     this.guest = false;
     if (!userId) {
       this.linked = null;
-      store.setLayout(null);
-      store.setSaveStatus('idle');
       // Signing out leaves a clean local workspace, so the next account on this device
       // never imports the previous account's layout (it is saved on the server).
+      // A session that ended while the page was closed: edits it couldn't save become guest
+      // edits, kept as a layout of their own on the next sign-in.
+      if (!previous && store.layout && store.unsavedEdits)
+        useWorkspace.setState({ guestEdits: true });
+      useWorkspace.setState({ unsavedEdits: false });
       if (previous) useWorkspace.setState({ guestEdits: false });
+      store.setLayout(null);
+      store.setSaveStatus('idle');
       if (previous) store.applyLayout(DEFAULT_LAYOUT_STATE);
       this.guest = true;
       return;
@@ -88,7 +100,7 @@ class LayoutSync {
       if (!res.created && useWorkspace.getState().guestEdits) {
         // The account already has layouts: keep what was built before signing in as a
         // layout of its own and open it, rather than dropping it.
-        const name = `Before sign-in ${new Date().toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`;
+        const name = `Before sign-in ${today()}`;
         let kept;
         try {
           kept = await layoutsApi.create(name, local);
@@ -123,12 +135,51 @@ class LayoutSync {
     }
     const remembered = layouts.find((l) => l.id === useWorkspace.getState().layout?.id);
     const pick = remembered ?? layouts[0]!;
-    this.adopt(gen, await layoutsApi.get(pick.id));
+    const server = await layoutsApi.get(pick.id);
+    const { unsavedEdits, layout: pointer } = useWorkspace.getState();
+    if (!remembered || !unsavedEdits || !pointer) this.adopt(gen, server);
+    else await this.recover(gen, server, pointer.version);
     if (this.linked && gen === this.generation) {
       // A user change on top of the layout: autosave keeps it.
       useWorkspace.getState().setTicker(this.linked);
     }
     this.linked = null;
+  }
+
+  /** This device holds edits its last saves couldn't deliver: keep them, not the server's copy. */
+  private async recover(gen: number, server: Layout, base: number): Promise<void> {
+    if (gen !== this.generation) return;
+    const local = layoutStateOf(useWorkspace.getState());
+    if (server.version === base) {
+      // Nobody saved since: carry on where this device stopped.
+      this.setPointer(server);
+      this.synced = stable(server.state);
+      this.schedule(0);
+      return;
+    }
+    if (stable(server.state) === stable(local)) return this.adopt(gen, server);
+    let kept;
+    try {
+      kept = await layoutsApi.create(`Unsaved changes ${today()}`, local);
+    } catch (e) {
+      // At the layout limit: the chart stays on screen unsaved. Trouble reaching the server
+      // is retried by `load`, with the edits still marked.
+      if (!(e instanceof LayoutHttpError) || e.status >= 500) throw e;
+      useWorkspace.setState({ unsavedEdits: false, guestEdits: true });
+      useWorkspace.getState().setLayout(null);
+      useToasts.getState().push({
+        tone: 'error',
+        title: "Your latest changes aren't saved to your account",
+        body: 'Delete a layout you no longer need, then use "Save as" to keep this chart.',
+      });
+      return;
+    }
+    this.adopt(gen, kept, false);
+    useToasts.getState().push({
+      tone: 'info',
+      title: 'Your unsaved changes were kept',
+      body: `"${server.name}" was changed elsewhere meanwhile, so yours are now the layout "${kept.name}".`,
+    });
   }
 
   open(id: string): Promise<void> {
@@ -181,6 +232,17 @@ class LayoutSync {
     return this.synced;
   }
 
+  /** Saves pending changes now (before signing out: afterwards they can't be). */
+  flush(): Promise<unknown> {
+    if (this.timer && this.synced !== null) {
+      clearTimeout(this.timer);
+      this.timer = null;
+      const gen = this.generation;
+      return this.run(gen, () => this.save(gen));
+    }
+    return this.queue;
+  }
+
   /** Start listening to workspace changes (idempotent). */
   start(): void {
     if (this.unsubscribe) return;
@@ -199,19 +261,16 @@ class LayoutSync {
         s.magnet !== prev.magnet ||
         s.magnetMode !== prev.magnetMode;
       // Edits the account doesn't have yet are kept as a layout of their own on loading it.
-      if (changed && (this.guest || this.offline) && !s.guestEdits)
+      if (changed && s.layout && !s.unsavedEdits && (this.offline || this.synced !== null))
+        useWorkspace.setState({ unsavedEdits: true });
+      else if (changed && (this.guest || this.offline) && !s.layout && !s.guestEdits)
         useWorkspace.setState({ guestEdits: true });
       if (!s.layout || this.synced === null) return;
       if (changed) this.schedule(AUTOSAVE_MS);
     });
     // The tab may be closing: don't sit out the autosave delay.
     globalThis.document?.addEventListener('visibilitychange', () => {
-      if (document.hidden && this.timer && this.synced !== null) {
-        clearTimeout(this.timer);
-        this.timer = null;
-        const gen = this.generation;
-        void this.run(gen, () => this.save(gen));
-      }
+      if (document.hidden && this.timer) void this.flush();
     });
   }
 
@@ -252,7 +311,10 @@ class LayoutSync {
     if (!layout || this.synced === null) return;
     const state = layoutStateOf(s);
     const json = stable(state);
-    if (json === this.synced) return;
+    if (json === this.synced) {
+      if (s.unsavedEdits) useWorkspace.setState({ unsavedEdits: false });
+      return;
+    }
     s.setSaveStatus('saving');
     let res;
     try {
@@ -269,10 +331,22 @@ class LayoutSync {
         this.schedule(this.backoff);
       }
       // Other 4xx (invalid, too large, signed out): stop until the next change.
+      if ((status === 400 || status === 413) && !this.refused) {
+        this.refused = true;
+        useToasts.getState().push({
+          tone: 'error',
+          title: "This layout can't be saved to your account",
+          body:
+            status === 413
+              ? 'It holds too many drawings. Delete some (brush strokes take the most room).'
+              : 'Undo the last change, or delete the drawing you just added.',
+        });
+      }
       return;
     }
     if (gen !== this.generation) return;
     this.backoff = AUTOSAVE_MS;
+    this.refused = false;
     if ('ok' in res) {
       this.synced = json;
       this.setPointer(res.ok);
@@ -287,6 +361,7 @@ class LayoutSync {
     }
     // Changes made while the request was in flight.
     if (stable(layoutStateOf(useWorkspace.getState())) !== this.synced) this.schedule(AUTOSAVE_MS);
+    else useWorkspace.setState({ unsavedEdits: false });
   }
 
   private onlyVersionMoved(server: Layout): boolean {
@@ -299,6 +374,7 @@ class LayoutSync {
     if (apply) s.applyLayout(layout.state);
     this.setPointer(layout);
     this.synced = stable(layoutStateOf(useWorkspace.getState()));
+    useWorkspace.setState({ unsavedEdits: false });
     s.setSaveStatus('saved');
   }
 
@@ -327,20 +403,6 @@ class LayoutSync {
   }
 }
 
-/**
- * Key-order-independent JSON: Postgres jsonb returns object keys re-sorted, so plain
- * JSON.stringify would report a "conflict" for identical states.
- */
-export function stable(value: unknown): string {
-  return JSON.stringify(value, (_k, v: unknown) =>
-    v && typeof v === 'object' && !Array.isArray(v)
-      ? Object.fromEntries(
-          Object.entries(v as Record<string, unknown>).sort(([a], [b]) =>
-            a < b ? -1 : a > b ? 1 : 0,
-          ),
-        )
-      : v,
-  );
-}
+export { stable };
 
 export const layoutSync = new LayoutSync();

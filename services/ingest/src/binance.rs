@@ -30,6 +30,24 @@ pub struct Bar {
     pub volume: f64,
 }
 
+impl Bar {
+    /// Some venues send bars that contradict themselves. `LBank` spot opens a bar at the last
+    /// close, though nothing traded there: the open moves into the traded range, never the
+    /// other way round, since a wick that did not happen would fire alerts and stops. Yahoo's
+    /// daily forex closes can lie outside the range: a close is a price, so the range grows.
+    #[must_use]
+    pub fn consistent(self) -> Self {
+        let high = self.high.max(self.close).max(self.low);
+        let low = self.low.min(self.close);
+        Self {
+            high,
+            low,
+            open: self.open.max(low).min(high),
+            ..self
+        }
+    }
+}
+
 fn num(s: &str) -> Result<f64> {
     s.parse().with_context(|| format!("invalid number {s:?}"))
 }
@@ -518,6 +536,29 @@ fn lzma_or_missing(bytes: &[u8]) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn contradicting_bars_are_made_consistent_without_inventing_wicks() {
+        let bar = |open, high, low, close| Bar {
+            time: 0,
+            open,
+            high,
+            low,
+            close,
+            volume: 1.0,
+        };
+        // Opened at the last close (9), though all trades were between 10 and 12.
+        assert_eq!(
+            bar(9.0, 12.0, 10.0, 11.0).consistent(),
+            bar(10.0, 12.0, 10.0, 11.0)
+        );
+        assert_eq!(
+            bar(10.0, 12.0, 10.0, 13.0).consistent(),
+            bar(10.0, 13.0, 10.0, 13.0)
+        );
+        let fine = bar(10.0, 12.0, 9.0, 11.0);
+        assert_eq!(fine.consistent(), fine);
+    }
 
     #[test]
     fn parses_rest_rows() {

@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
+import { safeStorage } from './safe-storage';
 import {
   DEFAULT_STYLE,
   TOOL_IDS,
@@ -10,6 +11,7 @@ import {
   type ToolId,
 } from '@repo/chart-core';
 import type { SeriesStyle } from '@repo/chart-core';
+import { drawingHistory } from './drawing-history';
 import type { ContextMenuState } from '@/components/chart-context-menu';
 import {
   MAX_PRESETS_PER_TOOL,
@@ -240,6 +242,8 @@ export interface WorkspaceState {
    * account (as its first layout, or as a new one) instead of being replaced.
    */
   guestEdits: boolean;
+  /** Signed in: this device has changes to the open layout that the server doesn't hold. */
+  unsavedEdits: boolean;
   saveStatus: 'idle' | 'saving' | 'saved' | 'error' | 'conflict';
   /** Open "create alert" dialog (not persisted). */
   alertDraft: {
@@ -438,12 +442,15 @@ export const useWorkspace = create<WorkspaceState>()(
       layoutRevision: 0,
       layout: null,
       guestEdits: false,
+      unsavedEdits: false,
       saveStatus: 'idle',
       alertDraft: null,
       setAlertDraft: (alertDraft) => set({ alertDraft }),
       setLayout: (layout) => set({ layout }),
       setSaveStatus: (saveStatus) => set({ saveStatus }),
-      applyLayout: (l) =>
+      applyLayout: (l) => {
+        // Another layout's drawings: its undo steps must not write into this one.
+        drawingHistory.clear();
         set((s) => ({
           ...withCharts(l.charts as ChartState[], l.activeChart),
           grid: l.grid,
@@ -467,7 +474,8 @@ export const useWorkspace = create<WorkspaceState>()(
           selectedDrawings: [],
           activeTool: null,
           layoutRevision: s.layoutRevision + 1,
-        })),
+        }));
+      },
       setActiveChart: (id) =>
         set((s) =>
           s.activeChart === id
@@ -720,7 +728,7 @@ export const useWorkspace = create<WorkspaceState>()(
       name: 'workspace:v1',
       version: 7,
       migrate: migrateWorkspace,
-      storage: createJSONStorage(() => localStorage),
+      storage: createJSONStorage(safeStorage),
       // Rehydrated in an effect after mount so SSR markup matches the first client render.
       skipHydration: true,
       onRehydrateStorage: () => () => {
@@ -761,6 +769,7 @@ export const useWorkspace = create<WorkspaceState>()(
         magnetMode: s.magnetMode,
         layout: s.layout,
         guestEdits: s.guestEdits,
+        unsavedEdits: s.unsavedEdits,
       }),
     },
   ),

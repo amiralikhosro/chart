@@ -120,10 +120,60 @@ async fn fills_book_money_once_and_leave_no_stale_brackets() {
     assert_eq!(position(&pool).await, None);
     assert!((balance(&pool).await - 100_049.39).abs() < 1e-6);
 
+    // Closing with an order that carries a bracket leaves nothing behind that could close part
+    // of a later position.
+    let open = place(&pool, "", "'buy', 'market', 1").await;
+    db::fill(&pool, &open, 100.0).await.unwrap().unwrap();
+    let close = place(
+        &pool,
+        ", take_profit, stop_loss",
+        "'sell', 'market', 1, 80, 120",
+    )
+    .await;
+    db::fill(&pool, &close, 100.0).await.unwrap().unwrap();
+    assert_eq!(position(&pool).await, None);
+    assert_eq!(open_orders(&pool).await, 0);
+
+    // A flip's bracket covers the new position only, and its stop comes first.
+    let open = place(&pool, "", "'buy', 'market', 1").await;
+    db::fill(&pool, &open, 100.0).await.unwrap().unwrap();
+    let flip = place(
+        &pool,
+        ", take_profit, stop_loss",
+        "'sell', 'market', 3, 80, 120",
+    )
+    .await;
+    db::fill(&pool, &flip, 100.0).await.unwrap().unwrap();
+    assert_eq!(position(&pool).await, Some(-2.0));
+    let qty: Vec<f64> = sqlx::query_scalar("SELECT qty FROM paper_order WHERE status = 'open'")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(qty, [2.0, 2.0]);
+    let (_, exits) = db::load_all(&pool).await.unwrap().remove(0);
+    assert!(
+        (exits[0].price - 120.0).abs() < 1e-9,
+        "the stop is checked first"
+    );
+
+    // Flipping into more than the balance allows is refused, even when the size shrinks.
+    sqlx::query("UPDATE paper_account SET balance = 150")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let flip = place(&pool, "", "'buy', 'market', 3.9").await;
+    let out = db::fill(&pool, &flip, 100.0).await.unwrap().unwrap();
+    assert_eq!(out.event.kind, "rejected");
+    assert_eq!(position(&pool).await, Some(-2.0));
+    let close = place(&pool, "", "'buy', 'market', 2").await;
+    db::fill(&pool, &close, 100.0).await.unwrap().unwrap();
+    assert_eq!(position(&pool).await, None);
+    let before = balance(&pool).await;
+
     // More than the account can hold is rejected and changes nothing.
     let huge = place(&pool, "", "'buy', 'market', 2000").await;
     let out = db::fill(&pool, &huge, 100.0).await.unwrap().unwrap();
     assert_eq!(out.event.kind, "rejected");
     assert_eq!(position(&pool).await, None);
-    assert!((balance(&pool).await - 100_049.39).abs() < 1e-6);
+    assert!((balance(&pool).await - before).abs() < 1e-6);
 }

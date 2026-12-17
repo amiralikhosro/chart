@@ -1,5 +1,6 @@
 import { TimeMap, type ScriptDrawings, type StudyLine, type StudySpec } from '@repo/chart-core';
 import type { Engine } from './engine';
+import { autoPrecision } from './format';
 import type { Columns, Palette } from './indicators';
 
 export interface ScriptInput {
@@ -205,6 +206,31 @@ export function mapDrawings(
   return out;
 }
 
+/** Decimals for a script's own pane: enough for its newest values (an ATR of 0.00001 isn't 0). */
+export function valuePrecision(lines: readonly Pick<StudyLine, 'values'>[]): number {
+  let size = 0;
+  for (const { values } of lines)
+    for (let i = values.length - 1, seen = 0; i >= 0 && seen < 100; i--)
+      if (Number.isFinite(values[i])) {
+        size = Math.max(size, Math.abs(values[i]!));
+        seen++;
+      }
+  return autoPrecision(size);
+}
+
+/**
+ * A live bar only sends a study's newest values to the chart. `last_bar_index` moves with every
+ * bar and may change any earlier value, so such scripts are drawn anew when one is added.
+ */
+export function scriptRevision(
+  source: string,
+  params: Record<string, number>,
+  bars: number,
+): string {
+  const n = source.includes('last_bar_index') ? `|${bars}` : '';
+  return `${JSON.stringify(params)}|${source}${n}`;
+}
+
 export type ScriptResult =
   | {
       ok: true;
@@ -242,7 +268,7 @@ export function runScript(
       const base = p.color !== null ? rgba(p.color) : palette.study[i % palette.study.length]!;
       const line: StudyLine = {
         id: `p${i}`,
-        kind: p.style === 'histogram' ? 'histogram' : 'line',
+        kind: p.style,
         color: base,
         values,
         lineWidth: Math.min(4, Math.max(1, Math.round(p.width))) as StudyLine['lineWidth'],
@@ -268,7 +294,7 @@ export function runScript(
       backtest,
       spec: {
         pane: meta.overlay ? 'overlay' : 'separate',
-        precision: meta.overlay ? precision : 2,
+        precision: meta.overlay ? precision : valuePrecision(lines),
         lines,
         ...(drawings ? { drawings } : {}),
         levels: hlines.map((h) => ({

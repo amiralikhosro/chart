@@ -441,6 +441,30 @@ pub async fn minutes_as_bar(
     }))
 }
 
+/// Rebuilds a stored day from its minutes, unless it has seen more volume than they have: then
+/// some of them are still missing.
+pub async fn day_from_minutes(pool: &PgPool, symbol_id: i32, day: i64) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO market.bars_1d AS d (symbol_id, ts, open, high, low, close, volume)
+         SELECT $1, to_timestamp($2::float8),
+                first(open, ts), max(high), min(low), last(close, ts), sum(volume)
+         FROM market.bars_1m
+         WHERE symbol_id = $1 AND ts >= to_timestamp($2::float8)
+           AND ts < to_timestamp($2::float8) + interval '1 day'
+         HAVING count(*) > 0
+         ON CONFLICT (symbol_id, ts) DO UPDATE
+           SET open = EXCLUDED.open, high = EXCLUDED.high, low = EXCLUDED.low,
+               close = EXCLUDED.close, volume = EXCLUDED.volume
+           -- The same ticks add up differently in another order.
+           WHERE EXCLUDED.volume >= d.volume * (1 - 1e-9)",
+    )
+    .bind(symbol_id)
+    .bind(day)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 /// The stored bar that starts at `time`.
 pub async fn bar_at(pool: &PgPool, table: Table, symbol_id: i32, time: i64) -> Result<Option<Bar>> {
     let sql = format!(

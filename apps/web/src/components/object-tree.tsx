@@ -38,12 +38,9 @@ export function ObjectTree() {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [newGroup, setNewGroup] = useState<string | null>(null);
 
-  const patch = (ids: string[], p: DrawingPatch) => {
-    for (const id of ids) chart?.updateDrawing(id, p);
-  };
-  const remove = (ids: string[]) => {
-    for (const id of ids) chart?.deleteDrawing(id);
-  };
+  // One undo step each, however many drawings they cover.
+  const patch = (ids: string[], p: DrawingPatch) => patchDrawings(ids, () => p);
+  const remove = (ids: string[]) => removeDrawings(ids);
   const allHidden = list.length > 0 && list.every((d) => d.hidden);
   const allLocked = list.length > 0 && list.every((d) => d.locked);
   const groups = [...new Set(list.map((d) => d.group).filter((g): g is string => !!g))].sort(

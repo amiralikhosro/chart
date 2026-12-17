@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
+import { safeStorage } from './safe-storage';
 
 /** Every screener column, in display order. `name` is always shown. */
 export const SCREENER_COLUMNS = [
@@ -87,7 +88,7 @@ export const useScreenerPrefs = create<ScreenerPrefs>()(
     }),
     {
       name: 'screener:v1',
-      storage: createJSONStorage(() => localStorage),
+      storage: createJSONStorage(safeStorage),
       partialize: (s) => ({ columns: s.columns, screens: s.screens }),
       merge: (persisted, current) => {
         const p = (persisted ?? {}) as Partial<ScreenerPrefs>;

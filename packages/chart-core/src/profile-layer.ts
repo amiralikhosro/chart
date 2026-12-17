@@ -51,6 +51,11 @@ export class ProfileLayer implements Primitive {
     this.chart?.requestRedraw();
   }
 
+  setColors(colors: ProfileColors): void {
+    this.colors = colors;
+    this.chart?.requestRedraw();
+  }
+
   drawBackground(ctx: CanvasRenderingContext2D, width: number): void {
     const pane = this.pane;
     if (!pane) return;

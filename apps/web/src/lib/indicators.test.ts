@@ -12,6 +12,7 @@ import {
   split,
   supports,
   toColumns,
+  wholeSessions,
   type Palette,
 } from './indicators';
 
@@ -123,5 +124,24 @@ describe('indicator registry (real WASM engine)', () => {
     const ha = heikinAshi(wasm, bars);
     expect(ha.map((b) => b.time)).toEqual(bars.map((b) => b.time));
     expect(ha[0]!.open).toBeCloseTo((bars[0]!.open + bars[0]!.close) / 2, 12);
+  });
+});
+
+describe('session averages on a partly loaded day', () => {
+  const day = 86_400;
+  const time = Float64Array.from({ length: 3 * 24 }, (_, i) => 20_000 * day + i * 3600);
+
+  it('are not drawn until the first whole session', () => {
+    const from = 7; // history starts at 07:00
+    const out = wholeSessions(
+      time.slice(from),
+      Float64Array.from({ length: 72 - from }, () => 1),
+    );
+    expect(out.slice(0, 24 - from).every(Number.isNaN)).toBe(true);
+    expect(out.slice(24 - from).every((v) => v === 1)).toBe(true);
+  });
+
+  it('are drawn from the start when the history starts at midnight', () => {
+    expect(wholeSessions(time, new Float64Array(72)).some(Number.isNaN)).toBe(false);
   });
 });

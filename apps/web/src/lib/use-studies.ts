@@ -13,7 +13,7 @@ import {
   type Palette,
 } from './indicators';
 import type { StudyInstance } from './store';
-import { runScript, type Backtest } from './scripts';
+import { runScript, scriptRevision, type Backtest } from './scripts';
 import { useScriptResults } from './script-results';
 
 /**
@@ -127,7 +127,7 @@ export function useStudies(opts: {
         }
         chart.setStudy({
           id: inst.uid,
-          revision: `${JSON.stringify(inst.params)}|${inst.source}`,
+          revision: scriptRevision(inst.source!, inst.params, bars.length),
           ...res.spec,
         });
         shown.current.add(inst.uid);

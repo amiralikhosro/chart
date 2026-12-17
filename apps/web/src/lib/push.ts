@@ -46,7 +46,10 @@ export async function pushState(): Promise<PushState> {
   if (!(await publicKey())) return 'unavailable';
   const reg = await navigator.serviceWorker.getRegistration('/');
   const sub = await reg?.pushManager.getSubscription();
-  return sub ? 'on' : 'off';
+  if (!sub) return 'off';
+  // The browser keeps its subscription across sign-ins: it must belong to who is signed in now.
+  await send('POST', sub.toJSON()).catch(() => undefined);
+  return 'on';
 }
 
 async function send(method: 'POST' | 'DELETE', body: unknown): Promise<void> {
@@ -82,6 +85,7 @@ export async function enablePush(): Promise<PushState> {
 }
 
 export async function disablePush(): Promise<PushState> {
+  if (!pushSupported()) return 'unsupported';
   const reg = await navigator.serviceWorker.getRegistration('/');
   const sub = await reg?.pushManager.getSubscription();
   if (sub) {

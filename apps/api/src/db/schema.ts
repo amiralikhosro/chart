@@ -163,7 +163,11 @@ export const alert = pgTable(
     /** HMAC key for X-Signature on webhook deliveries. */
     webhookSecret: text('webhook_secret').notNull(),
     status: alertStatus('status').notNull().default('active'),
+    /** Why services/alerts paused it (a script that can't run); null otherwise. */
+    error: text('error'),
     lastTriggeredAt: timestamp('last_triggered_at', { withTimezone: true }),
+    /** Created, edited or resumed: prices before it don't fire it. */
+    armedAt: timestamp('armed_at', { withTimezone: true }).notNull().defaultNow(),
     /** Script alerts: open time (UNIX s) of the bar they last fired on (one fire per bar). */
     lastFiredBar: bigint('last_fired_bar', { mode: 'number' }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),

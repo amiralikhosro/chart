@@ -60,6 +60,11 @@ export function createDrawingHistory(now: () => number = Date.now) {
       s.lastKey = null;
       return next;
     },
+    /** Forgets the steps of one symbol, or of all. */
+    clear(ticker?: string): void {
+      if (ticker === undefined) byTicker.clear();
+      else byTicker.delete(ticker);
+    },
     canUndo: (ticker: string) => (byTicker.get(ticker)?.past.length ?? 0) > 0,
     canRedo: (ticker: string) => (byTicker.get(ticker)?.future.length ?? 0) > 0,
   };

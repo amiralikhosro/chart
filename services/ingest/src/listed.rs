@@ -278,6 +278,20 @@ struct Poll {
     count: u32,
     /// The symbol's current or next regular session (UNIX seconds).
     session: Option<(i64, i64)>,
+    /// When its minutes and its days were last fetched (UNIX seconds).
+    fetched: [Option<i64>; 2],
+}
+
+/// How far back to ask: enough for late trades, and for everything since the last answer. The
+/// startup backfill covers what was before, and Yahoo keeps minutes for about a week.
+fn look_back(minute: bool, fetched: Option<i64>, now: i64) -> i64 {
+    let (usual, longest) = if minute {
+        (1800, 7 * 86_400)
+    } else {
+        (4 * 86_400, 60 * 86_400)
+    };
+    let missed = fetched.map_or(0, |t| now - t + 1800);
+    missed.clamp(usual, longest)
 }
 
 fn now_secs() -> i64 {
@@ -306,6 +320,7 @@ async fn refresh(tx: &mpsc::Sender<LiveEvent>, rest: &Rest, natives: &[String], 
             // The startup backfill fetches the daily bars.
             count: 1,
             session: None,
+            fetched: [None; 2],
         })
         .collect();
     let mut first = true;
@@ -343,7 +358,8 @@ async fn refresh(tx: &mpsc::Sender<LiveEvent>, rest: &Rest, natives: &[String], 
 
 async fn poll(tx: &mpsc::Sender<LiveEvent>, rest: &Rest, p: &mut Poll) -> Result<()> {
     let now = now_secs();
-    for (minute, back) in [(true, 1800), (false, 4 * 86_400)] {
+    for minute in [true, false] {
+        let back = look_back(minute, p.fetched[usize::from(minute)], now);
         if !minute && !p.count.is_multiple_of(DAY_EVERY) {
             continue;
         }
@@ -352,6 +368,7 @@ async fn poll(tx: &mpsc::Sender<LiveEvent>, rest: &Rest, p: &mut Poll) -> Result
             .await
             .context("timed out")??;
         p.session = chart.session.or(p.session);
+        p.fetched[usize::from(minute)] = Some(now);
         let bars = chart.bars;
         if !bars.is_empty() {
             let native = p.native.clone();
@@ -415,6 +432,15 @@ mod tests {
         let july1 = aggregate::days_from_civil(2026, 7, 1) * DAY;
         assert_eq!(session_day("EURUSD=X", july1 - 3600), july1);
         assert_eq!(session_day("EURUSD=X", DEC17), DEC17);
+    }
+
+    #[test]
+    fn an_outage_is_asked_back_in_full() {
+        assert_eq!(look_back(true, None, 100_000), 1800);
+        assert_eq!(look_back(true, Some(99_985), 100_000), 1815);
+        assert_eq!(look_back(true, Some(92_800), 100_000), 9_000);
+        assert_eq!(look_back(true, Some(0), 10_000_000), 7 * DAY);
+        assert_eq!(look_back(false, Some(99_985), 100_000), 4 * DAY);
     }
 
     #[test]

@@ -58,6 +58,11 @@ interface CompareState {
 /** Bars shown when a chart (re)loads, and empty slots kept right of the last one. */
 const INITIAL_BARS = 180;
 const RIGHT_PAD_BARS = 5;
+/**
+ * Bars that decide the newest Heikin Ashi bar: each open is the mean of the previous open and
+ * close, so what came before halves with every bar and is below double precision by then.
+ */
+const HA_MEMORY = 64;
 
 /** Stretch of a separate study pane; the price pane's is 2 (so one study pane is ~13%). */
 const STUDY_PANE_STRETCH = 0.3;
@@ -310,7 +315,7 @@ export class CanvasChart implements ChartCore {
     this.engine.setColors(this.engineColors());
     this.applySeriesOptions();
     this.drawings.setColors(this.layerColors());
-    this.profile.set(null, this.profileColors());
+    this.profile.setColors(this.profileColors());
   }
 
   setSeriesStyle(style: SeriesStyle): void {
@@ -433,8 +438,10 @@ export class CanvasChart implements ChartCore {
       this.drawings.setBars(this.bars); // a new slot: the time map changed
     }
     const i = this.bars.length - 1;
-    // Heikin Ashi is recursive, so the last HA bar depends on the whole history.
-    const shown = this.kind === 'heikin-ashi' ? this.transformed().at(-1)! : bar;
+    const shown =
+      this.kind === 'heikin-ashi' && this.heikinAshi
+        ? this.heikinAshi(this.bars.slice(-HA_MEMORY)).at(-1)!
+        : bar;
     this.writePoint(i, shown);
     for (const c of this.compares.values()) this.alignCompareTail(c);
     this.countdown.setLastTime(bar.time);
@@ -775,8 +782,10 @@ export class CanvasChart implements ChartCore {
       spec.pane === 'separate' ? this.engine.addPane(STUDY_PANE_STRETCH) : this.engine.mainPane;
     const series = new Map<string, Series>();
     for (const line of spec.lines) {
-      const s = this.engine.addSeries(pane, line.kind === 'histogram' ? 'histogram' : 'line', {
+      const s = this.engine.addSeries(pane, line.kind, {
         color: line.color,
+        areaTop: withAlpha(line.color, 0.3),
+        areaBottom: withAlpha(line.color, 0.03),
         lineWidth: line.lineWidth ?? 1,
         lastValueVisible: true,
       });

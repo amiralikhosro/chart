@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
 use futures_util::StreamExt;
@@ -107,14 +107,32 @@ fn location_blocked(e: &anyhow::Error) -> bool {
 /// Symbols backfilled concurrently per group (the REST client caps requests globally).
 const CONCURRENCY: usize = 6;
 
-/// Retries of a backfill pass that had failures before its coverage is reported anyway.
+/// Quick retries of what failed in a pass, before the pass is reported without it.
 const MAX_FAILED_PASSES: u32 = 5;
-const RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
+const RETRY_AFTER: Duration = Duration::from_secs(30);
+/// What still fails then is tried again at this pace. Venues without a stream never reconnect,
+/// so nothing else would ask for it before a restart.
+const RETRY_LATER: Duration = Duration::from_secs(600);
+
+/// One symbol's minutes or days.
+type Part = (Instrument, Table);
+
+/// What a pass tells its stream. `covers`: the newest trigger the history reaches up to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Progress {
+    /// This symbol's 1m (or 1D) history is complete.
+    Ready {
+        covers: u64,
+        id: i32,
+        is_minute: bool,
+    },
+    /// The pass is over. Symbols not reported ready failed and are tried again later.
+    Done { covers: u64 },
+}
 
 /// Backfills one connection group's instruments. A trigger while a pass is running queues
 /// exactly one follow-up pass instead of overlapping it, so a gap from a reconnect mid-pass
-/// is still filled. After each completed pass it reports the newest trigger that pass
-/// covers, so the stream knows when history is contiguous again.
+/// is still filled.
 pub struct Backfiller {
     pub rest: Arc<Rest>,
     pub pool: PgPool,
@@ -122,8 +140,10 @@ pub struct Backfiller {
     pub day_days: i64,
     running: AtomicBool,
     rerun: AtomicBool,
+    /// Wakes a pass that waits to retry.
+    triggered: tokio::sync::Notify,
     requested: AtomicU64,
-    done: mpsc::UnboundedSender<u64>,
+    progress: mpsc::UnboundedSender<Progress>,
 }
 
 impl Backfiller {
@@ -132,8 +152,8 @@ impl Backfiller {
         pool: PgPool,
         insts: Vec<Instrument>,
         day_days: i64,
-    ) -> (Arc<Self>, mpsc::UnboundedReceiver<u64>) {
-        let (done, rx) = mpsc::unbounded_channel();
+    ) -> (Arc<Self>, mpsc::UnboundedReceiver<Progress>) {
+        let (progress, rx) = mpsc::unbounded_channel();
         let b = Self {
             rest,
             pool,
@@ -141,8 +161,9 @@ impl Backfiller {
             day_days,
             running: AtomicBool::new(false),
             rerun: AtomicBool::new(false),
+            triggered: tokio::sync::Notify::new(),
             requested: AtomicU64::new(0),
-            done,
+            progress,
         };
         (Arc::new(b), rx)
     }
@@ -153,7 +174,9 @@ impl Backfiller {
         // Flag first, then claim: a pass that is just finishing either sees the flag or
         // has already released `running` for us to claim.
         self.rerun.store(true, Ordering::SeqCst);
-        if !self.running.swap(true, Ordering::SeqCst) {
+        if self.running.swap(true, Ordering::SeqCst) {
+            self.triggered.notify_one();
+        } else {
             self.rerun.store(false, Ordering::SeqCst); // the new pass covers it
             let me = self.clone();
             tokio::spawn(async move { me.run().await });
@@ -163,7 +186,14 @@ impl Backfiller {
 
     async fn run(&self) {
         loop {
-            self.passes().await;
+            passes(
+                || self.requested.load(Ordering::SeqCst),
+                &self.rerun,
+                &self.triggered,
+                &self.progress,
+                |parts, covers| self.pass(parts, covers),
+            )
+            .await;
             self.running.store(false, Ordering::SeqCst);
             // A trigger between the last rerun check and releasing `running` lands here.
             if !self.rerun.swap(false, Ordering::SeqCst)
@@ -174,91 +204,126 @@ impl Backfiller {
         }
     }
 
-    async fn passes(&self) {
-        let mut failed_passes = 0;
-        loop {
-            let covers = self.requested.load(Ordering::SeqCst);
-            let mut failures = 0;
-            let started = std::time::Instant::now();
-            let mut bars = 0;
-            let blocked = Arc::new(AtomicBool::new(false));
-            // Daily first: cheap, and makes 1D/1W/1M usable at once.
-            for table in [Table::Day, Table::Minute] {
-                // Owned clones: borrowed items make the spawned future's closure
-                // higher-ranked, which `tokio::spawn` can't prove Send for.
-                let (rest, pool, day_days) = (self.rest.clone(), self.pool.clone(), self.day_days);
-                let stop = blocked.clone();
-                let results: Vec<_> = futures_util::stream::iter(self.insts.clone())
-                    .map(move |inst| {
-                        let (rest, pool, stop) = (rest.clone(), pool.clone(), stop.clone());
-                        async move {
-                            if stop.load(Ordering::SeqCst) {
-                                return (inst, Ok(0));
-                            }
-                            let days = match table {
-                                Table::Day => day_days,
-                                Table::Minute => inst.minute_days,
-                                Table::Second => 0, // 1s is trade-built; never REST-backfilled
-                            };
-                            let r = instrument(&rest, &pool, &inst, table, days).await;
-                            if let Err(e) = &r
-                                && location_blocked(e)
-                            {
-                                if !stop.swap(true, Ordering::SeqCst) {
-                                    tracing::warn!(ticker = %inst.ticker, error = %e, "venue blocks this location; history backfill skipped, live streams continue");
-                                }
-                                return (inst, Ok(0));
-                            }
-                            (inst, r)
+    /// Fetches `parts` (None: everything) and returns those that failed.
+    async fn pass(&self, parts: Option<Vec<Part>>, covers: u64) -> Vec<Part> {
+        // Daily first: cheap, and makes 1D/1W/1M usable at once.
+        let parts = parts.unwrap_or_else(|| {
+            [Table::Day, Table::Minute]
+                .into_iter()
+                .flat_map(|t| self.insts.iter().map(move |i| (i.clone(), t)))
+                .collect()
+        });
+        let started = std::time::Instant::now();
+        let (total, blocked) = (parts.len(), Arc::new(AtomicBool::new(false)));
+        // Owned clones: borrowed items make the spawned future's closure higher-ranked, which
+        // `tokio::spawn` can't prove Send for.
+        let (rest, pool, day_days) = (self.rest.clone(), self.pool.clone(), self.day_days);
+        let progress = self.progress.clone();
+        let results: Vec<(Part, Result<usize>)> = futures_util::stream::iter(parts)
+            .map(move |(inst, table)| {
+                let (rest, pool, stop) = (rest.clone(), pool.clone(), blocked.clone());
+                let progress = progress.clone();
+                async move {
+                    if stop.load(Ordering::SeqCst) {
+                        return ((inst, table), Ok(0));
+                    }
+                    let days = match table {
+                        Table::Day => day_days,
+                        Table::Minute => inst.minute_days,
+                        Table::Second => 0, // 1s is trade-built; never REST-backfilled
+                    };
+                    let r = instrument(&rest, &pool, &inst, table, days).await;
+                    match &r {
+                        Ok(_) => {
+                            let _ = progress.send(Progress::Ready {
+                                covers,
+                                id: inst.id,
+                                is_minute: matches!(table, Table::Minute),
+                            });
                         }
-                    })
-                    .buffer_unordered(CONCURRENCY)
-                    .collect()
-                    .await;
-                for (inst, r) in results {
-                    match r {
-                        Ok(n) => bars += n,
+                        Err(e) if location_blocked(e) => {
+                            if !stop.swap(true, Ordering::SeqCst) {
+                                tracing::warn!(ticker = %inst.ticker, error = %e, "venue blocks this location; history backfill skipped, live streams continue");
+                            }
+                            return ((inst, table), Ok(0));
+                        }
                         Err(e) => {
-                            failures += 1;
                             tracing::error!(ticker = %inst.ticker, table = table.name(), error = %e, "backfill failed");
                         }
                     }
+                    ((inst, table), r)
                 }
-            }
-            tracing::info!(
-                symbols = self.insts.len(),
-                bars,
-                secs = started.elapsed().as_secs(),
-                "backfill pass done"
+            })
+            .buffer_unordered(CONCURRENCY)
+            .collect()
+            .await;
+        let bars: usize = results.iter().filter_map(|(_, r)| r.as_ref().ok()).sum();
+        let failed: Vec<Part> = results
+            .into_iter()
+            .filter(|(_, r)| r.is_err())
+            .map(|(part, _)| part)
+            .collect();
+        tracing::info!(
+            parts = total,
+            failed = failed.len(),
+            bars,
+            secs = started.elapsed().as_secs(),
+            "backfill pass done"
+        );
+        failed
+    }
+}
+
+/// Runs passes until one is complete and nobody asked for another. `pass` gets the parts to
+/// fetch (None: all) and returns those that failed.
+async fn passes<P, F: Future<Output = Vec<P>>>(
+    requested: impl Fn() -> u64,
+    rerun: &AtomicBool,
+    triggered: &tokio::sync::Notify,
+    progress: &mpsc::UnboundedSender<Progress>,
+    pass: impl Fn(Option<Vec<P>>, u64) -> F,
+) {
+    let mut covers = requested();
+    let mut todo = None;
+    let mut attempt = 0;
+    loop {
+        let failed = pass(todo.take(), covers).await;
+        // Derived intervals made of a holed history would be wrong until their bucket ends:
+        // retry before reporting. But a symbol that keeps failing (delisted) mustn't hold up
+        // its whole group.
+        if failed.is_empty() || attempt >= MAX_FAILED_PASSES {
+            let _ = progress.send(Progress::Done { covers });
+        }
+        if !failed.is_empty() {
+            let wait = if attempt < MAX_FAILED_PASSES {
+                RETRY_AFTER
+            } else {
+                RETRY_LATER
+            };
+            attempt += 1;
+            tracing::warn!(
+                failed = failed.len(),
+                attempt,
+                "backfill incomplete; retrying"
             );
-            // A pass with failures (rate limit, timeout) leaves holes: derived intervals seeded
-            // from it would be wrong until the bucket ends. Retry a few times first; a symbol
-            // that keeps failing (delisted) mustn't block its whole group forever, though.
-            if failures > 0 && failed_passes < MAX_FAILED_PASSES {
-                failed_passes += 1;
-                tracing::warn!(
-                    failures,
-                    attempt = failed_passes,
-                    "backfill incomplete; retrying"
-                );
-                tokio::time::sleep(RETRY_AFTER).await;
-                continue;
-            }
-            if failures > 0 {
-                tracing::warn!(failures, "backfill still incomplete; seeding anyway");
-            }
-            failed_passes = 0;
-            let _ = self.done.send(covers);
-            if !self.rerun.swap(false, Ordering::SeqCst) {
-                break;
-            }
+            let _ = tokio::time::timeout(wait, triggered.notified()).await;
+        }
+        if rerun.swap(false, Ordering::SeqCst) {
+            // Everything again, which includes what failed.
+            covers = requested();
+            attempt = 0;
+        } else if failed.is_empty() {
+            return;
+        } else {
+            todo = Some(failed);
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::location_blocked;
+    use super::*;
+    use std::cell::RefCell;
 
     #[test]
     fn only_geo_blocks_stop_a_backfill() {
@@ -271,5 +336,62 @@ mod tests {
         ));
         assert!(!blocked("GET https://x -> 403 Forbidden: bad signature"));
         assert!(!blocked("GET https://x -> 500 Internal Server Error"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_keeps_failing_is_reported_and_still_retried_until_it_works() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let asked: RefCell<Vec<Option<Vec<i32>>>> = RefCell::default();
+        let started = tokio::time::Instant::now();
+        passes(
+            || 1,
+            &AtomicBool::new(false),
+            &tokio::sync::Notify::new(),
+            &tx,
+            |parts, _| {
+                asked.borrow_mut().push(parts);
+                let failed = if asked.borrow().len() <= 8 {
+                    vec![7]
+                } else {
+                    vec![]
+                };
+                async move { failed }
+            },
+        )
+        .await;
+        let asked = asked.into_inner();
+        assert_eq!(asked.len(), 9);
+        assert_eq!(asked[0], None);
+        assert!(asked[1..].iter().all(|p| p.as_deref() == Some(&[7][..])));
+        assert_eq!(started.elapsed(), RETRY_AFTER * 5 + RETRY_LATER * 3);
+        assert_eq!(rx.try_recv(), Ok(Progress::Done { covers: 1 }));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_trigger_ends_the_wait_and_fetches_everything() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (rerun, triggered) = (AtomicBool::new(true), tokio::sync::Notify::new());
+        triggered.notify_one();
+        let asked: RefCell<Vec<Option<Vec<i32>>>> = RefCell::default();
+        let started = tokio::time::Instant::now();
+        passes(
+            || 1 + asked.borrow().len() as u64,
+            &rerun,
+            &triggered,
+            &tx,
+            |parts, _| {
+                asked.borrow_mut().push(parts);
+                let failed = if asked.borrow().len() == 1 {
+                    vec![7]
+                } else {
+                    vec![]
+                };
+                async move { failed }
+            },
+        )
+        .await;
+        assert_eq!(asked.into_inner(), [None, None]);
+        assert_eq!(started.elapsed(), Duration::ZERO);
+        assert_eq!(rx.try_recv(), Ok(Progress::Done { covers: 2 }));
     }
 }

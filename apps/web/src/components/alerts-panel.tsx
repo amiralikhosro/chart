@@ -1,13 +1,27 @@
 'use client';
 
 import { useQueryClient } from '@tanstack/react-query';
-import { describeCondition } from '@repo/types';
+import { describeCondition, type Alert } from '@repo/types';
 import { alertsApi } from '@/lib/alerts-api';
 import { authClient } from '@/lib/auth-client';
 import { symbolOf } from '@/lib/format';
 import { useAlertList } from '@/lib/use-alerts';
+import { useToasts } from '@/lib/toasts';
 import { useWorkspace } from '@/lib/store';
 import { PushToggle } from './push-toggle';
+
+/** Why an alert didn't do its job, if it didn't. */
+export function alertProblem(a: Alert, now = Date.now()): string | null {
+  if (a.error) return a.error;
+  const w = a.lastWebhook;
+  if (!w || (w.status !== null && w.status >= 200 && w.status < 300)) return null;
+  // Deliveries are tried for about half a minute before the result is known.
+  if (w.status === null)
+    return now - Date.parse(w.at) > 120_000 ? 'The last webhook was not delivered' : null;
+  return w.status === 0
+    ? 'The webhook address could not be reached'
+    : `The webhook failed (HTTP ${w.status})`;
+}
 
 export function AlertsPanel({ onCreate }: { onCreate: () => void }) {
   const { data: session } = authClient.useSession();
@@ -80,16 +94,23 @@ export function AlertsPanel({ onCreate }: { onCreate: () => void }) {
               </span>
               <span
                 className={`ml-auto rounded px-1.5 text-2xs ${
-                  a.status === 'active'
-                    ? 'bg-up/15 text-up'
-                    : a.status === 'triggered'
-                      ? 'bg-accent/15 text-accent'
-                      : 'bg-surface-raised text-fg-muted'
+                  a.error
+                    ? 'bg-down/15 text-down'
+                    : a.status === 'active'
+                      ? 'bg-up/15 text-up'
+                      : a.status === 'triggered'
+                        ? 'bg-accent/15 text-accent'
+                        : 'bg-surface-raised text-fg-muted'
                 }`}
               >
-                {a.status}
+                {a.error ? 'failed' : a.status}
               </span>
             </div>
+            {alertProblem(a) && (
+              <p className="mt-0.5 text-xs text-down" role="status">
+                {alertProblem(a)}
+              </p>
+            )}
             {a.message && <p className="mt-0.5 truncate text-xs text-fg-muted">{a.message}</p>}
             <div className="mt-1 hidden gap-3 text-xs group-hover:flex">
               <button
@@ -98,6 +119,11 @@ export function AlertsPanel({ onCreate }: { onCreate: () => void }) {
                 onClick={() =>
                   void alertsApi
                     .update(a.id, { status: a.status === 'active' ? 'paused' : 'active' })
+                    .catch((e: Error) =>
+                      useToasts
+                        .getState()
+                        .push({ title: 'Alert not changed', body: e.message, tone: 'error' }),
+                    )
                     .then(refresh)
                 }
               >

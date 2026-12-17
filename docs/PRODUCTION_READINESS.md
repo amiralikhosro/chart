@@ -51,7 +51,9 @@ Use subdomains of one domain, or the browser will not send the session cookie. C
 
 - [x] Finished bars are never overwritten by live snapshots
 - [x] Gaps are filled after a restart (exceptions below)
-- [x] Missed price alerts are found after an outage of up to 24 hours
+- [x] Missed price alerts are found after an outage of up to 24 hours, or a venue's disconnect
+- [x] An outage of Redis or Postgres does not stop the other (tested in parts, not under load)
+- [x] History that failed to load is tried again without a restart
 - [x] Paper orders fill only at fresh prices
 - [ ] Regular comparison of stored bars with the venues
 
@@ -99,6 +101,8 @@ WHERE s.tier IS NOT NULL GROUP BY 1, 2 ORDER BY 3 DESC;
 Start with the `full` profile. Without it, alerts and paper trading do not run.
 
 **First start after this change:** migration `0009` runs (about 2 seconds on a 12 GB database), and ingest fetches the last 6 days again for some futures markets. Expect more disk and network use for a while.
+
+**After the second pass** ([ENGINEERING_IMPROVEMENTS.md](ENGINEERING_IMPROVEMENTS.md)): the API adds two columns to `alert` (`0011`) at start. Start the API before the alerts service, which needs them. Ingest opens 8 more database connections.
 
 ### Settings added
 

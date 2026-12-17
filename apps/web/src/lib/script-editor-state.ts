@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
+import { safeStorage } from './safe-storage';
 import { NEW_SCRIPT } from './script-library';
 
 /** Bottom panel tabs. */
@@ -65,7 +66,7 @@ export const useScriptEditor = create<ScriptEditorState>()(
     }),
     {
       name: 'script-editor:v1',
-      storage: createJSONStorage(() => localStorage),
+      storage: createJSONStorage(safeStorage),
       skipHydration: true,
       partialize: ({ open, tab, source, name, savedId, visibility, attachedUid }) => ({
         open,

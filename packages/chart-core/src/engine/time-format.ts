@@ -96,9 +96,15 @@ export const W_SECOND = 10;
  */
 export function tickWeight(p: TimeParts, prev: TimeParts | null): number {
   if (!prev) return W_DAY;
-  if (p.year !== prev.year) return W_YEAR;
-  if (p.month !== prev.month) return W_MONTH;
-  if (p.day !== prev.day) return W_DAY;
+  // Days, months and years rank among themselves too. Equal ranks would be picked from the left
+  // edge of the screen, and labels and grid lines would jump while the chart is panned.
+  if (p.year !== prev.year)
+    return W_YEAR + (p.year % 10 === 0 ? 3 : p.year % 5 === 0 ? 2 : 1 - (p.year % 2));
+  if (p.month !== prev.month) return W_MONTH + (p.month === 7 ? 2 : p.month % 3 === 1 ? 1 : 0);
+  if (p.day !== prev.day) {
+    const d = p.day - 1;
+    return W_DAY + (d % 16 === 0 ? 4 : d % 8 === 0 ? 3 : d % 4 === 0 ? 2 : d % 2 === 0 ? 1 : 0);
+  }
   const round = (v: number, steps: number[]) => {
     for (let i = 0; i < steps.length; i++) if (v % steps[i]! === 0) return steps.length - i;
     return 0;

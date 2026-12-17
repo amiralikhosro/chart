@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { UserSettings, type SettingsResponse } from '@repo/types';
 import { API_URL } from './config';
+import { safeStorage } from './safe-storage';
 import { useScreenerPrefs } from './screener-prefs';
 import { useWorkspace } from './store';
 import {
@@ -17,6 +18,20 @@ import {
 const SAVE_MS = 1000;
 /** A tab coming back into view re-reads the account at most this often. */
 const REFRESH_MS = 5000;
+/** What the account held at this device's last sync: the merge base survives a reload. */
+const BASE_KEY = 'settings-base:v1';
+const Base = z.object({ userId: z.string(), settings: UserSettings });
+
+function readBase(userId: string): Settings | null {
+  try {
+    const parsed = Base.safeParse(JSON.parse(safeStorage().getItem(BASE_KEY) as string));
+    return parsed.success && parsed.data.userId === userId
+      ? withDefaults(parsed.data.settings)
+      : null;
+  } catch {
+    return null;
+  }
+}
 const Response = z.object({ settings: UserSettings.nullable(), updatedAt: z.string().nullable() });
 
 async function call(init: RequestInit = {}): Promise<SettingsResponse> {
@@ -62,9 +77,14 @@ class SettingsSync {
     this.cancel();
     this.synced = null;
     if (!userId) {
-      if (previous) applySettings(DEFAULT_SETTINGS);
+      if (previous) {
+        // The defaults below are not edits of this account's settings.
+        safeStorage().removeItem(BASE_KEY);
+        applySettings(DEFAULT_SETTINGS);
+      }
       return;
     }
+    this.synced = readBase(userId);
     await this.enqueue(gen);
   }
 
@@ -149,11 +169,16 @@ class SettingsSync {
     const next = this.synced ? rebase(local, this.synced, server) : mergeOnSignIn(local, settings);
     if (!same(next, local)) applySettings(next);
     if (settings && same(next, server)) {
-      this.synced = next;
+      this.remember(next);
       return;
     }
     await settingsApi.put(next);
-    if (gen === this.generation) this.synced = next;
+    if (gen === this.generation) this.remember(next);
+  }
+
+  private remember(settings: Settings): void {
+    this.synced = settings;
+    safeStorage().setItem(BASE_KEY, JSON.stringify({ userId: this.userId, settings }));
   }
 }
 

@@ -32,6 +32,11 @@ type Sink = Pick<
 };
 
 const PAGE = 1000;
+/** 1m: a whole UTC day and some, so session averages (VWAP) start at a session's start. */
+const PAGE_1M = 1500;
+/** Catching up after a reconnect: at least this many bars, at most the API's page limit. */
+const RESYNC_PAGE = 500;
+const RESYNC_MAX = 5000;
 /** Shorter pages for 1s: denser updates, and studies recompute on every live tick coalesced. */
 const PAGE_1S = 500;
 /** Cap retained 1s bars so scrolling/live doesn't grow the chart without bound. */
@@ -64,6 +69,12 @@ export class ChartFeed {
   private gapCheckedAt = -Infinity;
   /** Time of the running bar as last streamed: newer than the database's copy of it. */
   private liveTime: number | null = null;
+  /** Newest bar that came from the server or the stream (not a flat one drawn here). */
+  private confirmed = -Infinity;
+  /** Where updates started to be missed: everything after it is re-read before it counts. */
+  private gapFrom: number | null = null;
+  /** Bumped when the history is replaced: an older page asked for before no longer fits. */
+  private history = 0;
   private readonly abort = new AbortController();
   private readonly cleanups: (() => void)[] = [];
   private readonly step: number | null;
@@ -96,6 +107,7 @@ export class ChartFeed {
       if (this.disposed || this.loaded) return;
       // The feed owns its copy; the sink gets the response array untouched.
       this.bars = [...res.bars];
+      this.confirmed = res.bars.at(-1)?.time ?? -Infinity;
       this.noMoreData = res.noMoreData;
       this.chart.setBars(res.bars);
       this.chart.fitContent();
@@ -127,9 +139,10 @@ export class ChartFeed {
       return;
     }
     this.loadingOlder = true;
+    const history = this.history;
     try {
       const res = await this.deps.fetchBars(this.args(first.time));
-      if (this.disposed) return;
+      if (this.disposed || history !== this.history) return;
       const older = res.bars.filter((b) => b.time < first.time);
       this.noMoreData = res.noMoreData || older.length === 0;
       if (older.length) {
@@ -152,6 +165,7 @@ export class ChartFeed {
   async resync(): Promise<void> {
     if (!this.loaded || this.disposed) return;
     const gen = ++this.resyncGen;
+    this.gapFrom ??= this.confirmed;
     this.liveTime = null; // updates were missed: the database may know better
     for (let i = 0; i < RESYNC_RETRIES.length; i++) {
       const wait = RESYNC_RETRIES[i]!;
@@ -164,17 +178,29 @@ export class ChartFeed {
 
   private async resyncOnce(): Promise<boolean> {
     try {
-      const res = await this.deps.fetchBars({ ...this.args(), limit: 500 });
+      const res = await this.deps.fetchBars({ ...this.args(), limit: this.resyncLimit() });
       if (this.disposed) return true;
       const lastTime = this.bars.at(-1)?.time ?? -Infinity;
       const first = res.bars[0];
-      if (first && first.time > lastTime) {
+      const gapFrom = this.gapFrom ?? lastTime;
+      if (res.bars.length) {
+        this.gapFrom = null;
+        this.confirmed = Math.max(this.confirmed, res.bars.at(-1)!.time);
+      }
+      if (first && first.time > gapFrom) {
         // Down longer than one page (a laptop asleep overnight on 1m): appending would
         // leave a hole, so the newest page replaces the history; scrolling back pages in
         // the rest as usual.
-        this.bars = [...res.bars];
+        // Bars drawn in between are guesses; streamed ones newer than the page stay.
+        const end = res.bars.at(-1)!.time;
+        const running = this.bars.at(-1);
+        this.bars = [
+          ...res.bars.map((b) => (running && b.time === this.liveTime ? running : b)),
+          ...this.bars.filter((b) => b.time > end),
+        ];
+        this.history++;
         this.noMoreData = res.noMoreData;
-        this.chart.setBars(res.bars);
+        this.chart.setBars(this.bars);
         this.emitReady();
         return !this.hasHole();
       }
@@ -190,6 +216,15 @@ export class ChartFeed {
     } catch {
       return false; // Next retry / reconnect.
     }
+  }
+
+  /** Enough bars to reach back over what was missed (within the API's limit). */
+  private resyncLimit(): number {
+    if (this.gapFrom === null || !this.step) return RESYNC_PAGE;
+    const now = (this.deps.now?.() ?? Date.now()) / 1000;
+    const missed = Math.ceil((now - this.gapFrom) / this.step) + 10;
+    const most = this.interval === '1s' ? MAX_1S_BARS : RESYNC_MAX;
+    return Math.min(most, Math.max(RESYNC_PAGE, missed || 0));
   }
 
   /**
@@ -238,6 +273,16 @@ export class ChartFeed {
       return;
     }
     if (bar.time >= (this.bars.at(-1)?.time ?? -Infinity)) this.liveTime = bar.time;
+    // Skipped bars are asked for (checkGap). Not at 1s, where quiet seconds are the rule, nor
+    // for markets that close.
+    if (
+      this.step !== null &&
+      this.interval !== '1s' &&
+      bar.time > this.confirmed + this.step &&
+      !hasClosingHours(this.ticker)
+    )
+      this.gapFrom ??= this.confirmed;
+    this.confirmed = Math.max(this.confirmed, bar.time);
     this.apply(bar);
   }
 
@@ -339,7 +384,7 @@ export class ChartFeed {
     return {
       ticker: this.ticker,
       interval: this.interval,
-      limit: this.interval === '1s' ? PAGE_1S : PAGE,
+      limit: this.interval === '1s' ? PAGE_1S : this.interval === '1m' ? PAGE_1M : PAGE,
       signal: this.abort.signal,
       ...(to !== undefined ? { to } : {}),
     };

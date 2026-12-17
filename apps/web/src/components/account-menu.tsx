@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@repo/ui';
 import { authClient } from '@/lib/auth-client';
+import { layoutSync } from '@/lib/layout-sync';
+import { disablePush } from '@/lib/push';
 import { settingsSync } from '@/lib/settings-sync';
 import { AuthDialog } from './auth-dialog';
 
@@ -69,11 +71,13 @@ export function AccountMenu() {
           <button
             type="button"
             onClick={() =>
-              // Save a change still waiting on its debounce: after sign-out it can't be.
-              void settingsSync
-                .flush()
-                .catch(() => {})
-                .then(() => authClient.signOut())
+              // After sign-out neither can be done: save a change still waiting on its
+              // debounce, and stop this browser from receiving this account's alerts.
+              void Promise.allSettled([
+                settingsSync.flush(),
+                layoutSync.flush(),
+                disablePush(),
+              ]).then(() => authClient.signOut())
             }
             className="w-full rounded px-3 py-2 text-left text-sm hover:bg-surface-raised"
           >

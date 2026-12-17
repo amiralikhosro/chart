@@ -20,12 +20,14 @@ export interface AlertRepo {
   create(userId: string, input: CreateAlert): Promise<(Alert & { webhookSecret: string }) | null>;
   update(userId: string, id: string, patch: AlertPatch): Promise<Alert | null>;
   remove(userId: string, id: string): Promise<boolean>;
+  /** The script of a script alert (null: another kind, or not this user's). */
+  script(userId: string, id: string): Promise<{ source: string; alertIndex: number } | null>;
   events(userId: string, sinceIso: string | undefined, limit: number): Promise<AlertEvent[]>;
 }
 
 type Row = typeof alert.$inferSelect;
 
-const toAlert = (r: Row): Alert => ({
+const toAlert = (r: Row, lastWebhook: Alert['lastWebhook'] = null): Alert => ({
   id: r.id,
   kind: r.kind,
   ticker: r.ticker,
@@ -40,6 +42,8 @@ const toAlert = (r: Row): Alert => ({
   message: r.message,
   webhookUrl: r.webhookUrl,
   status: r.status,
+  error: r.error,
+  lastWebhook,
   lastTriggeredAt: r.lastTriggeredAt?.toISOString() ?? null,
   createdAt: r.createdAt.toISOString(),
 });
@@ -56,7 +60,21 @@ export function createAlertRepo(db: Db): AlertRepo {
         .from(alert)
         .where(eq(alert.userId, userId))
         .orderBy(desc(alert.createdAt));
-      return rows.map(toAlert);
+      if (!rows.some((r) => r.webhookUrl)) return rows.map((r) => toAlert(r));
+      const last = await db
+        .selectDistinctOn([alertEvent.alertId], {
+          alertId: alertEvent.alertId,
+          status: alertEvent.webhookStatus,
+          at: alertEvent.firedAt,
+        })
+        .from(alertEvent)
+        .where(eq(alertEvent.userId, userId))
+        .orderBy(alertEvent.alertId, desc(alertEvent.firedAt));
+      const byAlert = new Map(last.map((e) => [e.alertId, e]));
+      return rows.map((r) => {
+        const e = r.webhookUrl ? byAlert.get(r.id) : undefined;
+        return toAlert(r, e ? { status: e.status, at: e.at.toISOString() } : null);
+      });
     },
 
     async create(userId, input) {
@@ -117,12 +135,26 @@ export function createAlertRepo(db: Db): AlertRepo {
       const status = patch.status ?? (Object.keys(patch).length ? 'active' : undefined);
       const [row] = await db
         .update(alert)
-        .set({ ...patch, ...(status ? { status } : {}) })
+        .set({
+          ...patch,
+          ...(status ? { status } : {}),
+          ...(status === 'active' ? { armedAt: new Date(), error: null } : {}),
+        })
         .where(mine(userId, id))
         .returning();
       if (!row) return null;
       await notify(userId);
       return toAlert(row);
+    },
+
+    async script(userId, id) {
+      const [r] = await db
+        .select({ source: alert.scriptSource, alertIndex: alert.alertIndex })
+        .from(alert)
+        .where(mine(userId, id));
+      return r?.source != null && r.alertIndex != null
+        ? { source: r.source, alertIndex: r.alertIndex }
+        : null;
     },
 
     async remove(userId, id) {

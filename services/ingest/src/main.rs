@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -6,6 +6,7 @@ use anyhow::{Context, Result};
 use ingest::backfill::Backfiller;
 use ingest::binance::Rest;
 use ingest::live::Group;
+use ingest::outage::Publisher;
 use ingest::stats::{self, PolledStats, StatsFeed, TickerStream};
 use ingest::trades::TradeFeed;
 use ingest::universe::{self, Tier};
@@ -23,6 +24,23 @@ fn env_num(key: &str, default: i64) -> i64 {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(default)
+}
+
+/// The venues to follow.
+fn venues() -> Vec<Venue> {
+    env(
+        "INGEST_VENUES",
+        "binance,lbank,bybit,okx,binance-perp,bybit-perp,okx-perp,lbank-perp,coinbase,kraken,yahoo,dukascopy",
+    )
+    .split(',')
+    .filter_map(|v| {
+        let parsed = Venue::parse(v);
+        if parsed.is_none() && !v.trim().is_empty() {
+            tracing::warn!(venue = v, "unknown venue ignored");
+        }
+        parsed
+    })
+    .collect()
 }
 
 /// Ctrl+C, or the SIGTERM `docker stop` sends.
@@ -64,24 +82,22 @@ async fn main() -> Result<()> {
         .await
         .context("market migrations")?;
 
-    let redis = redis::Client::open(env("REDIS_URL", "redis://localhost:6379"))?
-        .get_connection_manager()
+    // The live loops' own connections, so a backfill can't hold them up; and they give up soon,
+    // because what waits for them stops reading its socket.
+    let live_pool = PgPoolOptions::new()
+        .max_connections(8)
+        .acquire_timeout(Duration::from_secs(2))
+        .connect_with((*pool.connect_options()).clone())
         .await
+        .context("connect postgres")?;
+
+    let redis = redis::Client::open(env("REDIS_URL", "redis://localhost:6379"))?
+        .get_connection_manager_with_config(Publisher::config())
+        .await
+        .map(Publisher::new)
         .context("connect redis")?;
 
-    let venues: Vec<Venue> = env(
-        "INGEST_VENUES",
-        "binance,lbank,bybit,okx,binance-perp,bybit-perp,okx-perp,lbank-perp,coinbase,kraken,yahoo,dukascopy",
-    )
-    .split(',')
-    .filter_map(|v| {
-        let parsed = Venue::parse(v);
-        if parsed.is_none() && !v.trim().is_empty() {
-            tracing::warn!(venue = v, "unknown venue ignored");
-        }
-        parsed
-    })
-    .collect();
+    let venues = venues();
     let days_top = env_num("BACKFILL_1M_DAYS", 30);
     let days_standard = env_num("BACKFILL_1M_DAYS_STANDARD", 7);
     // ~Jan 2020 → now: daily/weekly/monthly history (1W/1M are derived from 1D).
@@ -99,6 +115,7 @@ async fn main() -> Result<()> {
     // bringing HTTPS_PROXY (or a v2ray node) online does not require restarting ingest.
     for venue in venues {
         let pool = pool.clone();
+        let live_pool = live_pool.clone();
         let redis = redis.clone();
         let deep_bases = deep_bases.clone();
         supervisors.spawn(async move {
@@ -108,6 +125,7 @@ async fn main() -> Result<()> {
                 match start_venue(
                     venue,
                     &pool,
+                    &live_pool,
                     &redis,
                     &mut tasks,
                     days_top,
@@ -117,18 +135,23 @@ async fn main() -> Result<()> {
                 )
                 .await
                 {
-                    Ok(n) => {
-                        tracing::info!(venue = venue.key(), tracked = n, "venue started");
+                    Ok(universe) => {
+                        tracing::info!(
+                            venue = venue.key(),
+                            tracked = universe.symbols.len(),
+                            "venue started"
+                        );
                         backoff = Duration::from_secs(5);
                         // Drive stream/stats tasks; if any exit, restart the whole venue.
-                        if tasks.join_next().await.is_some() {
-                            tracing::error!(
+                        tokio::select! {
+                            _ = tasks.join_next() => tracing::error!(
                                 venue = venue.key(),
                                 "a stream task exited; restarting venue"
-                            );
-                            tasks.abort_all();
-                            while tasks.join_next().await.is_some() {}
+                            ),
+                            () = universe_changed(venue, &universe) => {}
                         }
+                        tasks.abort_all();
+                        while tasks.join_next().await.is_some() {}
                     }
                     Err(e) => {
                         tracing::error!(
@@ -267,21 +290,72 @@ fn minute_days(venue: Venue, tier: Tier, deep: bool, top: i64, standard: i64) ->
     }
 }
 
+/// What a venue was started with.
+struct Universe {
+    symbols: HashSet<String>,
+    /// From the database, since the venue's REST did not answer.
+    cached: bool,
+}
+
+/// Coins get listed and delisted.
+const CHECK_UNIVERSE: Duration = Duration::from_hours(24);
+/// Stored symbols lack details (OKX contract sizes, without which there are no 1s bars).
+const CHECK_CACHED_UNIVERSE: Duration = Duration::from_secs(600);
+
+/// Returns when the venue should be started again with other symbols.
+async fn universe_changed(venue: Venue, started: &Universe) {
+    loop {
+        tokio::time::sleep(if started.cached {
+            CHECK_CACHED_UNIVERSE
+        } else {
+            CHECK_UNIVERSE
+        })
+        .await;
+        let now = match Rest::new(&venue.rest_base()) {
+            Ok(rest) => load_rest_universe(venue, &rest.paced(venue.pace())).await,
+            Err(e) => Err(e),
+        };
+        let symbols: HashSet<String> = match now {
+            Ok((_, selected)) => selected.into_iter().map(|(m, _)| m.symbol).collect(),
+            Err(e) => {
+                tracing::debug!(
+                    venue = venue.key(),
+                    error = format!("{e:#}"),
+                    "symbol list not checked"
+                );
+                continue;
+            }
+        };
+        if started.cached || symbols != started.symbols {
+            tracing::info!(
+                venue = venue.key(),
+                new = symbols.difference(&started.symbols).count(),
+                gone = started.symbols.difference(&symbols).count(),
+                "symbol list changed; restarting venue"
+            );
+            return;
+        }
+    }
+}
+
 /// Registers a venue's universe and spawns its stream groups and stats feed.
 #[allow(clippy::too_many_arguments)]
 async fn start_venue(
     venue: Venue,
     pool: &sqlx::PgPool,
-    redis: &redis::aio::ConnectionManager,
+    live_pool: &sqlx::PgPool,
+    redis: &Publisher,
     tasks: &mut tokio::task::JoinSet<()>,
     days_top: i64,
     days_standard: i64,
     day_days: i64,
     deep_bases: &std::collections::HashSet<String>,
-) -> Result<usize> {
+) -> Result<Universe> {
     let rest = Arc::new(Rest::new(&venue.rest_base())?.paced(venue.pace()));
     let trade_limit = trade_stream_limit(venue);
-    let (instruments, ids) = match load_rest_universe(venue, &rest).await {
+    let listed = load_rest_universe(venue, &rest).await;
+    let cached = listed.is_err();
+    let (instruments, ids) = match listed {
         Ok((tickers, selected)) => {
             register_rest(
                 venue,
@@ -317,7 +391,7 @@ async fn start_venue(
         let group = Group::new(
             format!("{}-{n}", venue.key().to_lowercase()),
             venue,
-            pool.clone(),
+            live_pool.clone(),
             redis.clone(),
             rest.clone(),
             backfiller,
@@ -349,7 +423,7 @@ async fn start_venue(
             let feed = TradeFeed::new(
                 format!("{}-trades-{n}", venue.key().to_lowercase()),
                 venue,
-                pool.clone(),
+                live_pool.clone(),
                 redis.clone(),
                 &chunk,
             );
@@ -361,7 +435,10 @@ async fn start_venue(
         }
     }
     spawn_stats(venue, rest, pool, ids, &instruments, tasks);
-    Ok(instruments.len())
+    Ok(Universe {
+        symbols: instruments.into_iter().map(|i| i.symbol).collect(),
+        cached,
+    })
 }
 
 /// Keeps the venue's 24h stats (and funding) fresh.

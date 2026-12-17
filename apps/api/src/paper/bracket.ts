@@ -7,11 +7,23 @@ export interface Bracketed {
 }
 
 /**
- * Bracket sanity against the order's reference price (its limit/stop, or the last price
- * for market orders): a long's take-profit sits above and its stop-loss below.
+ * The price an order would fill at: a limit or stop the market has already reached fills at
+ * the last price, not at its own.
  */
-export function bracketError(o: Bracketed, last: number): string | null {
-  const ref = o.limitPrice ?? o.stopPrice ?? last;
+function expectedEntry(o: Bracketed, last: number | null): number {
+  const own = o.limitPrice ?? o.stopPrice;
+  if (own == null) return last ?? 0;
+  if (last == null) return own;
+  const better = (o.side === 'buy') === (o.limitPrice != null);
+  return better ? Math.min(own, last) : Math.max(own, last);
+}
+
+/**
+ * Bracket sanity against the expected entry: a long's take-profit sits above it and its
+ * stop-loss below. `last`: the market price, null when unknown.
+ */
+export function bracketError(o: Bracketed, last: number | null): string | null {
+  const ref = expectedEntry(o, last);
   const long = o.side === 'buy';
   if (o.takeProfit != null && (long ? o.takeProfit <= ref : o.takeProfit >= ref))
     return `Take profit must be ${long ? 'above' : 'below'} the entry (${ref})`;

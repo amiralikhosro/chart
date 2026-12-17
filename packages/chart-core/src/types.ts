@@ -118,7 +118,7 @@ export interface PriceLineDrag {
 
 export interface StudyLine {
   id: string;
-  kind: 'line' | 'histogram';
+  kind: 'line' | 'histogram' | 'area';
   color: string;
   /** One value per chart bar (same order); NaN renders as a gap. */
   values: ArrayLike<number>;

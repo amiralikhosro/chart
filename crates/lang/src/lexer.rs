@@ -72,8 +72,8 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diagnostic> {
     while i < chars.len() {
         let c = chars[i];
         let start_col = col;
-        // whitespace
-        if c == ' ' || c == '\t' || c == '\r' {
+        // whitespace, including the no-break spaces and BOM that pasted text carries
+        if c != '\n' && (c.is_whitespace() || c == '\u{feff}') {
             i += 1;
             col += 1;
             continue;
@@ -101,6 +101,12 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diagnostic> {
                 col += 1;
             }
             continue;
+        }
+        if c == '/' && chars.get(i + 1) == Some(&'*') {
+            return Err(Diagnostic::error(
+                span_at(line, col, 2),
+                "comments start with `//` and run to the end of the line",
+            ));
         }
         // numbers
         if c.is_ascii_digit() || (c == '.' && chars.get(i + 1).is_some_and(char::is_ascii_digit)) {
@@ -217,6 +223,12 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diagnostic> {
             let rgba = match hex.len() {
                 6 => u32::from_str_radix(&hex, 16).map(|v| (v << 8) | 0xff),
                 8 => u32::from_str_radix(&hex, 16),
+                0 => {
+                    return Err(Diagnostic::error(
+                        sp,
+                        "comments start with `//`, colors are #rrggbb",
+                    ));
+                }
                 _ => return Err(Diagnostic::error(sp, "colors are #rrggbb or #rrggbbaa")),
             }
             .map_err(|_| Diagnostic::error(sp, "invalid color"))?;
@@ -258,7 +270,16 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diagnostic> {
                 other => {
                     return Err(Diagnostic::error(
                         span_at(line, col, 1),
-                        format!("unexpected character `{other}`"),
+                        match other {
+                            '&' => "use `and` instead of `&`".to_owned(),
+                            '|' => "use `or` instead of `|`".to_owned(),
+                            '!' => "use `not` instead of `!`".to_owned(),
+                            '^' => "powers are `math.pow(a, b)`".to_owned(),
+                            '“' | '”' | '„' | '‘' | '’' => {
+                                format!("use straight quotes \" instead of `{other}`")
+                            }
+                            _ => format!("unexpected character `{other}`"),
+                        },
                     ));
                 }
             },

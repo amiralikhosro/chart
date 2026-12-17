@@ -59,15 +59,17 @@ the newest bar's `bar_index`: `if bar_index == last_bar_index { … }` runs once
   `input.bool(title, default)` — shown in the indicator settings.
 - **Output:** `plot(series, title, color:, width: 1–4, style: "line" | "histogram" | "area")`,
   `hline(price, title, color:)`.
-- **na:** `is_na(x)`, `nz(x, replacement = 0)`.
-- **Math:** `math.abs max min sqrt log exp pow round floor ceil sign`.
+- **na:** `is_na(x)`, `nz(x, replacement = 0)`. Comparing with `na` is never true: `x == na`
+  gives a warning, use `is_na(x)`.
+- **Math:** `math.abs max min sqrt log exp pow round floor ceil sign` (`na` if any argument is).
 - **TA** (stateful per call; `length` must be fixed): `ta.sma ema wma rma rsi stdev highest
 lowest change roc atr tr cum crossover crossunder cross pivothigh pivotlow highestbars
 lowestbars`. `ta.pivothigh(src, left, right)` returns the pivot confirmed on this bar (the
   value `right` bars ago) or na — draw it at `bar_index - right`; `ta.highestbars(src, len)`
   is how many bars ago the window's high was. Results match the platform's
   built-in indicators exactly (tested against the engine's golden fixtures). A `ta.*` call
-  inside an `if` branch or `? :` only updates on bars where it runs — the editor warns.
+  inside an `if` branch or `? :` only updates on bars where it runs — the editor warns. Both
+  sides of `and` and `or` always run.
 - **Strategy:** `strategy.entry(id, strategy.long | strategy.short)`, `strategy.close(id)`,
   `strategy.close_all()`.
 
