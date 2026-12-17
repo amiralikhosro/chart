@@ -8,6 +8,7 @@ pub mod archive;
 pub mod backfill;
 pub mod binance;
 pub mod dukascopy;
+pub mod listed;
 pub mod live;
 pub mod providers;
 pub mod proxy;

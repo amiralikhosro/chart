@@ -30,6 +30,7 @@ import {
   type SyncOptions,
   type WatchlistRecord,
 } from '@repo/types';
+import { secondsTicker } from './intervals';
 import { higherInterval, inPair, normalizePair, partnerOf } from './second-timeframe';
 
 export const DEFAULT_WATCHLIST = [
@@ -582,13 +583,22 @@ export const useWorkspace = create<WorkspaceState>()(
         set((s) => {
           // Interval sync never overwrites a pair's deliberately different intervals.
           const pairActive = inPair(s.secondary, s.activeChart);
+          // Gold futures have no seconds, spot gold does: 1s moves the chart there.
+          const ticker = (interval === '1s' && secondsTicker(s.ticker)) || s.ticker;
+          const partner = partnerOf(s.secondary, s.activeChart);
           return withCharts(
-            s.charts.map((c) =>
-              c.id === s.activeChart ||
-              (s.sync.interval && !pairActive && !inPair(s.secondary, c.id))
-                ? { ...c, interval }
-                : c,
-            ),
+            s.charts.map((c) => {
+              const active = c.id === s.activeChart;
+              return {
+                ...c,
+                ...(active || (s.sync.interval && !pairActive && !inPair(s.secondary, c.id))
+                  ? { interval }
+                  : {}),
+                ...(ticker !== s.ticker && (active || c.id === partner || s.sync.symbol)
+                  ? { ticker }
+                  : {}),
+              };
+            }),
             s.activeChart,
           );
         }),

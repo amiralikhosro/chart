@@ -9,7 +9,7 @@ import {
 } from '@repo/types';
 import type { ChartCore } from '@repo/chart-core';
 import type { FetchBarsArgs } from './api';
-import { delayedSeconds, spotSeconds } from './intervals';
+import { delayedSeconds, hasClosingHours } from './intervals';
 
 export interface FeedDeps {
   fetchBars(args: FetchBarsArgs): Promise<BarsResponse>;
@@ -85,9 +85,9 @@ export class ChartFeed {
       this.chart.fitContent();
       this.loaded = true;
       if (this.step === 1) {
-        // Spot markets close: no flat bars up to now.
+        // Markets that close: no flat bars up to now.
         if (delayedSeconds(this.ticker)) this.startDelayedPoll();
-        else if (!spotSeconds(this.ticker)) this.startQuietClock();
+        else if (!hasClosingHours(this.ticker)) this.startQuietClock();
       }
       for (const b of this.pending) this.onLive(b);
       this.pending = [];
@@ -215,7 +215,8 @@ export class ChartFeed {
     }
     // Carry the last close across quiet slots so a sparse live tip never opens a hole
     // the history page would have densified (1s trade-built; 1m+ after downtime catch-up).
-    const sparse = this.step === 1 && spotSeconds(this.ticker);
+    // Markets that close overnight have no bars to carry there.
+    const sparse = hasClosingHours(this.ticker);
     if (last && !sparse && this.step != null && this.step > 0 && bar.time > last.time + this.step) {
       this.fillQuiet(last, bar.time);
     }

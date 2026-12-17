@@ -24,6 +24,9 @@ url = "2"
 dotenvy = "0.15"
 lzma-rs = "0.3"
 flate2 = "1"
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false }
+chrono-tz = { version = "0.10", default-features = false }
 
 [lints]
 workspace = true

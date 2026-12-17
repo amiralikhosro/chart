@@ -6,7 +6,14 @@ import { useShallow } from 'zustand/react/shallow';
 import { Button } from '@repo/ui';
 import type { Interval } from '@repo/types';
 import { exchangeOf, symbolOf } from '@/lib/format';
-import { DELAYED_SECONDS, delayedSeconds, hasSeconds, NO_SECONDS } from '@/lib/intervals';
+import {
+  DELAYED_SECONDS,
+  delayedSeconds,
+  hasSeconds,
+  NO_SECONDS,
+  secondsTicker,
+  SPOT_SECONDS,
+} from '@/lib/intervals';
 import { SHORTCUTS } from '@/lib/shortcuts';
 import { useDocumentTitle } from '@/lib/use-document-title';
 import { cloneDrawing, copyDrawing, pasteDrawing, stepDrawingHistory } from '@/lib/drawing-actions';
@@ -202,7 +209,7 @@ export function Workspace() {
               key={i}
               variant="ghost"
               aria-pressed={i === interval}
-              disabled={i === '1s' && !hasSeconds(ticker)}
+              disabled={i === '1s' && secondsTicker(ticker) === null}
               title={
                 i !== '1s'
                   ? undefined
@@ -210,7 +217,9 @@ export function Workspace() {
                     ? DELAYED_SECONDS
                     : hasSeconds(ticker)
                       ? undefined
-                      : NO_SECONDS
+                      : secondsTicker(ticker)
+                        ? SPOT_SECONDS
+                        : NO_SECONDS
               }
               // Compact: the whole toolbar fits one row on a laptop screen.
               className={`px-2! font-mono tabular-nums ${

@@ -1,5 +1,5 @@
-//! Live spot quotes for the Dukascopy instruments, whose own files are published only after
-//! each hour ends. Swissquote's public quote page data (no key) gives the current bid; its
+//! Live spot quotes, for what has no live source of its own: the Dukascopy instruments, whose
+//! files are published only after each hour ends, and forex pairs missing on Yahoo's stream. Swissquote's public quote page data (no key) gives the current bid; its
 //! bars carry no volume, so Dukascopy's files replace them as soon as they are out.
 //! `INGEST_SPOT_QUOTES=0` turns it off.
 
@@ -8,15 +8,32 @@ use std::time::Duration;
 use serde_json::Value;
 use tokio::sync::mpsc;
 
+use crate::listed::LiveEvent;
 use crate::venue::{Trade, int, num};
 
 const EVERY: Duration = Duration::from_secs(1);
 
-/// Dukascopy's spelling and the quote feed's. The feed has no Brent.
-const PAIRS: [(&str, &str); 3] = [
+/// The first request also opens the connection, whose handshakes can take 5-7 s on a slow
+/// network: with a shorter limit none would ever be opened.
+const TIMEOUT: Duration = Duration::from_secs(20);
+
+/// A native symbol and the quote feed's spelling of it.
+pub type Pair = (&'static str, &'static str);
+
+/// The Dukascopy instruments. The feed has no Brent.
+pub const SPOT_PAIRS: [Pair; 3] = [
     ("XAUUSD", "XAU/USD"),
     ("XAGUSD", "XAG/USD"),
     ("LIGHTCMDUSD", "OIL/USD"),
+];
+
+/// Pairs quoted per US dollar: Yahoo streams the other ones only.
+pub const DOLLAR_PAIRS: [Pair; 5] = [
+    ("USDJPY=X", "USD/JPY"),
+    ("USDCHF=X", "USD/CHF"),
+    ("USDCAD=X", "USD/CAD"),
+    ("USDCNH=X", "USD/CNH"),
+    ("USDMXN=X", "USD/MXN"),
 ];
 
 /// The best bid over the feed's servers and account types (the tightest spread).
@@ -52,13 +69,13 @@ async fn fetch(http: &reqwest::Client, pair: &str) -> anyhow::Result<Option<Trad
 }
 
 /// Sends every price change until the receiver is gone.
-pub async fn run(tx: mpsc::Sender<(&'static str, Trade)>) {
+pub async fn run(tx: mpsc::Sender<LiveEvent>, pairs: &[Pair]) {
     if std::env::var("INGEST_SPOT_QUOTES").is_ok_and(|v| v.trim() == "0") {
         // Keep the channel open: the receiver still writes and reseeds.
         return tx.closed().await;
     }
     let http = match reqwest::Client::builder()
-        .timeout(Duration::from_secs(5))
+        .timeout(TIMEOUT)
         .user_agent("charting-ingest/0.0")
         .build()
     {
@@ -69,7 +86,7 @@ pub async fn run(tx: mpsc::Sender<(&'static str, Trade)>) {
         }
     };
     futures_util::future::join_all(
-        PAIRS
+        pairs
             .iter()
             .map(|&(native, pair)| follow(&http, &tx, native, pair)),
     )
@@ -78,7 +95,7 @@ pub async fn run(tx: mpsc::Sender<(&'static str, Trade)>) {
 
 async fn follow(
     http: &reqwest::Client,
-    tx: &mpsc::Sender<(&'static str, Trade)>,
+    tx: &mpsc::Sender<LiveEvent>,
     native: &'static str,
     pair: &str,
 ) {
@@ -97,8 +114,14 @@ async fn follow(
                 let moved = last.is_some_and(|l| {
                     q.time_ms > l.time_ms && (q.price - l.price).abs() > f64::EPSILON
                 });
-                if moved && tx.send((native, q)).await.is_err() {
-                    return;
+                if moved {
+                    let event = LiveEvent::Quote {
+                        native: native.to_owned(),
+                        quote: q,
+                    };
+                    if tx.send(event).await.is_err() {
+                        return;
+                    }
                 }
                 if moved || last.is_none() {
                     last = Some(q);

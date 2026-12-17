@@ -28,6 +28,7 @@ use tokio_tungstenite::tungstenite::Message;
 use crate::aggregate::{Aggregator, Derived, FROM_DAY};
 use crate::backfill::Backfiller;
 use crate::binance::{Bar, Rest};
+use crate::listed::{self, LiveEvent};
 use crate::seconds::Seconds;
 use crate::store::{self, Table};
 use crate::venue::{Trade, Venue, WsMsg};
@@ -51,8 +52,12 @@ pub const PUBLISH_EVERY: Duration = Duration::from_millis(100);
 /// Client keepalive cadence for venues that need one (Bybit, OKX drop idle sockets).
 pub const HEARTBEAT_EVERY: Duration = Duration::from_secs(20);
 
-/// How often bars built from quotes pick up what Dukascopy's files changed.
+/// How often bars built from quotes pick up what files or charts changed in the DB.
 const QUOTE_REFRESH: Duration = Duration::from_secs(600);
+
+/// A quote-built minute closes with the next one's first quote, or after this long (seconds)
+/// when none comes: the session's last bar. Some exchanges report up to 20 minutes late.
+const CLOSE_AFTER: i64 = 25 * 60;
 
 pub struct Group {
     pub name: String,
@@ -86,7 +91,7 @@ pub struct Group {
     touched: HashSet<(i32, bool)>,
     /// 1s bars of the trade-stream symbols.
     seconds: Seconds,
-    /// Newest spot quote per symbol (Dukascopy).
+    /// Newest quote per symbol (Dukascopy and the listed markets).
     quoted: HashMap<i32, Trade>,
 }
 
@@ -139,7 +144,7 @@ impl Group {
     }
 
     pub async fn run(mut self) {
-        if self.venue == Venue::Dukascopy {
+        if matches!(self.venue, Venue::Dukascopy | Venue::Yahoo) {
             self.follow_quotes().await;
             return;
         }
@@ -190,15 +195,21 @@ impl Group {
         }
     }
 
-    /// Dukascopy: live bars come from a spot quote feed (`quotes.rs`); its own files arrive
-    /// after each hour and replace them in the DB (`dukascopy::run_seconds`).
+    /// Live bars built from quotes. Dukascopy: a spot quote feed (`quotes.rs`); its own files
+    /// arrive after each hour and replace them in the DB (`dukascopy::run_seconds`). Listed
+    /// markets: a quote stream and the venue's charts (`listed.rs`).
     async fn follow_quotes(&mut self) {
-        let (tx, mut rx) = mpsc::channel(256);
+        let (tx, mut rx) = mpsc::channel(1024);
         // Dropped (and so aborted) with this group.
         let mut feed = tokio::task::JoinSet::new();
-        feed.spawn(crate::quotes::run(tx));
+        if self.venue == Venue::Yahoo {
+            let natives = self.by_symbol.keys().cloned().collect();
+            feed.spawn(listed::run(tx, self.rest.clone(), natives));
+        } else {
+            feed.spawn(crate::quotes::run(tx, &crate::quotes::SPOT_PAIRS));
+        }
         self.generation = self.backfiller.trigger();
-        // The file host is slow and drops requests: a backfill pass can take many minutes.
+        // Both hosts are slow or paced: a backfill pass can take many minutes.
         // Larger live bars start from what is stored, and every refresh corrects them.
         self.contiguous = true;
         let mut flush = tokio::time::interval(FLUSH_EVERY);
@@ -208,13 +219,16 @@ impl Group {
         refresh.tick().await;
         loop {
             tokio::select! {
-                quote = rx.recv() => {
-                    let Some((native, q)) = quote else {
-                        tracing::error!(group = %self.name, "spot quote feed ended");
+                event = rx.recv() => match event {
+                    Some(LiveEvent::Quote { native, quote }) => self.on_quote(&native, &quote).await,
+                    Some(LiveEvent::Bars { native, minute, bars }) => {
+                        self.on_chart(&native, minute, &bars).await;
+                    }
+                    None => {
+                        tracing::error!(group = %self.name, "quote feed ended");
                         return;
-                    };
-                    self.on_quote(native, &q).await;
-                }
+                    }
+                },
                 _ = publish.tick(), if self.needs_publish() => self.publish_touched().await,
                 Some(covers) = self.backfill_done.recv() => {
                     if covers >= self.generation {
@@ -223,6 +237,7 @@ impl Group {
                 }
                 _ = refresh.tick() => self.reload_from_db().await,
                 _ = flush.tick() => {
+                    self.close_quiet().await;
                     self.flush().await;
                     if self.contiguous {
                         self.seed_pending().await;
@@ -232,27 +247,30 @@ impl Group {
         }
     }
 
-    /// Dukascopy's files may have rewritten stored bars: start running bars over from them.
+    /// Dukascopy's files (or Yahoo's charts) may have rewritten stored bars: start running bars over from them.
     async fn reload_from_db(&mut self) {
         self.flush().await;
-        let open: Vec<((i32, bool), Bar)> = self
-            .open_bars
-            .iter()
-            .map(|(&k, &(bar, _))| (k, bar))
-            .collect();
-        for (key, bar) in open {
+        let open: Vec<_> = self.open_bars.iter().map(|(&k, &v)| (k, v)).collect();
+        for (key, (bar, closed)) in open {
             if let Some(stored) = self.stored_bar(key, bar.time).await {
                 self.open_bars
-                    .insert(key, (merge_kline(bar, stored), false));
+                    .insert(key, (merge_kline(bar, stored), closed));
             }
         }
         self.agg.reset();
     }
 
-    /// The running bar as stored: the 1m row, or the day so far from its 1m rows.
+    /// The running bar as stored: the 1m row, or the day so far. Dukascopy's day is made of
+    /// its 1m rows; listed markets have daily bars, and a day that isn't the UTC one.
     async fn stored_bar(&self, (id, is_minute): (i32, bool), time: i64) -> Option<Bar> {
-        let period = if is_minute { 60 } else { 86_400 };
-        match store::minutes_as_bar(&self.pool, id, time, time + period).await {
+        let stored = if self.venue == Venue::Yahoo {
+            let table = if is_minute { Table::Minute } else { Table::Day };
+            store::bar_at(&self.pool, table, id, time).await
+        } else {
+            let period = if is_minute { 60 } else { 86_400 };
+            store::minutes_as_bar(&self.pool, id, time, time + period).await
+        };
+        match stored {
             Ok(bar) => bar,
             Err(e) => {
                 tracing::warn!(group = %self.name, error = %e, "stored bar lookup failed");
@@ -267,29 +285,28 @@ impl Group {
             return;
         };
         let (id, ticker) = (inst.id, inst.ticker.clone());
-        for (interval, is_minute, period) in [("1m", true, 60), ("1D", false, 86_400)] {
+        let secs = q.time_ms.div_euclid(1000);
+        let day = if self.venue == Venue::Yahoo {
+            listed::session_day(native, secs)
+        } else {
+            secs - secs.rem_euclid(86_400)
+        };
+        let minute = secs - secs.rem_euclid(60);
+        for (interval, is_minute, bucket) in [("1m", true, minute), ("1D", false, day)] {
             let key = (id, is_minute);
-            let secs = q.time_ms.div_euclid(1000);
-            let bucket = secs - secs.rem_euclid(period);
             let running = match self.open_bars.get(&key).copied() {
                 Some((bar, _)) if bar.time > bucket => continue,
                 Some((bar, _)) if bar.time == bucket => Some(bar),
-                Some((bar, _)) => {
-                    self.process(id, &ticker, interval, bar, true).await;
+                Some((bar, closed)) => {
+                    if !closed {
+                        self.process(id, &ticker, interval, bar, true).await;
+                    }
                     None
                 }
                 // First quote since the start: the bar may be partly stored already.
                 None => self.stored_bar(key, bucket).await,
             };
-            let start = Bar {
-                time: bucket,
-                open: q.price,
-                high: q.price,
-                low: q.price,
-                close: q.price,
-                volume: 0.0,
-            };
-            let next = apply_trade(running.unwrap_or(start), false, period, q).unwrap_or(start);
+            let next = quoted_bar(running, bucket, q);
             self.open_bars.insert(key, (next, false));
             self.touched.insert(key);
         }
@@ -297,6 +314,67 @@ impl Group {
             self.seconds.apply(id, &open);
         }
         self.seconds.apply(id, q);
+    }
+
+    /// The venue's own newest bars: they complete what quotes sampled, and are the only live
+    /// source of markets the quote stream leaves out.
+    async fn on_chart(&mut self, native: &str, is_minute: bool, bars: &[Bar]) {
+        let Some(inst) = self.by_symbol.get(native) else {
+            return;
+        };
+        let (id, ticker) = (inst.id, inst.ticker.clone());
+        let interval = if is_minute { "1m" } else { "1D" };
+        let key = (id, is_minute);
+        // A recent quote is newer than the chart; an old one (stream down) must not outlive it.
+        let quoted = self
+            .quoted
+            .get(&id)
+            .is_some_and(|q| now_secs() - q.time_ms / 1000 < 60);
+        for &bar in bars {
+            match self.open_bars.get(&key).copied() {
+                // Finished: history only, clients never go back.
+                Some((running, _)) if bar.time < running.time => {
+                    self.dirty.insert((id, is_minute, bar.time), bar);
+                }
+                Some((running, _)) if bar.time == running.time => {
+                    let merged = if quoted {
+                        merge_kline(running, bar)
+                    } else {
+                        bar
+                    };
+                    if merged != running {
+                        self.open_bars.insert(key, (merged, false));
+                        self.process(id, &ticker, interval, merged, false).await;
+                    }
+                }
+                running => {
+                    if let Some((prev, false)) = running {
+                        self.process(id, &ticker, interval, prev, true).await;
+                    }
+                    self.open_bars.insert(key, (bar, false));
+                    self.process(id, &ticker, interval, bar, false).await;
+                }
+            }
+        }
+    }
+
+    /// Closes minutes nothing followed (see [`CLOSE_AFTER`]).
+    async fn close_quiet(&mut self) {
+        let now = now_secs();
+        let quiet: Vec<(i32, Bar)> = self
+            .open_bars
+            .iter()
+            .filter(|((_, is_minute), (bar, closed))| {
+                *is_minute && !closed && now - bar.time > CLOSE_AFTER
+            })
+            .map(|(&(id, _), &(bar, _))| (id, bar))
+            .collect();
+        for (id, bar) in quiet {
+            self.open_bars.insert((id, true), (bar, true));
+            if let Some(ticker) = self.tickers.get(&id).cloned() {
+                self.process(id, &ticker, "1m", bar, true).await;
+            }
+        }
     }
 
     /// Poll the latest 1m (and, less often, 1D) bars for venues with no kline stream.
@@ -314,9 +392,7 @@ impl Group {
         let natives: Vec<String> = self.by_symbol.keys().cloned().collect();
         let mut cycle = 0u32;
         loop {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
+            let now = now_secs();
             let refresh_day = cycle.is_multiple_of(5);
             for native in &natives {
                 self.poll_table(native, Table::Minute, "1m", 60, now).await;
@@ -674,6 +750,31 @@ fn second_open(prev: Option<Trade>, q: &Trade) -> Option<Trade> {
     })
 }
 
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs().cast_signed())
+}
+
+/// The bar of `bucket` after a quote in it.
+fn quoted_bar(running: Option<Bar>, bucket: i64, q: &Trade) -> Bar {
+    let bar = running.unwrap_or(Bar {
+        time: bucket,
+        open: q.price,
+        high: q.price,
+        low: q.price,
+        close: q.price,
+        volume: 0.0,
+    });
+    Bar {
+        high: bar.high.max(q.price),
+        low: bar.low.min(q.price),
+        close: q.price,
+        volume: bar.volume + q.qty,
+        ..bar
+    }
+}
+
 /// The open bar after a trade, or `None` when the trade doesn't belong to it: it is late
 /// (bar closed), or in a later bar the venue hasn't closed the current one for yet.
 /// `period` is the bar length in seconds (60, or 86 400 for UTC days).
@@ -744,6 +845,20 @@ mod tests {
         assert_eq!(up, bar(600, 10.0, 12.0, 9.0, 12.0, 6.0));
         let down = apply_trade(up, false, 60, &trade(8.0, 0.5, 659_999)).unwrap();
         assert_eq!(down, bar(600, 10.0, 12.0, 8.0, 8.0, 6.5));
+    }
+
+    #[test]
+    fn quotes_start_and_extend_the_bar_of_their_bucket() {
+        let q = |price, qty| Trade {
+            price,
+            qty,
+            time_ms: 0,
+        };
+        let first = quoted_bar(None, 60, &q(10.0, 5.0));
+        assert!((first.open - 10.0).abs() < 1e-9 && first.time == 60);
+        let next = quoted_bar(Some(first), 60, &q(9.0, 2.0));
+        assert!((next.open - 10.0).abs() < 1e-9 && (next.low - 9.0).abs() < 1e-9);
+        assert!((next.close - 9.0).abs() < 1e-9 && (next.volume - 7.0).abs() < 1e-9);
     }
 
     #[test]
