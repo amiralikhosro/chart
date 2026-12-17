@@ -54,33 +54,6 @@ pub async fn load_account(pool: &PgPool, account_id: &str) -> Result<Vec<Order>>
         .collect())
 }
 
-/// Latest 1m close of every symbol with open orders (seeds market-order prices).
-pub async fn latest_closes(pool: &PgPool) -> Result<Vec<(String, f64)>> {
-    let rows = sqlx::query(
-        "SELECT s.ticker, b.close FROM market.symbols s
-         JOIN LATERAL (SELECT close FROM market.bars_1m WHERE symbol_id = s.id ORDER BY ts DESC LIMIT 1) b ON true
-         WHERE s.ticker IN (SELECT DISTINCT ticker FROM paper_order WHERE status = 'open')",
-    )
-    .fetch_all(pool)
-    .await?;
-    Ok(rows
-        .iter()
-        .map(|r| (r.get("ticker"), r.get("close")))
-        .collect())
-}
-
-/// Latest stored 1m close of one symbol.
-pub async fn latest_close(pool: &PgPool, ticker: &str) -> Result<Option<f64>> {
-    Ok(sqlx::query_scalar(
-        "SELECT b.close FROM market.symbols s
-         JOIN LATERAL (SELECT close FROM market.bars_1m WHERE symbol_id = s.id ORDER BY ts DESC LIMIT 1) b ON true
-         WHERE s.ticker = $1",
-    )
-    .bind(ticker)
-    .fetch_optional(pool)
-    .await?)
-}
-
 /// Order summary as sent to the browser (`PaperEvent.order` in @repo/types).
 #[derive(Debug, Clone, Serialize)]
 pub struct OrderRef {
@@ -160,19 +133,22 @@ async fn finish(
     Ok(())
 }
 
-/// Executes `order_id` at `price`. `None` when the order is no longer open (cancelled,
-/// modified away or filled by a concurrent pass).
+/// Executes `order` at `price`. `None` when it is no longer open (cancelled or filled by a
+/// concurrent pass) or its limit/stop price changed since it was triggered.
 #[allow(clippy::too_many_lines)] // one transaction, read top to bottom
-pub async fn fill(pool: &PgPool, order_id: &str, price: f64) -> Result<Option<Outcome>> {
+pub async fn fill(pool: &PgPool, order: &Order, price: f64) -> Result<Option<Outcome>> {
+    let order_id = order.id.as_str();
     let mut tx = pool.begin().await?;
     let Some(r) = sqlx::query(
         "SELECT o.account_id::text, a.user_id, o.ticker, o.side::text AS side, o.type::text AS type,
                 o.qty, o.reduce_only, o.take_profit, o.stop_loss, o.oco_group::text AS oco_group
          FROM paper_order o JOIN paper_account a ON a.id = o.account_id
          WHERE o.id = $1::uuid AND o.status = 'open'
+           AND coalesce(o.limit_price, o.stop_price, 0) = $2
          FOR UPDATE OF o, a",
     )
     .bind(order_id)
+    .bind(order.price)
     .fetch_optional(&mut *tx)
     .await?
     else {
@@ -326,8 +302,11 @@ pub async fn fill(pool: &PgPool, order_id: &str, price: f64) -> Result<Option<Ou
         .execute(&mut *tx)
         .await?;
     }
-    // Flat: remaining reduce-only orders for the symbol have nothing left to close.
-    if applied.position.is_flat() {
+    // Closed or flipped: reduce-only orders of the old position have nothing left to close
+    // (left open, they would close the new one).
+    let closed = !current.is_flat()
+        && (applied.position.is_flat() || applied.position.qty.signum() != current.qty.signum());
+    if closed {
         sqlx::query(
             "UPDATE paper_order SET status = 'cancelled', reason = 'Position closed', updated_at = now()
              WHERE account_id = $1::uuid AND ticker = $2 AND reduce_only AND status = 'open'",

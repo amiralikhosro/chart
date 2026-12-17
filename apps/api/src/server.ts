@@ -48,11 +48,11 @@ const app = await buildApp({
     getUserId,
     // Tracked symbols only: untracked ones get no live prices, so orders would never fill.
     lastPrice: async (ticker) => {
-      const [row] = await sql<{ price: number }[]>`
-        SELECT st.price FROM market.symbols s
+      const [row] = await sql<{ price: number; quote: string }[]>`
+        SELECT st.price, s.quote FROM market.symbols s
         JOIN market.symbol_stats st ON st.symbol_id = s.id
         WHERE s.ticker = ${ticker} AND s.tier IS NOT NULL`;
-      return row ? Number(row.price) : null;
+      return row ? { price: Number(row.price), quote: row.quote } : null;
     },
   },
   probes: { db: () => sql`select 1`, redis: () => redis.ping() },

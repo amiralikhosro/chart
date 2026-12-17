@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use broker::db;
-use broker::engine::{Book, Order, Tick, Trigger};
+use broker::engine::{Book, Tick, Trigger};
 use futures_util::StreamExt;
 use redis::AsyncCommands;
 use serde::Deserialize;
@@ -33,6 +33,32 @@ struct Ctx {
     book: Mutex<Book>,
     /// Fills run one at a time, in trigger order: no two fills of an account interleave.
     queue: mpsc::UnboundedSender<Trigger>,
+    /// Held from reading open orders to applying them, so an older read never overwrites
+    /// a newer one.
+    loading: Mutex<()>,
+}
+
+/// Safety net for change notifications lost while the database was unreachable.
+const RELOAD_EVERY: Duration = Duration::from_secs(60);
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0))
+}
+
+/// Ctrl+C, or the SIGTERM `docker stop` sends.
+async fn shutdown_signal() {
+    use tokio::signal::unix::{SignalKind, signal};
+    match signal(SignalKind::terminate()) {
+        Ok(mut term) => tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = term.recv() => {}
+        },
+        Err(_) => {
+            let _ = tokio::signal::ctrl_c().await;
+        }
+    }
 }
 
 #[tokio::main]
@@ -53,6 +79,7 @@ async fn main() -> Result<()> {
         redis: client.get_connection_manager().await?,
         book: Mutex::new(Book::default()),
         queue,
+        loading: Mutex::new(()),
         pool,
     });
 
@@ -62,10 +89,11 @@ async fn main() -> Result<()> {
     reload_all(&ctx).await?;
     tokio::spawn(execute(ctx.clone(), triggers));
     tokio::spawn(watch_changes(ctx.clone(), listener));
+    tokio::spawn(reload_periodically(ctx.clone()));
 
     tokio::select! {
         () = watch_prices(ctx.clone(), client) => {}
-        _ = tokio::signal::ctrl_c() => tracing::info!("shutting down"),
+        () = shutdown_signal() => tracing::info!("shutting down"),
     }
     Ok(())
 }
@@ -76,25 +104,13 @@ fn enqueue(ctx: &Ctx, triggers: Vec<Trigger>) {
     }
 }
 
-/// Seeds the last price of symbols the book has none for (market orders fill at once).
-async fn seed_prices(ctx: &Ctx, orders: &[Order]) {
-    for o in orders {
-        if ctx.book.lock().await.has_price(&o.ticker) {
-            continue;
-        }
-        match db::latest_close(&ctx.pool, &o.ticker).await {
-            Ok(Some(close)) => ctx.book.lock().await.seed(&o.ticker, close),
-            Ok(None) => {}
-            Err(e) => tracing::warn!(error = %e, ticker = %o.ticker, "price seed failed"),
-        }
-    }
-}
-
 async fn reload_account(ctx: &Ctx, account_id: &str) {
+    let _loading = ctx.loading.lock().await;
     match db::load_account(&ctx.pool, account_id).await {
         Ok(orders) => {
-            seed_prices(ctx, &orders).await;
-            let t = ctx.book.lock().await.replace_account(account_id, orders);
+            let mut book = ctx.book.lock().await;
+            let t = book.replace_account(account_id, orders, unix_now());
+            drop(book);
             enqueue(ctx, t);
         }
         Err(e) => tracing::error!(error = %e, account = account_id, "reload failed"),
@@ -102,27 +118,23 @@ async fn reload_account(ctx: &Ctx, account_id: &str) {
 }
 
 async fn reload_all(ctx: &Ctx) -> Result<()> {
+    let _loading = ctx.loading.lock().await;
     let all = db::load_all(&ctx.pool).await?;
-    match db::latest_closes(&ctx.pool).await {
-        Ok(closes) => {
-            let mut b = ctx.book.lock().await;
-            for (t, c) in &closes {
-                b.seed(t, *c);
-            }
-        }
-        Err(e) => tracing::warn!(error = %e, "could not seed last prices"),
-    }
-    let mut triggers = Vec::new();
-    {
-        let mut b = ctx.book.lock().await;
-        b.clear();
-        for (account, orders) in all {
-            triggers.extend(b.replace_account(&account, orders));
-        }
-        tracing::info!(open = b.len(), "open orders loaded");
-    }
+    let mut book = ctx.book.lock().await;
+    let triggers = book.replace_all(all, unix_now());
+    tracing::debug!(open = book.len(), "open orders loaded");
+    drop(book);
     enqueue(ctx, triggers);
     Ok(())
+}
+
+async fn reload_periodically(ctx: Arc<Ctx>) {
+    loop {
+        tokio::time::sleep(RELOAD_EVERY).await;
+        if let Err(e) = reload_all(&ctx).await {
+            tracing::error!(error = %e, "periodic reload failed");
+        }
+    }
 }
 
 async fn watch_changes(ctx: Arc<Ctx>, mut listener: PgListener) {
@@ -147,7 +159,7 @@ async fn watch_changes(ctx: Arc<Ctx>, mut listener: PgListener) {
 async fn execute(ctx: Arc<Ctx>, mut triggers: mpsc::UnboundedReceiver<Trigger>) {
     while let Some(t) = triggers.recv().await {
         let account = t.order.account_id.clone();
-        match db::fill(&ctx.pool, &t.order.id, t.price).await {
+        match db::fill(&ctx.pool, &t.order, t.price).await {
             Ok(Some(out)) => {
                 tracing::info!(
                     order = %t.order.id, ticker = %t.order.ticker, price = t.price,
@@ -162,7 +174,7 @@ async fn execute(ctx: Arc<Ctx>, mut triggers: mpsc::UnboundedReceiver<Trigger>) 
                     tracing::warn!(error = %e, "publish failed");
                 }
             }
-            Ok(None) => {} // no longer open
+            Ok(None) => {} // no longer open, or repriced meanwhile
             Err(e) => tracing::error!(error = %e, order = %t.order.id, "fill failed"),
         }
         // Brackets/OCO changed the account's open orders (and a failed fill must return).
@@ -205,7 +217,7 @@ async fn price_loop(ctx: &Arc<Ctx>, client: &redis::Client) -> redis::RedisResul
             low: b.low,
             close: b.close,
         };
-        let t = ctx.book.lock().await.on_tick(&m.ticker, tick);
+        let t = ctx.book.lock().await.on_tick(&m.ticker, tick, unix_now());
         enqueue(ctx, t);
     }
     Ok(())
