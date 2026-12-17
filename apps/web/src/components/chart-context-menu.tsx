@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
+import { useAccess } from '@/lib/access';
 import {
   addHorizontalLine,
   cloneDrawing,
@@ -28,6 +29,7 @@ export function ChartContextMenu({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const s = useWorkspace();
+  const { can } = useAccess();
   const chart = s.chart;
   const d = menu.id ? s.drawings[s.ticker]?.find((x) => x.id === menu.id) : undefined;
   const price = menu.price === null ? null : Number(menu.price.toPrecision(8));
@@ -108,7 +110,13 @@ export function ChartContextMenu({
         : [
             ...(price !== null && menu.time !== null
               ? [
-                  item(`Add alert at ${price}`, () => s.setAlertDraft({ ticker: s.ticker, price })),
+                  ...(can('alerts')
+                    ? [
+                        item(`Add alert at ${price}`, () =>
+                          s.setAlertDraft({ ticker: s.ticker, price }),
+                        ),
+                      ]
+                    : []),
                   item(`Horizontal line at ${price}`, () => addHorizontalLine(price, menu.time!)),
                   item('Copy price', () => {
                     void navigator.clipboard

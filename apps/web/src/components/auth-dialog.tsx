@@ -149,7 +149,10 @@ export function AuthDialog({ onClose }: { onClose: () => void }) {
 
         {step.kind === 'signin' && (
           <form action={(f) => void signIn(f)}>
-            <Lead>Your layouts, drawings, alerts and indicators sync to your account.</Lead>
+            <Lead>
+              Adds alerts, paper trading, scripts, bar replay and multi-chart layouts, and syncs
+              your work to your account.
+            </Lead>
             <EmailField value={email} onChange={setEmail} />
             <PasswordField
               label="Password"

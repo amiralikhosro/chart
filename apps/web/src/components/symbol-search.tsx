@@ -8,7 +8,9 @@ import { CoinIcon } from '@/components/coin-icon';
 import { searchSymbols } from '@/lib/api';
 import { fetchExchanges } from '@/lib/markets-api';
 import { symbolOf } from '@/lib/format';
+import { EXCHANGE_DETAIL } from '@/lib/search-options';
 import { useWorkspace } from '@/lib/store';
+import { SearchSelect } from './search-select';
 
 export function SymbolSearch() {
   const searchOpen = useWorkspace((s) => s.searchOpen);
@@ -102,44 +104,70 @@ export function SymbolSearch() {
         aria-label="Symbol search"
         className="w-[min(560px,92vw)] overflow-hidden rounded-lg border border-border bg-surface shadow-menu"
       >
-        <input
-          ref={inputRef}
-          value={q}
-          onChange={(e) => {
-            setQ(e.target.value.toUpperCase());
-            setActive(0);
-            setPendingEnter(false);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') setSearchOpen(false);
-            else if (e.key === 'ArrowDown') {
-              e.preventDefault();
-              setActive((a) => Math.min(a + 1, items.length - 1));
-            } else if (e.key === 'ArrowUp') {
-              e.preventDefault();
-              setActive((a) => Math.max(a - 1, 0));
-            } else if (e.key === 'Enter') {
-              // Picking closes the dialog and focus returns to the button that opened it:
-              // without this the same Enter would "click" that button and reopen search.
-              e.preventDefault();
-              if (settled && items[active]) choose(items[active].ticker);
-              else setPendingEnter(true);
+        <div className="flex items-center border-b border-border">
+          <input
+            ref={inputRef}
+            value={q}
+            onChange={(e) => {
+              setQ(e.target.value.toUpperCase());
+              setActive(0);
+              setPendingEnter(false);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') setSearchOpen(false);
+              else if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                setActive((a) => Math.min(a + 1, items.length - 1));
+              } else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                setActive((a) => Math.max(a - 1, 0));
+              } else if (e.key === 'Enter') {
+                // Picking closes the dialog and focus returns to the button that opened it:
+                // without this the same Enter would "click" that button and reopen search.
+                e.preventDefault();
+                if (settled && items[active]) choose(items[active].ticker);
+                else setPendingEnter(true);
+              }
+            }}
+            placeholder={
+              searchMode === 'compare'
+                ? 'Compare with…'
+                : searchMode === 'watchlist'
+                  ? 'Add to watchlist…'
+                  : 'Search symbol'
             }
-          }}
-          placeholder={
-            searchMode === 'compare'
-              ? 'Compare with…'
-              : searchMode === 'watchlist'
-                ? 'Add to watchlist…'
-                : 'Search symbol'
-          }
-          aria-label="Search symbol"
-          role="combobox"
-          aria-expanded="true"
-          aria-controls={listId}
-          aria-activedescendant={items[active] ? `${listId}-${active}` : undefined}
-          className="w-full border-b border-border bg-transparent px-4 py-3 text-base outline-none placeholder:text-fg-muted"
-        />
+            aria-label="Search symbol"
+            role="combobox"
+            aria-expanded="true"
+            aria-controls={listId}
+            aria-activedescendant={items[active] ? `${listId}-${active}` : undefined}
+            className="min-w-0 flex-1 bg-transparent px-4 py-3 text-base outline-none placeholder:text-fg-muted"
+          />
+          <SearchSelect
+            label={`Provider: ${exchange || 'all'}`}
+            value={exchange}
+            options={[
+              { value: '', label: 'All providers' },
+              ...(exchanges.data ?? []).map((x) => ({
+                value: x.id,
+                label: x.id,
+                detail: EXCHANGE_DETAIL[x.id],
+                trailing: (
+                  <span className="font-mono text-xs tabular-nums text-fg-muted">{x.symbols}</span>
+                ),
+              })),
+            ]}
+            onChange={(id) => {
+              setExchange(id);
+              setActive(0);
+              inputRef.current?.focus();
+            }}
+            placeholder="Search providers"
+            className="mr-3"
+          >
+            {exchange || 'All providers'}
+          </SearchSelect>
+        </div>
         <div
           role="tablist"
           aria-label="Market"
@@ -173,32 +201,6 @@ export function SymbolSearch() {
               }`}
             >
               {label}
-            </button>
-          ))}
-        </div>
-        <div
-          role="tablist"
-          aria-label="Provider"
-          className="flex gap-1 overflow-x-auto border-b border-border px-3 py-1.5"
-        >
-          {[{ id: '', symbols: 0 }, ...(exchanges.data ?? [])].map((x) => (
-            <button
-              key={x.id || 'all'}
-              type="button"
-              role="tab"
-              aria-selected={exchange === x.id}
-              onClick={() => {
-                setExchange(x.id);
-                setActive(0);
-                inputRef.current?.focus();
-              }}
-              className={`shrink-0 rounded-full border px-2.5 py-0.5 text-xs ${
-                exchange === x.id
-                  ? 'border-accent bg-accent/15 text-fg'
-                  : 'border-border text-fg-muted hover:text-fg'
-              }`}
-            >
-              {x.id ? `${x.id} · ${x.symbols}` : 'All providers'}
             </button>
           ))}
         </div>
