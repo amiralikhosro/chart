@@ -152,7 +152,7 @@ async fn main() -> Result<()> {
     Ok(())
 }
 
-/// The venue's tracked symbols with tiers: an `INGEST_SYMBOLS` pin (Binance spot only), else
+/// The venue's tracked symbols with tiers: an `INGEST_SYMBOLS_<VENUE>` pin, else
 /// the top by volume, sized by `INGEST_MAX_SYMBOLS[_<VENUE>]` / `INGEST_TOP[_<VENUE>]`.
 async fn select_universe(
     venue: Venue,
@@ -178,24 +178,56 @@ async fn select_universe(
         size("INGEST_MAX_SYMBOLS", max_default),
         size("INGEST_TOP", top_default),
     );
-    Ok(match std::env::var("INGEST_SYMBOLS") {
-        // An explicit list pins Binance's symbols (all top tier).
-        Ok(list) if venue == Venue::Binance && !list.trim().is_empty() => {
-            let symbols: Vec<String> = list
-                .split(',')
-                .map(|s| s.trim().to_uppercase())
-                .filter(|s| !s.is_empty())
-                .collect();
-            let metas = rest.exchange_info(&symbols).await.context("exchangeInfo")?;
-            universe::select(metas, tickers, usize::MAX, usize::MAX)
-        }
-        _ => universe::select(
-            venue.universe(rest).await.context("universe")?,
-            tickers,
-            max,
-            top,
-        ),
+    let Some(pins) = pinned(venue) else {
+        let metas = venue.universe(rest).await.context("universe")?;
+        return Ok(universe::select(metas, tickers, max, top));
+    };
+    // An explicit list: all top tier.
+    let metas = if venue == Venue::Binance {
+        rest.exchange_info(&pins).await.context("exchangeInfo")?
+    } else {
+        let mut metas = venue.universe(rest).await.context("universe")?;
+        metas.retain(|m| pins.contains(&m.symbol));
+        metas
+    };
+    for missing in pins
+        .iter()
+        .filter(|p| !metas.iter().any(|m| m.symbol == **p))
+    {
+        tracing::warn!(
+            venue = venue.key(),
+            symbol = missing,
+            "pinned symbol not listed"
+        );
+    }
+    Ok(universe::select(metas, tickers, usize::MAX, usize::MAX))
+}
+
+/// The symbols `INGEST_SYMBOLS_<VENUE>` limits a venue to (`INGEST_SYMBOLS` is Binance spot's).
+fn pinned(venue: Venue) -> Option<Vec<String>> {
+    let list = |key: &str| parse_pins(venue, &std::env::var(key).ok()?);
+    list(&format!("INGEST_SYMBOLS_{}", venue.key())).or_else(|| {
+        (venue == Venue::Binance)
+            .then(|| list("INGEST_SYMBOLS"))
+            .flatten()
     })
+}
+
+/// `btcusdt, SOLUSDT` as our symbols; perpetuals may be written without their `.P`.
+fn parse_pins(venue: Venue, list: &str) -> Option<Vec<String>> {
+    let pins: Vec<String> = list
+        .split(',')
+        .map(|s| s.trim().to_uppercase())
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            if s.ends_with(venue.suffix()) {
+                s
+            } else {
+                s + venue.suffix()
+            }
+        })
+        .collect();
+    (!pins.is_empty()).then_some(pins)
 }
 
 /// Base asset of a venue symbol (`BTCUSDT` / `GOLDUSDT.P` → `BTC` / `GOLD`).
@@ -473,7 +505,19 @@ async fn register_cached(
     days_standard: i64,
     deep_bases: &std::collections::HashSet<String>,
 ) -> Result<(Vec<Instrument>, HashMap<String, i32>)> {
-    let cached = store::load_tracked(pool, venue).await?;
+    let pins = pinned(venue);
+    if let Some(pins) = &pins {
+        let tickers: Vec<String> = pins
+            .iter()
+            .map(|p| format!("{}:{p}", venue.exchange()))
+            .collect();
+        store::track(pool, &tickers).await?;
+    }
+    let mut cached = store::load_tracked(pool, venue).await?;
+    // The others stay tracked: without the venue's list they could not be found again.
+    if let Some(pins) = &pins {
+        cached.retain(|row| pins.iter().any(|p| p == row.symbol()));
+    }
     if cached.is_empty() {
         return Err(rest_err);
     }
@@ -529,6 +573,20 @@ mod tests {
         assert_eq!(base_of("UGOLDUSDT"), "UGOLD");
         assert_eq!(base_of("BTCUSD"), "BTC");
         assert_eq!(base_of("ETHUSD.P"), "ETH");
+    }
+
+    #[test]
+    fn pins_are_written_as_our_symbols() {
+        let pins = |venue, list| parse_pins(venue, list).unwrap_or_default();
+        assert_eq!(
+            pins(Venue::Lbank, "btcusdt, SOLUSDT,"),
+            ["BTCUSDT", "SOLUSDT"]
+        );
+        assert_eq!(
+            pins(Venue::LbankPerp, "GOLDUSDT,BTCUSDT.P"),
+            ["GOLDUSDT.P", "BTCUSDT.P"]
+        );
+        assert_eq!(parse_pins(Venue::Lbank, " , "), None);
     }
 
     #[test]

@@ -109,6 +109,17 @@ impl CachedSymbol {
     }
 }
 
+/// Tracks known symbols again (those of a pinned list).
+pub async fn track(pool: &PgPool, tickers: &[String]) -> Result<u64> {
+    let done = sqlx::query(
+        "UPDATE market.symbols SET tier = 'top' WHERE ticker = ANY($1) AND tier IS NULL",
+    )
+    .bind(tickers)
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected())
+}
+
 /// Tracked symbols of a venue, volume-ranked. Listed markets span several exchanges.
 pub async fn load_tracked(pool: &PgPool, venue: Venue) -> Result<Vec<CachedSymbol>> {
     let rows = if venue == Venue::Yahoo {
