@@ -4,6 +4,7 @@ import cors from '@fastify/cors';
 import rateLimit from '@fastify/rate-limit';
 import Fastify from 'fastify';
 import type { Auth } from './lib/auth';
+import { closeUserEvents } from './lib/user-stream';
 import { authRoutes } from './routes/auth';
 import { healthRoutes, type HealthProbes } from './routes/health';
 import { marketRoutes } from './routes/market';
@@ -40,13 +41,28 @@ export interface AppDeps {
   paper?: Omit<PaperDeps, 'webOrigin'>;
   push?: { repo: PushRepo; getUserId: GetUserId; publicKey: string | null };
   logger?: boolean;
+  /** Reverse proxies whose X-Forwarded-For is believed (`TRUST_PROXY`). */
+  trustProxy?: number | string[] | false;
   /** Requests per IP per minute (tests raise it). */
   rateLimitPerMinute?: number;
 }
 
+/** A hop count trusts the nearest that many proxies. */
+const trust = (p: AppDeps['trustProxy']) =>
+  typeof p === 'number' ? (_address: string, hop: number) => hop < p : (p ?? false);
+
 export async function buildApp(deps: AppDeps) {
   const webOrigins = Array.isArray(deps.webOrigin) ? deps.webOrigin : [deps.webOrigin];
-  const app = Fastify({ logger: deps.logger ?? false });
+  const app = Fastify({ logger: deps.logger ?? false, trustProxy: trust(deps.trustProxy) });
+  // Event streams never end by themselves: without this, closing would wait for them forever.
+  app.addHook('preClose', closeUserEvents);
+  app.setErrorHandler((err: Error & { statusCode?: number }, req, reply) => {
+    const status = err.statusCode ?? 500;
+    if (status < 500) return reply.code(status).send(err);
+    // Database messages name tables and values: they belong in the log only.
+    req.log.error(err);
+    return reply.code(500).send({ error: 'internal', message: 'Something went wrong' });
+  });
   await app.register(cors, {
     origin: webOrigins.length === 1 ? webOrigins[0] : webOrigins,
     credentials: true,

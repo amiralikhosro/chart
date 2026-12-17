@@ -1,3 +1,4 @@
+import { mailLimiter } from './auth';
 import { memoryAdapter } from 'better-auth/adapters/memory';
 import { describe, expect, it } from 'vitest';
 import { buildApp } from '../app';
@@ -169,7 +170,9 @@ describe('auth helpers', () => {
     expect(() =>
       createMailer({ NODE_ENV: 'production', RESEND_API_KEY: undefined, MAIL_FROM: 'a@b.co' }),
     ).toThrow(/RESEND_API_KEY/);
-    expect(() => createMailer({ NODE_ENV: 'development', MAIL_FROM: 'a@b.co' }, () => {})).not.toThrow();
+    expect(() =>
+      createMailer({ NODE_ENV: 'development', MAIL_FROM: 'a@b.co' }, () => {}),
+    ).not.toThrow();
   });
 
   it('production uses Resend when a key is set', () => {
@@ -180,5 +183,18 @@ describe('auth helpers', () => {
         MAIL_FROM: 'Charting <onboarding@resend.dev>',
       }),
     ).not.toThrow();
+  });
+});
+
+describe('mailLimiter', () => {
+  it('caps the codes sent to one address, whoever asks', () => {
+    let t = 0;
+    const may = mailLimiter(() => t);
+    const sent = Array.from({ length: 10 }, () => may('A@b.co')).filter(Boolean);
+    expect(sent).toHaveLength(8);
+    expect(may(' a@B.co ')).toBe(false);
+    expect(may('other@b.co')).toBe(true);
+    t = 3_600_000;
+    expect(may('a@b.co')).toBe(true);
   });
 });

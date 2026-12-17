@@ -28,6 +28,7 @@ const redis = new Redis(env.REDIS_URL, { lazyConnect: true, maxRetriesPerRequest
 const app = await buildApp({
   webOrigin: env.webOrigins,
   logger: true,
+  trustProxy: env.TRUST_PROXY,
   auth,
   market: createMarketRepo(sql),
   layouts: { repo: createLayoutRepo(db), getUserId },
@@ -38,7 +39,8 @@ const app = await buildApp({
     stream: createAlertStream(subscriber),
     getUserId,
     knownTicker: async (ticker) =>
-      (await sql`SELECT 1 FROM market.symbols WHERE ticker = ${ticker}`).length > 0,
+      (await sql`SELECT 1 FROM market.symbols WHERE ticker = ${ticker} AND tier IS NOT NULL`)
+        .length > 0,
     checkScript: checkScriptAlert,
   },
   push: { repo: createPushRepo(db), getUserId, publicKey: env.VAPID_PUBLIC_KEY ?? null },
@@ -59,6 +61,8 @@ const app = await buildApp({
 });
 
 const shutdown = async () => {
+  // `docker stop` kills after 10 s: leave by ourselves before that, whatever still hangs.
+  setTimeout(() => process.exit(1), 8_000).unref();
   await app.close();
   await Promise.allSettled([sql.end(), redis.quit(), subscriber.quit()]);
   process.exit(0);

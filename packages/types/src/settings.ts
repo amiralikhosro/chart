@@ -33,6 +33,9 @@ export const SavedScreenRecord = z.object({
   columns: z.array(z.string().max(16)).max(20),
 });
 
+/** There are about 50 drawing tools; records are keyed by tool. */
+const fewTools = (r: object) => Object.keys(r).length <= 200;
+
 export const UserSettings = z.object({
   theme: z.enum(['dark', 'light']).optional(),
   /** 'local' or an IANA zone. */
@@ -40,8 +43,14 @@ export const UserSettings = z.object({
   seriesStyle: SeriesStyleRecord.optional(),
   gridLines: z.object({ vert: z.boolean(), horz: z.boolean() }).optional(),
   savedColors: z.array(Color).max(32).optional(),
-  toolPresets: z.record(ToolId, z.array(ToolPresetRecord).max(50)).optional(),
-  toolDefaultPresets: z.record(ToolId, z.string().max(64)).optional(),
+  toolPresets: z
+    .record(ToolId, z.array(ToolPresetRecord).max(50))
+    .refine(fewTools, 'too many tools')
+    .optional(),
+  toolDefaultPresets: z
+    .record(ToolId, z.string().max(64))
+    .refine(fewTools, 'too many tools')
+    .optional(),
   favoriteTools: z.array(ToolId).max(64).optional(),
   screenerColumns: z.array(z.string().max(16)).max(20).optional(),
   screens: z.array(SavedScreenRecord).max(30).optional(),

@@ -30,7 +30,7 @@ export interface LayoutRepo {
 
 type Row = typeof layout.$inferSelect;
 
-const summary = (r: Row): LayoutSummary => ({
+const summary = (r: Pick<Row, 'id' | 'name' | 'version' | 'updatedAt'>): LayoutSummary => ({
   id: r.id,
   name: r.name,
   version: r.version,
@@ -43,7 +43,13 @@ export function createLayoutRepo(db: Db): LayoutRepo {
   const list = async (userId: string) =>
     (
       await db
-        .select()
+        // Not `state`: up to megabytes per layout, and lists don't show it.
+        .select({
+          id: layout.id,
+          name: layout.name,
+          version: layout.version,
+          updatedAt: layout.updatedAt,
+        })
         .from(layout)
         .where(eq(layout.userId, userId))
         .orderBy(desc(layout.updatedAt))

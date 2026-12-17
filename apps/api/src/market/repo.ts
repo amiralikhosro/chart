@@ -199,8 +199,10 @@ export function createMarketRepo(sql: Sql, depthSource = createDepthSource()): M
 
     async quotes(tickers) {
       if (tickers.length === 0) return [];
-      const rows = await sql<{ ticker: string; open: number; close: number; time: string }[]>`
-        SELECT s.ticker, d.open, d.close, extract(epoch FROM d.ts)::bigint AS time
+      const rows = await sql<
+        { ticker: string; open: number; close: number; time: string; price_precision: number }[]
+      >`
+        SELECT s.ticker, s.price_precision, d.open, d.close, extract(epoch FROM d.ts)::bigint AS time
         FROM market.symbols s
         CROSS JOIN LATERAL (
           SELECT open, close, ts FROM market.bars_1d
@@ -213,6 +215,7 @@ export function createMarketRepo(sql: Sql, depthSource = createDepthSource()): M
         dayOpen: r.open,
         changePct: r.open === 0 ? 0 : ((r.close - r.open) / r.open) * 100,
         time: Number(r.time),
+        pricePrecision: r.price_precision,
       }));
     },
 
