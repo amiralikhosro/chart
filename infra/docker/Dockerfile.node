@@ -32,10 +32,9 @@ ENV NODE_ENV=production \
     RUN_DB_MIGRATE=1
 COPY --from=build /deploy/api ./
 COPY --from=build /app/apps/api/drizzle ./drizzle
-COPY infra/docker/drizzle.migrate.config.ts ./drizzle.config.ts
+COPY infra/docker/migrate.mjs ./migrate.mjs
 COPY infra/docker/api-entrypoint.sh /entrypoint.sh
-RUN npm install -g drizzle-kit@0.31.11 \
-  && sed -i 's/\r$//' /entrypoint.sh \
+RUN sed -i 's/\r$//' /entrypoint.sh \
   && chmod +x /entrypoint.sh
 EXPOSE 4000
 ENTRYPOINT ["/entrypoint.sh"]

@@ -19,6 +19,7 @@ import { useDocumentTitle } from '@/lib/use-document-title';
 import { cloneDrawing, copyDrawing, pasteDrawing, stepDrawingHistory } from '@/lib/drawing-actions';
 import { ChartContextMenu } from './chart-context-menu';
 import { ProviderSwitcher } from './provider-switcher';
+import { useAccess } from '@/lib/access';
 import { useWorkspace } from '@/lib/store';
 import { useLayoutSync } from '@/lib/use-layout-sync';
 import { layoutSync } from '@/lib/layout-sync';
@@ -91,7 +92,11 @@ export function Workspace() {
     void Promise.resolve(useWorkspace.persist.rehydrate()).then(openLinkedSymbol);
     void useScriptEditor.persist.rehydrate();
   }, []);
-  const editorOpen = useScriptEditor((s) => s.open);
+  const { can } = useAccess();
+  const panelTab = useScriptEditor((s) => s.tab);
+  // The open panel is persisted: a guest must not get it back from an earlier sign-in.
+  const editorOpen =
+    useScriptEditor((s) => s.open) && can(panelTab === 'trading' ? 'paperTrading' : 'scripts');
 
   // One keyboard handler for the workspace, acting on the active chart (not one per chart).
   useEffect(() => {
@@ -176,7 +181,6 @@ export function Workspace() {
   useLayoutSync();
   useAlertStream();
   usePaperStream();
-  const panelTab = useScriptEditor((s) => s.tab);
   const alertDraft = useWorkspace((s) => s.alertDraft);
   const setAlertDraft = useWorkspace((s) => s.setAlertDraft);
   const replayPicking = useWorkspace((s) => s.replayPick !== null);
@@ -237,8 +241,12 @@ export function Workspace() {
         <ScaleMenu />
         <span className="mx-2 h-5 w-px bg-border" aria-hidden />
         <IndicatorsMenu />
-        <LayoutGridMenu />
-        <SecondTimeframeMenu />
+        {can('multiChart') && (
+          <>
+            <LayoutGridMenu />
+            <SecondTimeframeMenu />
+          </>
+        )}
         <Button
           variant="ghost"
           className="px-2!"
@@ -249,60 +257,68 @@ export function Workspace() {
           <ToolIcon tool="compare" />
           <span className="hidden xl:inline">Compare</span>
         </Button>
-        <Button
-          variant="ghost"
-          className="px-2!"
-          aria-pressed={replayPicking}
-          onClick={() => {
-            const s = useWorkspace.getState();
-            s.setReplayPick(s.replayPick ? null : s.activeChart);
-          }}
-          aria-label="Replay"
-          title="Replay"
-        >
-          <ToolIcon tool="replay" />
-          <span className="hidden xl:inline">Replay</span>
-        </Button>
-        <Button
-          variant="ghost"
-          className="px-2!"
-          aria-pressed={editorOpen && panelTab !== 'trading'}
-          onClick={() => {
-            const s = useScriptEditor.getState();
-            if (editorOpen && s.tab !== 'trading') s.setOpen(false);
-            else s.setTab('editor');
-          }}
-          aria-label="Script"
-          title="Script"
-        >
-          <ToolIcon tool="script" />
-          <span className="hidden xl:inline">Script</span>
-        </Button>
-        <Button
-          variant="ghost"
-          className="px-2!"
-          aria-pressed={editorOpen && panelTab === 'trading'}
-          onClick={() => {
-            const s = useScriptEditor.getState();
-            if (editorOpen && s.tab === 'trading') s.setOpen(false);
-            else s.setTab('trading');
-          }}
-          aria-label="Trade"
-          title="Trade"
-        >
-          <ToolIcon tool="trade" />
-          <span className="hidden xl:inline">Trade</span>
-        </Button>
-        <Button
-          variant="ghost"
-          className="px-2!"
-          onClick={() => setAlertDraft({ ticker })}
-          aria-label="Create alert"
-          title="Create alert"
-        >
-          <ToolIcon tool="bell" />
-          <span className="hidden xl:inline">Alert</span>
-        </Button>
+        {can('replay') && (
+          <Button
+            variant="ghost"
+            className="px-2!"
+            aria-pressed={replayPicking}
+            onClick={() => {
+              const s = useWorkspace.getState();
+              s.setReplayPick(s.replayPick ? null : s.activeChart);
+            }}
+            aria-label="Replay"
+            title="Replay"
+          >
+            <ToolIcon tool="replay" />
+            <span className="hidden xl:inline">Replay</span>
+          </Button>
+        )}
+        {can('scripts') && (
+          <Button
+            variant="ghost"
+            className="px-2!"
+            aria-pressed={editorOpen && panelTab !== 'trading'}
+            onClick={() => {
+              const s = useScriptEditor.getState();
+              if (editorOpen && s.tab !== 'trading') s.setOpen(false);
+              else s.setTab('editor');
+            }}
+            aria-label="Script"
+            title="Script"
+          >
+            <ToolIcon tool="script" />
+            <span className="hidden xl:inline">Script</span>
+          </Button>
+        )}
+        {can('paperTrading') && (
+          <Button
+            variant="ghost"
+            className="px-2!"
+            aria-pressed={editorOpen && panelTab === 'trading'}
+            onClick={() => {
+              const s = useScriptEditor.getState();
+              if (editorOpen && s.tab === 'trading') s.setOpen(false);
+              else s.setTab('trading');
+            }}
+            aria-label="Trade"
+            title="Trade"
+          >
+            <ToolIcon tool="trade" />
+            <span className="hidden xl:inline">Trade</span>
+          </Button>
+        )}
+        {can('alerts') && (
+          <Button
+            variant="ghost"
+            className="px-2!"
+            onClick={() => setAlertDraft({ ticker })}
+            aria-label="Create alert"
+            title="Create alert"
+          >
+            <ToolIcon tool="bell" />
+            <span className="hidden xl:inline">Alert</span>
+          </Button>
+        )}
         <div className="ml-auto flex items-center gap-1">
           <SnapshotButton />
           <LayoutMenu />
@@ -363,7 +379,7 @@ export function Workspace() {
       {drawingSettings && (
         <DrawingSettings id={drawingSettings} onClose={() => setDrawingSettings(null)} />
       )}
-      {alertDraft && (
+      {alertDraft && can('alerts') && (
         <AlertDialog
           ticker={alertDraft.ticker}
           initialPrice={alertDraft.price}
@@ -403,10 +419,14 @@ const GRID_CLASS: Record<string, string> = {
 
 function ChartGrid() {
   const grid = useWorkspace((s) => s.grid);
-  const ids = useWorkspace(useShallow((s) => s.charts.map((c) => c.id)));
+  const all = useWorkspace(useShallow((s) => s.charts.map((c) => c.id)));
   const active = useWorkspace((s) => s.activeChart);
+  const { viewer, can } = useAccess();
+  // Guests see the active chart of a saved grid; the others stay in the workspace for later.
+  const single = viewer === 'guest' && !can('multiChart');
+  const ids = single ? [active] : all;
   return (
-    <div className={`grid h-full gap-px bg-border ${GRID_CLASS[grid]}`}>
+    <div className={`grid h-full gap-px bg-border ${GRID_CLASS[single ? '1' : grid]}`}>
       {ids.map((id) => (
         <div
           key={id}

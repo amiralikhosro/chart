@@ -10,6 +10,7 @@ import {
   supports,
   type ParamSpec,
 } from '@/lib/indicators';
+import { useAccess } from '@/lib/access';
 import { useScriptEditor } from '@/lib/script-editor-state';
 import { useScriptResults } from '@/lib/script-results';
 import { inputValues, scriptLabel, type ScriptMeta } from '@/lib/scripts';
@@ -29,6 +30,7 @@ export function StudyChips({
   const removeStudy = useWorkspace((s) => s.removeStudy);
   const setStudyHidden = useWorkspace((s) => s.setStudyHidden);
   const results = useScriptResults((s) => s.byUid);
+  const { can } = useAccess();
   const [editing, setEditing] = useState<string | null>(null);
   if (studies.length === 0) return null;
   return (
@@ -86,7 +88,7 @@ export function StudyChips({
             >
               {error ? `${short} — error` : short}
             </button>
-            {isScript && (
+            {isScript && can('scripts') && (
               <button
                 type="button"
                 aria-label={`Edit ${full}`}

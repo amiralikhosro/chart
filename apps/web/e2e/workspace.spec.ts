@@ -174,6 +174,64 @@ async function mockBackend(page: Page, opts: { session?: object | null } = {}) {
   };
 }
 
+/** A signed-in visitor with one account layout that stores what is saved to it. */
+async function mockMember(page: Page) {
+  const now = new Date().toISOString();
+  const backend = await mockBackend(page, {
+    session: {
+      user: {
+        id: 'u1',
+        name: 'Test',
+        email: 'test@example.test',
+        emailVerified: true,
+        createdAt: now,
+        updatedAt: now,
+      },
+      session: {
+        id: 's1',
+        userId: 'u1',
+        token: 't',
+        expiresAt: now,
+        createdAt: now,
+        updatedAt: now,
+      },
+    },
+  });
+  const id = '00000000-0000-4000-8000-000000000001';
+  let layout = {
+    id,
+    name: 'My layout',
+    version: 1,
+    updatedAt: now,
+    state: {
+      ticker: 'BINANCE:BTCUSDT',
+      interval: '1h',
+      seriesKind: 'candles',
+      watchlist: ['BINANCE:BTCUSDT', 'BINANCE:ETHUSDT'],
+      studies: [{ uid: 'volume', type: 'volume', params: {} }],
+      drawings: {},
+      drawingStyle: { color: '#2f8cf0', width: 2, dash: 'solid' },
+      magnet: false,
+    },
+  };
+  await page.route('**/v1/layouts/bootstrap', (r) =>
+    r.fulfill({
+      json: {
+        created: false,
+        layouts: [{ id, name: layout.name, version: layout.version, updatedAt: now }],
+      },
+    }),
+  );
+  await page.route(`**/v1/layouts/${id}`, (r) => {
+    if (r.request().method() !== 'GET')
+      layout = { ...layout, ...r.request().postDataJSON(), version: layout.version + 1 };
+    return r.fulfill({ json: layout });
+  });
+  /** Charts in the account's copy: a reload before the autosave would lose the last edit. */
+  const savedCharts = () => (layout.state as { charts?: unknown[] }).charts?.length ?? 1;
+  return { ...backend, savedCharts };
+}
+
 test('workspace: live data, symbol search, history paging, theme', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -266,27 +324,40 @@ test('providers: search by exchange, switch the chart to the same pair elsewhere
   await page.goto('/');
   await expect(page.getByTestId('legend')).toContainText('BTCUSDT · 1h');
 
-  // Header switcher: BTCUSDT is listed on two providers, with live prices.
-  await page.getByRole('button', { name: 'Provider BINANCE, 1 more' }).click();
-  const menu = page.getByRole('menu', { name: 'BTCUSDT providers' });
-  await expect(menu.getByRole('menuitemradio', { name: /BINANCE/ })).toHaveAttribute(
-    'aria-checked',
+  // Header select: BTCUSDT is listed on two providers, with live prices; typing filters.
+  await page.getByRole('button', { name: 'Provider: BINANCE' }).click();
+  const search = page.getByRole('combobox', { name: 'Search providers' });
+  const list = page.getByRole('listbox', { name: /^Provider:/ });
+  await expect(list.getByRole('option')).toHaveCount(2);
+  await expect(list.getByRole('option', { name: /BINANCE/ })).toHaveAttribute(
+    'aria-selected',
     'true',
   );
-  await expect(menu.getByRole('menuitemradio', { name: /OKX/ })).toContainText('100.50');
-  await menu.getByRole('menuitemradio', { name: /OKX/ }).click();
+  await expect(list.getByRole('option', { name: /OKX/ })).toContainText('100.50');
+  await search.fill('ok');
+  await expect(list.getByRole('option')).toHaveCount(1);
+  await search.press('Enter');
   await expect(page.getByTestId('legend')).toContainText('OKX');
-  await expect(page.getByRole('button', { name: 'Provider OKX, 1 more' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Provider: OKX' })).toBeVisible();
 
-  // Search: provider tabs narrow the results; every row shows its exchange.
+  // Search: the provider select narrows the results; every row shows its exchange.
   await page.getByRole('button', { name: /change symbol/ }).click();
   await page.getByRole('combobox', { name: 'Search symbol' }).fill('BTC');
   const options = page.getByRole('dialog', { name: 'Symbol search' }).getByRole('option');
   await expect(options).toHaveCount(2);
-  await page.getByRole('tab', { name: 'OKX · 1' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Symbol search' });
+  await dialog.getByRole('button', { name: 'Provider: all' }).click();
+  // Escape closes only the list, not the dialog.
+  await search.press('Escape');
+  await expect(search).toBeHidden();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: 'Provider: all' }).click();
+  await search.fill('okx');
+  await search.press('Enter');
   await expect(options).toHaveCount(1);
   await expect(options.first()).toContainText('OKX');
-  await page.getByRole('tab', { name: 'All providers' }).click();
+  await dialog.getByRole('button', { name: 'Provider: OKX' }).click();
+  await dialog.getByRole('option', { name: 'All providers' }).click();
   await expect(options).toHaveCount(2);
   await page.getByRole('button', { name: 'Add BTCUSDT on OKX to watchlist' }).click();
   await page.keyboard.press('Escape');
@@ -1339,8 +1410,9 @@ test('multi-chart: grid, activation, symbol sync on, interval sync off', async (
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
-  await mockBackend(page);
+  const member = await mockMember(page);
   await page.goto('/');
+  await expect(page.getByTestId('save-status')).toHaveText('Saved');
   await expect(page.getByTestId('realtime-status')).toContainText('Live');
 
   await page.getByRole('button', { name: 'Chart layout' }).click();
@@ -1373,6 +1445,7 @@ test('multi-chart: grid, activation, symbol sync on, interval sync off', async (
   await page.getByRole('button', { name: 'Four charts' }).click();
   await page.mouse.click(5, 5);
   await expect(legends).toHaveCount(4);
+  await expect.poll(member.savedCharts).toBe(4);
   await page.reload();
   await expect(page.getByTestId('legend')).toHaveCount(4);
 
@@ -1383,8 +1456,9 @@ test('second timeframe: pin, label roles, shared symbol, reload, close', async (
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
-  await mockBackend(page);
+  const member = await mockMember(page);
   await page.goto('/');
+  await expect(page.getByTestId('save-status')).toHaveText('Saved');
   const legends = page.getByTestId('legend');
   await expect(legends).toContainText('BTCUSDT · 1h');
 
@@ -1420,6 +1494,7 @@ test('second timeframe: pin, label roles, shared symbol, reload, close', async (
   await expect(legends.nth(1)).toContainText('ETHUSDT · 1D');
 
   // The pair survives a reload.
+  await expect.poll(member.savedCharts).toBe(2);
   await page.reload();
   await expect(legends).toHaveCount(2);
   await expect(legends.nth(1)).toContainText('2nd TF');
@@ -1440,8 +1515,9 @@ test('analysis: compare, volume profile, shortcuts, bar replay', async ({ page }
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
-  await mockBackend(page);
+  await mockMember(page);
   await page.goto('/');
+  await expect(page.getByTestId('save-status')).toHaveText('Saved');
   await expect(page.getByTestId('legend')).toContainText('BTCUSDT · 1h');
 
   // Compare with ETH: a chip appears and can be removed.
@@ -1499,9 +1575,10 @@ test('scripts: write with live diagnostics, add to chart, open from the library'
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
-  await mockBackend(page);
+  await mockMember(page);
   await page.route('**/v1/scripts/public**', (r) => r.fulfill({ json: { scripts: [] } }));
   await page.goto('/');
+  await expect(page.getByTestId('save-status')).toHaveText('Saved');
   await expect(page.getByTestId('legend')).toContainText('BTCUSDT · 1h');
 
   await page.getByRole('button', { name: 'Script', exact: true }).click();
@@ -1549,9 +1626,10 @@ test('strategy tester: a library strategy trades, reports metrics and the equity
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
-  await mockBackend(page);
+  await mockMember(page);
   await page.route('**/v1/scripts/public**', (r) => r.fulfill({ json: { scripts: [] } }));
   await page.goto('/');
+  await expect(page.getByTestId('save-status')).toHaveText('Saved');
   await expect(page.getByTestId('legend')).toContainText('BTCUSDT · 1h');
 
   await page.getByRole('button', { name: 'Script', exact: true }).click();
@@ -1986,7 +2064,7 @@ test('watchlists: several lists, import, switch, rename, delete', async ({ page 
 test('order book: depth ladder with spread; clicking a price opens the order ticket', async ({
   page,
 }) => {
-  await mockBackend(page);
+  await mockMember(page);
   await page.route('**/v1/depth**', (r) =>
     r.fulfill({
       json: {
@@ -2004,6 +2082,7 @@ test('order book: depth ladder with spread; clicking a price opens the order tic
     }),
   );
   await page.goto('/');
+  await expect(page.getByTestId('save-status')).toHaveText('Saved');
   await page.getByRole('tab', { name: 'Book' }).click();
   const book = page.getByRole('region', { name: 'Order book' });
   await expect(book.getByRole('list', { name: 'Asks' }).getByRole('button')).toHaveCount(2);
@@ -2163,4 +2242,54 @@ test('drawing rail: the arrow is easy to hit, the group name stays, menus fit th
   expect(menu.y + menu.height).toBeLessThanOrEqual(620);
   await page.keyboard.press('Escape');
   await expect(page.getByRole('menu', { name: 'Annotation' })).toBeHidden();
+});
+
+test('guests: account features are hidden; a saved grid shows one chart and is kept', async ({
+  page,
+}) => {
+  await mockBackend(page);
+  await page.goto('/');
+  await expect(page.getByTestId('legend')).toContainText('BTCUSDT · 1h');
+  await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
+
+  const header = page.getByRole('banner');
+  for (const name of [
+    'Replay',
+    'Script',
+    'Trade',
+    'Create alert',
+    'Chart layout',
+    'Second timeframe',
+  ])
+    await expect(header.getByRole('button', { name, exact: true })).toHaveCount(0);
+  for (const name of ['Indicators', 'Compare'])
+    await expect(header.getByRole('button', { name })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Alerts' })).toHaveCount(0);
+  await page.getByTestId('chart').click({ button: 'right' });
+  await expect(page.getByRole('menuitem', { name: /^Horizontal line at/ })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: /^Add alert/ })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  // Left over from an earlier session on this device: four charts and an open script panel.
+  await page.evaluate(() => {
+    const ws = JSON.parse(localStorage.getItem('workspace:v1')!);
+    const first = ws.state.charts[0];
+    ws.state.grid = '2x2';
+    ws.state.charts = [0, 1, 2, 3].map((i) => ({ ...first, id: i ? `x${i}` : first.id }));
+    localStorage.setItem('workspace:v1', JSON.stringify(ws));
+    localStorage.setItem(
+      'script-editor:v1',
+      JSON.stringify({ state: { open: true, tab: 'editor' }, version: 0 }),
+    );
+  });
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
+  await expect(page.getByTestId('legend')).toHaveCount(1);
+  await expect(page.getByRole('region', { name: 'Script editor' })).toHaveCount(0);
+  await page.getByRole('button', { name: '4h', exact: true }).click();
+  await expect(page.getByTestId('legend')).toContainText('4h');
+  const kept = await page.evaluate(
+    () => JSON.parse(localStorage.getItem('workspace:v1')!).state.charts.length,
+  );
+  expect(kept).toBe(4);
 });

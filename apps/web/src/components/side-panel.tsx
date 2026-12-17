@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { useAccess } from '@/lib/access';
 import { useWorkspace } from '@/lib/store';
 import { AlertsPanel } from './alerts-panel';
 import { ObjectTree } from './object-tree';
@@ -9,7 +10,10 @@ import { Watchlist } from './watchlist';
 
 /** Right sidebar: watchlist, order book, alerts and the drawing list. */
 export function SidePanel() {
-  const [tab, setTab] = useState<'watchlist' | 'book' | 'alerts' | 'objects'>('watchlist');
+  const { can } = useAccess();
+  const [picked, setTab] = useState<'watchlist' | 'book' | 'alerts' | 'objects'>('watchlist');
+  // Signing out on the Alerts tab falls back to the watchlist.
+  const tab = picked === 'alerts' && !can('alerts') ? 'watchlist' : picked;
   const ticker = useWorkspace((s) => s.ticker);
   const setAlertDraft = useWorkspace((s) => s.setAlertDraft);
   const tabBtn = (id: typeof tab, label: string) => (
@@ -30,7 +34,7 @@ export function SidePanel() {
       <div role="tablist" className="flex border-b border-border">
         {tabBtn('watchlist', 'Watchlist')}
         {tabBtn('book', 'Book')}
-        {tabBtn('alerts', 'Alerts')}
+        {can('alerts') && tabBtn('alerts', 'Alerts')}
         {tabBtn('objects', 'Objects')}
       </div>
       {tab === 'watchlist' ? (

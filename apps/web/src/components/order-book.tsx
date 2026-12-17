@@ -2,6 +2,7 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { DepthResponse } from '@repo/types';
+import { useAccess } from '@/lib/access';
 import { API_URL } from '@/lib/config';
 import { autoPrecision, formatPrice, formatVolume } from '@/lib/format';
 import { useScriptEditor } from '@/lib/script-editor-state';
@@ -20,6 +21,7 @@ async function fetchDepth(ticker: string, signal: AbortSignal) {
 /** Depth of market for the active symbol: asks over bids with cumulative size bars. */
 export function OrderBook() {
   const ticker = useWorkspace((s) => s.ticker);
+  const canTrade = useAccess().can('paperTrading');
   const { data, isError } = useQuery({
     queryKey: ['depth', ticker],
     queryFn: ({ signal }) => fetchDepth(ticker, signal),
@@ -52,8 +54,9 @@ export function OrderBook() {
       <button
         type="button"
         onClick={() => pick(price)}
-        title="Use as limit price"
-        className="relative grid w-full grid-cols-3 px-3 py-[1px] text-right font-mono text-2xs tabular-nums hover:bg-surface-raised"
+        disabled={!canTrade}
+        title={canTrade ? 'Use as limit price' : undefined}
+        className="relative grid w-full grid-cols-3 px-3 py-[1px] text-right font-mono text-2xs tabular-nums enabled:hover:bg-surface-raised"
       >
         <span
           aria-hidden
@@ -91,9 +94,11 @@ export function OrderBook() {
         </span>
       </div>
       <ul aria-label="Bids">{bids.map((b, i) => row('bid', b, bidCum[i]!))}</ul>
-      <p className="mt-auto px-3 py-1 text-2xs text-fg-muted">
-        Click a price to place a limit order there.
-      </p>
+      {canTrade && (
+        <p className="mt-auto px-3 py-1 text-2xs text-fg-muted">
+          Click a price to place a limit order there.
+        </p>
+      )}
     </section>
   );
 }

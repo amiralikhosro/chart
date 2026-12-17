@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { TOOLS, toolCapabilities, type DrawingStyle, type ToolId } from '@repo/chart-core';
+import { useAccess } from '@/lib/access';
 import { lineFromDrawing } from '@/lib/drawing-alerts';
 import { patchDrawings } from '@/lib/drawing-actions';
 import { startFloatDrag } from '@/lib/drag-float';
@@ -25,6 +26,7 @@ const group = 'flex items-center gap-0.5 rounded-md bg-bg/80 p-0.5';
 
 /** Floating bar for the selected drawing: templates, style, lock, delete — drag to move. */
 export function DrawingProperties() {
+  const { can } = useAccess();
   const {
     chart,
     ticker,
@@ -236,7 +238,7 @@ export function DrawingProperties() {
 
       <span className="mx-0.5 h-5 w-px bg-border" aria-hidden />
 
-      {lineFromDrawing(d) && (
+      {can('alerts') && lineFromDrawing(d) && (
         <button
           type="button"
           onClick={() =>
@@ -256,19 +258,21 @@ export function DrawingProperties() {
           <ToolIcon tool="bell" />
         </button>
       )}
-      {(d.tool === 'horizontal-line' || d.tool === 'horizontal-ray') && d.points[0] && (
-        <button
-          type="button"
-          onClick={() =>
-            setAlertDraft({ ticker, price: Number(d.points[0]!.price.toPrecision(8)) })
-          }
-          className={`${seg} gap-1 px-2`}
-          aria-label="Alert at this price"
-          title="Alert when price reaches this level"
-        >
-          <ToolIcon tool="bell" />
-        </button>
-      )}
+      {can('alerts') &&
+        (d.tool === 'horizontal-line' || d.tool === 'horizontal-ray') &&
+        d.points[0] && (
+          <button
+            type="button"
+            onClick={() =>
+              setAlertDraft({ ticker, price: Number(d.points[0]!.price.toPrecision(8)) })
+            }
+            className={`${seg} gap-1 px-2`}
+            aria-label="Alert at this price"
+            title="Alert when price reaches this level"
+          >
+            <ToolIcon tool="bell" />
+          </button>
+        )}
       <button
         type="button"
         aria-label={d.hidden ? 'Show drawing' : 'Hide drawing'}
