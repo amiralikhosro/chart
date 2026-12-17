@@ -592,7 +592,8 @@ export function ChartView({ id }: { id: string }) {
 
   // End-to-end tests read chart state (price range etc.) through this; dev builds only.
   useEffect(() => {
-    if (!chart || process.env.NODE_ENV === 'production') return;
+    // For tests only: CI builds for production with NEXT_PUBLIC_E2E set.
+    if (!chart || (process.env.NODE_ENV === 'production' && !process.env.NEXT_PUBLIC_E2E)) return;
     const w = window as unknown as { __charts?: Record<string, unknown> };
     (w.__charts ??= {})[id] = chart;
     return () => {

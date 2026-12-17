@@ -74,6 +74,7 @@ jobs:
       - run: pnpm exec playwright install --with-deps chromium
         working-directory: apps/web
       - run: pnpm exec turbo run build --filter=@repo/web
+        env: { NEXT_PUBLIC_E2E: '1' }
       - run: pnpm e2e
         working-directory: apps/web
         env: { CI: 'true' }
