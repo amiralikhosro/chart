@@ -5,3 +5,8 @@ pnpm-lock.yaml
 **/dist/
 target/
 **/next-env.d.ts
+graphify-out/
+.cursor/
+.vscode/
+.run/
+apps/api/drizzle/meta/

@@ -30,6 +30,12 @@ jobs:
   rust:
     name: Rust — fmt, clippy, test, wasm
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: timescale/timescaledb:latest-pg17
+        env: { POSTGRES_USER: app, POSTGRES_PASSWORD: app, POSTGRES_DB: app }
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -h 127.0.0.1 -U app" --health-interval 3s --health-retries 20
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -40,6 +46,15 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      # Tests of the SQL itself; each crate starts from an empty database.
+      - name: Database tests
+        env: { PGPASSWORD: app }
+        run: |
+          for crate in broker ingest; do
+            psql -h localhost -U app -d postgres -c "CREATE DATABASE ${crate}_test"
+            TEST_DATABASE_URL="postgres://app:app@localhost:5432/${crate}_test" \
+              cargo test -p "$crate" -- --ignored
+          done
       - run: wasm-pack build crates/engine-wasm --release --target web --out-dir ../../packages/engine-wasm/pkg --out-name engine
 
   e2e:
