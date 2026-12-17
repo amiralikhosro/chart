@@ -9,7 +9,7 @@ COPY apps ./apps
 COPY packages ./packages
 
 # wasm pkg must already exist on the host (pnpm wasm); skip wasm-pack here.
-# Host lockfile resolves via npmmirror; use the same registry so tarball URLs match.
+# The lockfile names no registry, so a mirror reachable from restricted regions works here too.
 RUN node -e "const fs=require('fs');const p='packages/engine-wasm/package.json';const j=JSON.parse(fs.readFileSync(p,'utf8'));j.scripts={build:'node -e \"process.exit(0)\"'};fs.writeFileSync(p,JSON.stringify(j,null,2));" \
   && test -f packages/engine-wasm/pkg/engine.js \
   && pnpm config set registry https://registry.npmmirror.com \
