@@ -606,7 +606,7 @@ test('settings: Fib reverse/trend line/%, preset Update, position sizing, highli
   const lp = (await stored()).find((d) => d.tool === 'long-position')!;
   expect(lp.options).toMatchObject({ accountSize: 10000, riskPercent: 2, quantity: 0.5 });
 
-  // Highlighter: solid ink — no dash, no coordinates; the fill slider shows its real default.
+  // Highlighter: solid ink — no dash, no coordinates; one color, and the opacity shows its real default.
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'More shapes tools' }).click();
   await page.getByRole('menuitem', { name: 'Highlighter' }).click();
@@ -621,7 +621,7 @@ test('settings: Fib reverse/trend line/%, preset Update, position sizing, highli
   const hl = page.getByRole('dialog', { name: 'Highlighter settings' });
   await expect(hl.getByRole('combobox', { name: 'Line style' })).toHaveCount(0);
   await expect(hl.getByRole('tab', { name: 'Coordinates' })).toHaveCount(0);
-  await expect(hl.getByRole('slider', { name: 'Fill opacity' })).toHaveValue('40');
+  await expect(hl.getByRole('slider', { name: 'Opacity' })).toHaveValue('40');
   await hl.getByRole('button', { name: 'Cancel' }).click();
 
   expect(errors).toEqual([]);
@@ -2292,4 +2292,75 @@ test('guests: account features are hidden; a saved grid shows one chart and is k
     () => JSON.parse(localStorage.getItem('workspace:v1')!).state.charts.length,
   );
   expect(kept).toBe(4);
+});
+
+test('drawing colors: the palette opens on screen; border, background and zone colors', async ({
+  page,
+}) => {
+  await mockBackend(page);
+  await page.goto('/');
+  await expect(page.getByTestId('legend')).toContainText(/O\s*\d/);
+  const stored = () =>
+    page.evaluate(
+      () =>
+        (JSON.parse(localStorage.getItem('workspace:v1') ?? '{}').state?.drawings?.[
+          'BINANCE:BTCUSDT'
+        ] ?? []) as {
+          tool: string;
+          style: { color: string };
+          options?: Record<string, unknown>;
+        }[],
+    );
+  const box = (await page.getByTestId('chart').boundingBox())!;
+  const click = (fx: number, fy: number) =>
+    page.mouse.click(box.x + box.width * fx, box.y + box.height * fy);
+  const bar = page.getByTestId('drawing-properties');
+  const view = page.viewportSize()!;
+  // Real mouse presses at the swatch's place: it must be inside the window and on top.
+  const choose = async (control: string, color: string) => {
+    await bar.getByRole('button', { name: control, exact: true }).click();
+    const pop = (await page.getByRole('group', { name: control, exact: true }).boundingBox())!;
+    expect(pop.x).toBeGreaterThanOrEqual(0);
+    expect(pop.y).toBeGreaterThanOrEqual(0);
+    expect(pop.x + pop.width).toBeLessThanOrEqual(view.width);
+    expect(pop.y + pop.height).toBeLessThanOrEqual(view.height);
+    const s = (await page.getByRole('button', { name: `${control} ${color}` }).boundingBox())!;
+    await page.mouse.click(s.x + s.width / 2, s.y + s.height / 2);
+  };
+
+  await page.getByRole('button', { name: 'Rectangle', exact: true }).click();
+  await click(0.3, 0.3);
+  await click(0.5, 0.5);
+  await choose('Border color', '#e5484d');
+  // The background keeps its color until it is changed itself.
+  await expect
+    .poll(async () => (await stored())[0])
+    .toMatchObject({ style: { color: '#e5484d' }, options: { fillColor: '#2f8cf0' } });
+  await choose('Background color', '#30a46c');
+  await expect
+    .poll(async () => (await stored())[0])
+    .toMatchObject({ style: { color: '#e5484d' }, options: { fillColor: '#30a46c' } });
+  await bar.getByRole('button', { name: 'Background color' }).click();
+  await page.getByRole('slider', { name: 'Background color opacity' }).fill('50');
+  await expect.poll(async () => (await stored())[0]?.options?.fillOpacity).toBe(0.5);
+  await page.keyboard.press('Escape');
+
+  // Inside the dialog, Escape closes the palette first, not the dialog.
+  await bar.getByRole('button', { name: 'Drawing settings' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Rectangle settings' });
+  await dialog.getByRole('button', { name: 'Background color' }).click();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('group', { name: 'Background color' })).toBeHidden();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: 'OK' }).click();
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('button', { name: 'Long position', exact: true }).click();
+  await click(0.6, 0.6);
+  await click(0.75, 0.4);
+  await choose('Target color', '#a855f7');
+  await choose('Stop color', '#f0b429');
+  await expect
+    .poll(async () => (await stored())[1]?.options)
+    .toMatchObject({ targetColor: '#a855f7', stopColor: '#f0b429' });
 });

@@ -61,7 +61,7 @@ export function StudyChips({
           <li
             key={inst.uid}
             title={error ? `Line ${error.line}: ${error.message}` : undefined}
-            className={`relative flex items-center gap-1 rounded-md border bg-surface/80 px-1.5 py-1 text-sm ${
+            className={`relative flex items-center rounded border bg-surface/80 px-0.5 text-xs ${
               error
                 ? 'border-down text-down'
                 : dim
@@ -75,7 +75,7 @@ export function StudyChips({
               aria-pressed={!!inst.hidden}
               title={inst.hidden ? 'Show on chart' : 'Hide from chart'}
               onClick={() => setStudyHidden(inst.uid, !inst.hidden)}
-              className="grid size-8 place-items-center rounded-md hover:text-fg focus-visible:outline-2 focus-visible:outline-accent [&_svg]:size-4"
+              className="grid size-6 place-items-center rounded hover:text-fg focus-visible:outline-2 focus-visible:outline-accent pointer-coarse:size-8 [&_svg]:size-3.5"
             >
               <ToolIcon tool={inst.hidden ? 'eye-off' : 'eye'} />
             </button>
@@ -84,7 +84,7 @@ export function StudyChips({
               disabled={!hasSettings}
               aria-label={`Settings for ${full}`}
               onClick={() => setEditing(editing === inst.uid ? null : inst.uid)}
-              className="h-8 rounded-md px-1 hover:text-fg disabled:cursor-default disabled:hover:text-inherit"
+              className="h-6 rounded px-1 hover:text-fg pointer-coarse:h-8 disabled:cursor-default disabled:hover:text-inherit"
             >
               {error ? `${short} — error` : short}
             </button>
@@ -100,7 +100,7 @@ export function StudyChips({
                     attachedUid: inst.uid,
                   })
                 }
-                className="grid h-8 place-items-center rounded-md px-1.5 text-fg-muted hover:text-fg"
+                className="grid h-6 place-items-center rounded px-1 text-fg-muted pointer-coarse:h-8 hover:text-fg"
               >
                 {'</>'}
               </button>
@@ -109,9 +109,9 @@ export function StudyChips({
               type="button"
               aria-label={`Remove ${full}`}
               onClick={() => removeStudy(inst.uid)}
-              className="grid size-8 place-items-center rounded-md text-fg-muted hover:text-down"
+              className="grid size-6 place-items-center rounded text-fg-muted hover:text-down pointer-coarse:size-8"
             >
-              <UiIcon name="close" size={14} />
+              <UiIcon name="close" size={12} />
             </button>
             {editing === inst.uid &&
               (isScript ? (

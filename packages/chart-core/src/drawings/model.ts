@@ -92,6 +92,9 @@ export interface DrawingOptions {
   /** Shapes, channels, ranges, pitchforks: fill color (drawing color when absent) and alpha. */
   fillColor?: string;
   fillOpacity?: number;
+  /** Long/short positions: zone colors (the theme's up/down colors when absent). */
+  targetColor?: string;
+  stopColor?: string;
   /** Line and Fib tools: continue past the left/right point (overrides the tool's default). */
   extendLeft?: boolean;
   extendRight?: boolean;

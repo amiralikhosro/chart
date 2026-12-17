@@ -28,7 +28,13 @@ export {
   type ToolGroup,
 } from './drawings/tools';
 export { FRVP_DEFAULTS } from './drawings/frvp';
-export { HIGHLIGHTER_OPACITY } from './drawings/tools-more';
+export {
+  backgroundOf,
+  defaultFillOpacity,
+  mainColorOf,
+  mainColorPatch,
+  type ThemeColors,
+} from './drawings/colors';
 export { DEFAULT_RISK_PERCENT, formatAmount, positionSizing } from './drawings/draw-utils';
 export { TimeMap } from './drawings/time-map';
 export type {

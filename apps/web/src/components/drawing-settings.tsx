@@ -5,8 +5,12 @@ import { Button } from '@repo/ui';
 import {
   DEFAULT_RISK_PERCENT,
   TOOLS,
+  backgroundOf,
+  defaultFillOpacity,
   effectiveExtension,
   formatAmount,
+  mainColorOf,
+  mainColorPatch,
   positionSizing,
   toolCapabilities,
   type Drawing,
@@ -15,11 +19,11 @@ import {
   type DrawingPatch,
   type DrawingStyle,
   FRVP_DEFAULTS,
-  HIGHLIGHTER_OPACITY,
   INTERVAL_KINDS,
   type IntervalKind,
   type ToolId,
 } from '@repo/chart-core';
+import { themeUpDown } from '@/lib/css-color';
 import { useModal } from '@/lib/use-modal';
 import { useWorkspace } from '@/lib/store';
 import {
@@ -114,17 +118,13 @@ export function DrawingSettings({ id, onClose }: { id: string; onClose: () => vo
 
   const caps = toolCapabilities(d.tool);
   const ext = effectiveExtension(d);
-  const fillDefault = caps.fillToggle
-    ? 0.1
-    : caps.profile
-      ? FRVP_DEFAULTS.valueAreaOpacity
-      : d.tool === 'highlighter'
-        ? HIGHLIGHTER_OPACITY
-        : caps.position
-          ? 0.18
-          : TOOLS.find((t) => t.id === d.tool)?.group === 'annotation'
-            ? 1 // labels, markers and callouts are solid unless made translucent
-            : 0.12;
+  const fillDefault = defaultFillOpacity(d.tool);
+  const theme = themeUpDown();
+  // What the main color paints: a one-color tool's ink, the border around a background, a line.
+  const mainName = caps.singleColor ? 'Color' : caps.fillColor ? 'Border' : 'Line';
+  const mainOpacity = caps.singleColor
+    ? (d.options?.fillOpacity ?? fillDefault)
+    : (d.style.opacity ?? 1);
   const title = TOOLS.find((t) => t.id === d.tool)?.label ?? 'Drawing';
   const opts: DrawingOptions = d.options ?? {};
   // Same fallbacks as chart-core's pricesOn / axisPricesOn (older drawings lack the fields).
@@ -179,40 +179,46 @@ export function DrawingSettings({ id, onClose }: { id: string; onClose: () => vo
         >
           {tab === 'style' && (
             <div className="grid gap-3">
-              <Row label="Line">
+              <Row label={mainName}>
                 <ColorPicker
-                  label="Line color"
-                  value={d.style.color}
-                  onChange={(color) => setStyle({ color })}
+                  label={caps.singleColor ? 'Color' : `${mainName} color`}
+                  value={mainColorOf(d, theme)}
+                  onChange={(color) => patch(mainColorPatch(d, color))}
                 />
                 <input
                   type="range"
-                  aria-label="Line opacity"
+                  aria-label={caps.singleColor ? 'Opacity' : `${mainName} opacity`}
                   min={0}
                   max={100}
-                  value={Math.round((d.style.opacity ?? 1) * 100)}
-                  onChange={(e) => setStyle({ opacity: Number(e.target.value) / 100 })}
+                  value={Math.round(mainOpacity * 100)}
+                  onChange={(e) => {
+                    const v = Number(e.target.value) / 100;
+                    if (caps.singleColor) setOpt({ fillOpacity: v });
+                    else setStyle({ opacity: v });
+                  }}
                   className="w-28 accent-accent"
                 />
                 <span className="w-10 text-right text-xs text-fg-muted tabular-nums">
-                  {Math.round((d.style.opacity ?? 1) * 100)}%
+                  {Math.round(mainOpacity * 100)}%
                 </span>
                 {!caps.profile && (
                   <>
-                    <select
-                      aria-label="Line width"
-                      value={d.style.width}
-                      onChange={(e) =>
-                        setStyle({ width: Number(e.target.value) as DrawingStyle['width'] })
-                      }
-                      className={field}
-                    >
-                      {[1, 2, 3, 4].map((w) => (
-                        <option key={w} value={w}>
-                          {w}px
-                        </option>
-                      ))}
-                    </select>
+                    {caps.width && (
+                      <select
+                        aria-label="Line width"
+                        value={d.style.width}
+                        onChange={(e) =>
+                          setStyle({ width: Number(e.target.value) as DrawingStyle['width'] })
+                        }
+                        className={field}
+                      >
+                        {[1, 2, 3, 4].map((w) => (
+                          <option key={w} value={w}>
+                            {w}px
+                          </option>
+                        ))}
+                      </select>
+                    )}
                     {caps.dash && (
                       <select
                         aria-label="Line style"
@@ -228,11 +234,11 @@ export function DrawingSettings({ id, onClose }: { id: string; onClose: () => vo
                   </>
                 )}
               </Row>
-              {caps.fill && (
-                <Row label={caps.profile ? 'Bars' : caps.position ? 'Zones' : 'Fill'}>
+              {caps.fill && !caps.singleColor && (
+                <Row label={caps.profile ? 'Bars' : caps.position ? 'Zones' : 'Background'}>
                   {caps.fillToggle && (
                     <Check
-                      label="Background"
+                      label="Show background"
                       checked={!!opts.showFill}
                       // The master switch: also resets every level's own background choice.
                       onChange={(showFill) =>
@@ -253,14 +259,34 @@ export function DrawingSettings({ id, onClose }: { id: string; onClose: () => vo
                     {/* Fib bands take each level's own color (Levels tab). */}
                     {caps.fillColor && (
                       <ColorPicker
-                        label={caps.profile ? 'Bar color' : 'Fill color'}
-                        value={opts.fillColor ?? d.style.color}
+                        label={caps.profile ? 'Bar color' : 'Background color'}
+                        value={backgroundOf(d, theme)}
                         onChange={(fillColor) => setOpt({ fillColor })}
                       />
                     )}
+                    {caps.position && (
+                      <>
+                        <ColorPicker
+                          label="Target color"
+                          value={opts.targetColor ?? theme.up}
+                          onChange={(targetColor) => setOpt({ targetColor })}
+                        />
+                        <ColorPicker
+                          label="Stop color"
+                          value={opts.stopColor ?? theme.down}
+                          onChange={(stopColor) => setOpt({ stopColor })}
+                        />
+                      </>
+                    )}
                     <input
                       type="range"
-                      aria-label={caps.profile ? 'Value area opacity' : 'Fill opacity'}
+                      aria-label={
+                        caps.profile
+                          ? 'Value area opacity'
+                          : caps.position
+                            ? 'Zone opacity'
+                            : 'Background opacity'
+                      }
                       min={0}
                       max={100}
                       value={Math.round((opts.fillOpacity ?? fillDefault) * 100)}

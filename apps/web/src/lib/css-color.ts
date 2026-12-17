@@ -13,3 +13,13 @@ export function resolveColor(color: string, alpha = 1): string {
   const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
   return `rgba(${r}, ${g}, ${b}, ${(((a ?? 255) / 255) * alpha).toFixed(3)})`;
 }
+
+/** The theme's up and down colors as `#rrggbb`, for controls that show or edit them. */
+export function themeUpDown(): { up: string; down: string } {
+  const css = getComputedStyle(document.documentElement);
+  const hex = (name: string) => {
+    const rgb = resolveColor(css.getPropertyValue(name)).match(/\d+/g)?.slice(0, 3) ?? [];
+    return `#${rgb.map((n) => Number(n).toString(16).padStart(2, '0')).join('')}`;
+  };
+  return { up: hex('--color-up'), down: hex('--color-down') };
+}
