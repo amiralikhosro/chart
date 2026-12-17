@@ -32,7 +32,14 @@ export function formatPct(value: number): string {
 
 let volumeFormat: Intl.NumberFormat | null = null;
 
+let smallFormat: Intl.NumberFormat | null = null;
+
 export function formatVolume(value: number): string {
+  if (value !== 0 && Math.abs(value) < 1) {
+    // Fractions of a coin: two decimals would show an order of 0.0009 BTC as 0.
+    smallFormat ??= new Intl.NumberFormat(undefined, { maximumSignificantDigits: 3 });
+    return smallFormat.format(value);
+  }
   volumeFormat ??= new Intl.NumberFormat(undefined, {
     notation: 'compact',
     maximumFractionDigits: 2,

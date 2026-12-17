@@ -30,10 +30,20 @@ const SEPARATOR_HIT = 4;
 const MIN_PANE_H = 40;
 const LABEL_H = 18;
 const MIN_AXIS_W = 56;
+/** Least distance (px) between two time labels. */
+const TICK_GAP = 90;
 /** Stretch factor of the price pane; study panes are sized relative to it. */
 export const MAIN_STRETCH = 2;
 
 /** Pan/zoom state the user can change, compared each frame to report range changes. */
+interface Cross {
+  x: number;
+  y: number;
+  pane: Pane | null;
+  /** The user's own pointer (not a crosshair synced from another chart). */
+  user: boolean;
+}
+
 interface ViewKey {
   spacing: number;
   rightOffset: number;
@@ -176,7 +186,13 @@ export class ChartEngine implements ChartApi {
   private readonly touches = new Map<number, { x: number; y: number }>();
   private pinch: { dist: number; spacing: number; midX: number } | null = null;
   /** Crosshair in root coordinates; `user` when the pointer put it there. */
-  private cross: { x: number; y: number; pane: Pane | null; user: boolean } | null = null;
+  private cross: Cross | null = null;
+  /** A programmatic crosshair sits on a bar and a price, not on a pixel: see `placeCross`. */
+  private crossAt: {
+    index: number;
+    time: number | undefined;
+    price: number | undefined;
+  } | null = null;
   private pendingVisible: { from: number; to: number } | null = null;
   private lastView: ViewKey = { spacing: 0, rightOffset: 0, count: 0 };
   private userMoved = false;
@@ -282,7 +298,7 @@ export class ChartEngine implements ChartApi {
     if (i <= 0) return;
     for (const prim of pane.primitives) prim.detached?.();
     this.panes.splice(i, 1);
-    if (this.cross?.pane === pane) this.cross = null;
+    if (this.cross?.pane === pane) this.cross = this.crossAt = null;
     this.invalidate();
   }
 
@@ -393,12 +409,32 @@ export class ChartEngine implements ChartApi {
   /** Crosshair at a bar (programmatic, e.g. synced from another chart); null clears. */
   setCrosshairIndex(index: number | null, price?: number): void {
     if (index === null) {
+      this.crossAt = null;
       if (this.cross && !this.cross.user) this.cross = null;
       else if (this.cross) return;
       this.invalidateOverlay();
       return;
     }
     if (this.cross?.user) return; // the user's own pointer wins
+    this.crossAt = { index, time: this.times[index], price };
+    this.placeCross();
+    this.invalidateOverlay();
+  }
+
+  /** Keeps a programmatic crosshair on its bar while the chart scrolls, zooms or grows. */
+  private placeCross(): void {
+    if (!this.crossAt || this.cross?.user) return;
+    const { time, price } = this.crossAt;
+    // Older history was loaded, or old bars dropped: the same bar has another index now.
+    if (time !== undefined && this.times[this.crossAt.index] !== time) {
+      const index = this.times.indexOf(time);
+      if (index < 0) {
+        this.crossAt = this.cross = null;
+        return;
+      }
+      this.crossAt.index = index;
+    }
+    const { index } = this.crossAt;
     const pane = this.mainPane;
     const y = price !== undefined ? (pane.priceToY(price) ?? NaN) : NaN;
     this.cross = {
@@ -407,7 +443,6 @@ export class ChartEngine implements ChartApi {
       pane: Number.isFinite(y) ? pane : null,
       user: false,
     };
-    this.invalidateOverlay();
   }
 
   onRangeChange(cb: (user: boolean) => void): () => void {
@@ -830,10 +865,14 @@ export class ChartEngine implements ChartApi {
     const xs: number[] = [];
     const ws: number[] = [];
     const idx: number[] = [];
-    let prev: TimeParts | null = from > 0 ? this.fmt.partsOf(this.times[from - 1]!) : null;
+    // Bars just outside count too: a label must not change because a bigger one left the screen.
+    const margin = Math.ceil(TICK_GAP / this.time.spacing);
+    const first = Math.max(0, from - margin);
+    const last = Math.min(n - 1, to + margin);
+    let prev: TimeParts | null = first > 0 ? this.fmt.partsOf(this.times[first - 1]!) : null;
     // Far zoomed out only every k-th bar is a candidate (the label gap is ~90px anyway).
     const stride = Math.max(1, Math.floor(8 / this.time.spacing));
-    for (let i = from; i <= to; i++) {
+    for (let i = first; i <= last; i++) {
       const p = this.fmt.partsOf(this.times[i]!);
       const w = tickWeight(p, prev);
       prev = p;
@@ -842,11 +881,10 @@ export class ChartEngine implements ChartApi {
       ws.push(w);
       idx.push(i);
     }
-    const picked = pickTicks(xs, ws, 90);
-    return picked.map((k) => ({
-      x: xs[k]!,
-      text: this.fmt.tickLabel(this.times[idx[k]!]!, ws[k]!),
-    }));
+    const picked = pickTicks(xs, ws, TICK_GAP);
+    return picked
+      .filter((k) => idx[k]! >= from && idx[k]! <= to)
+      .map((k) => ({ x: xs[k]!, text: this.fmt.tickLabel(this.times[idx[k]!]!, ws[k]!) }));
   }
 
   private drawTimeAxis(
@@ -917,6 +955,7 @@ export class ChartEngine implements ChartApi {
     const { dpr, width: W, height: H } = this;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, this.overlay.width, this.overlay.height);
+    this.placeCross();
     this.emitCrosshair();
     const c = this.cross;
     if (!c || this.times.length === 0) return;
@@ -1150,6 +1189,7 @@ export class ChartEngine implements ChartApi {
   private updateCross(p: { x: number; y: number }, hover: boolean): void {
     const region = this.regionAt(p.x, p.y);
     const inPlot = region?.kind === 'plot';
+    this.crossAt = null;
     this.cross = inPlot ? { x: p.x, y: p.y, pane: region.pane, user: true } : null;
     let cursor = '';
     if (region?.kind === 'plot') {
@@ -1186,6 +1226,7 @@ export class ChartEngine implements ChartApi {
           d.startY = p.y;
         }
         this.userMoved = true;
+        this.crossAt = null;
         this.cross = { x: p.x, y: p.y, pane: d.pane, user: true };
         this.element.style.cursor = 'grabbing';
         this.invalidate();

@@ -82,6 +82,18 @@ export interface IndicatorDef {
   ): Omit<StudySpec, 'id' | 'pane'>;
 }
 
+/**
+ * A session average over a history that starts mid-session leaves out that session's first
+ * bars: it is a different number, so it isn't drawn until the next UTC midnight.
+ */
+export function wholeSessions(time: ArrayLike<number>, values: Float64Array): Float64Array {
+  const first = time[0];
+  if (first === undefined || first % 86_400 === 0) return values;
+  const midnight = (Math.floor(first / 86_400) + 1) * 86_400;
+  for (let i = 0; i < values.length && time[i]! < midnight; i++) values[i] = NaN;
+  return values;
+}
+
 /** Market sessions as boxes / zones / timeline strips, with names and average lines. */
 function sessionDrawings(e: Engine, c: Columns, params: Params): ScriptDrawings {
   const out: ScriptDrawings = { lines: [], labels: [], boxes: [] };
@@ -267,7 +279,14 @@ export const INDICATORS: IndicatorDef[] = [
     intradayOnly: true,
     compute: (e, c, p, prec) => ({
       precision: prec,
-      lines: [line('v', p.study[2]!, e.vwap(c.time, c.high, c.low, c.close, c.volume), 2)],
+      lines: [
+        line(
+          'v',
+          p.study[2]!,
+          wholeSessions(c.time, e.vwap(c.time, c.high, c.low, c.close, c.volume)),
+          2,
+        ),
+      ],
     }),
   },
   {

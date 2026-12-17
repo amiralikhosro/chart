@@ -61,7 +61,12 @@ export function paperRoutes(app: FastifyInstance, deps: PaperDeps) {
           return reply.code(404).send({ error: 'not_found' });
         const body = ModifyOrder.safeParse(req.body);
         if (!body.success) return reply.code(400).send(bad(z.prettifyError(body.error)));
-        const res = await repo.modify(req.userId, req.params.id, body.data);
+        const res = await repo.modify(
+          req.userId,
+          req.params.id,
+          body.data,
+          async (ticker) => (await deps.lastPrice(ticker))?.price ?? null,
+        );
         if (res === 'not_found') return reply.code(404).send({ error: 'not_found' });
         if (res === 'not_open')
           return reply.code(409).send({ error: 'conflict', message: 'Order is no longer open' });

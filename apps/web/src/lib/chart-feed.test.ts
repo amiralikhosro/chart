@@ -343,3 +343,95 @@ describe('ChartFeed', () => {
     });
   });
 });
+
+describe('after the computer slept', () => {
+  const START = Date.UTC(2025, 5, 2, 12) / 1000;
+  const real = (time: number): Bar => ({ ...bar(time), volume: 5 });
+
+  /** A server that always has every bar, a wall clock, and a sink that shows what is drawn. */
+  function rig(interval: '1s' | '1m', step: number) {
+    const s = {
+      now: START,
+      shown: [] as Bar[],
+      live: (_: Bar) => {},
+      reconnect: () => {},
+      nearStart: () => {},
+      delay: 50,
+    };
+    const sink = {
+      setBars: (b: readonly Bar[]) => void (s.shown = [...b]),
+      prependBars: (b: readonly Bar[]) => void (s.shown = [...b, ...s.shown]),
+      updateBar: (b: Bar) => {
+        if (s.shown.at(-1)?.time === b.time) s.shown.pop();
+        s.shown.push(b);
+      },
+      fitContent: () => {},
+      dropOldestBars: (n: number) => void (s.shown = s.shown.slice(n)),
+      onNearStart: (cb: () => void) => {
+        s.nearStart = cb;
+        return () => {};
+      },
+    };
+    const deps: FeedDeps = {
+      fetchBars: async ({ to, limit }) => {
+        const last = Math.floor(((to ?? s.now + step) - 1) / step) * step;
+        const n = limit ?? 1000;
+        const bars = Array.from({ length: n }, (_, i) => real(last - (n - 1 - i) * step));
+        await new Promise((r) => setTimeout(r, s.delay));
+        return { ticker: 'T', interval, bars, noMoreData: false };
+      },
+      subscribe: (ticker, iv, cb) => {
+        s.live = (b) => cb({ op: 'bar', ticker, interval: iv, closed: false, bar: b });
+        return () => {};
+      },
+      onReconnect: (cb) => {
+        s.reconnect = cb;
+        return () => {};
+      },
+      now: () => s.now * 1000,
+    };
+    return { s, feed: new ChartFeed(sink, deps, 'BINANCE:BTCUSDT', interval) };
+  }
+
+  it.each([
+    ['1s', 1, 1800, false],
+    ['1m', 60, 12 * 3600, true],
+    ['1m', 60, 12 * 3600, false],
+    ['1m', 60, 30 * 3600, true],
+    ['1m', 60, 10 * 86_400, true],
+  ] as const)(
+    '%s bars (step %i s) asleep for %i s, live first: %s',
+    async (iv, step, gap, first) => {
+      vi.useFakeTimers();
+      const { s, feed } = rig(iv, step);
+      void feed.start();
+      await vi.advanceTimersByTimeAsync(100);
+      s.now = START + gap; // no timers ran, no messages came
+      await vi.advanceTimersByTimeAsync(1000); // the 1s clock ticks before the socket is back
+      s.reconnect();
+      if (first) s.live(real(s.now));
+      await vi.advanceTimersByTimeAsync(120_000);
+      const invented = s.shown.filter((b) => b.volume === 0 && b.time < s.now);
+      expect(invented).toHaveLength(0);
+      expect(s.shown.every((b, i) => i === 0 || b.time - s.shown[i - 1]!.time === step)).toBe(true);
+      feed.dispose();
+      vi.useRealTimers();
+    },
+  );
+
+  it('drops an older page that was asked for before the history was replaced', async () => {
+    vi.useFakeTimers();
+    const { s, feed } = rig('1m', 60);
+    void feed.start();
+    await vi.advanceTimersByTimeAsync(100);
+    s.delay = 5000;
+    s.nearStart();
+    s.delay = 50;
+    s.now = START + 30 * 86_400; // beyond the API's largest page: the history is replaced
+    s.reconnect();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(s.shown.every((b, i) => i === 0 || b.time - s.shown[i - 1]!.time === 60)).toBe(true);
+    feed.dispose();
+    vi.useRealTimers();
+  });
+});

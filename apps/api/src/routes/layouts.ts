@@ -8,8 +8,8 @@ export type GetUserId = (req: FastifyRequest) => Promise<string | null>;
 
 const Id = z.uuid();
 const Bootstrap = z.object({ name: LayoutName, state: LayoutState });
-/** Layout JSON is capped well below Fastify's default 1 MiB body limit. */
-const MAX_BODY = 512 * 1024;
+/** Room for the drawings of many symbols: a full brush stroke takes up to 20 KB. */
+const MAX_BODY = 2 * 1024 * 1024;
 
 const bad = (e: z.ZodError) => ({ error: 'bad_request', message: z.prettifyError(e) });
 

@@ -25,7 +25,13 @@ export interface PaperRepo {
   /** The user's account (created with the default balance on first use) and everything in it. */
   state(userId: string): Promise<PaperState>;
   place(userId: string, input: PlaceInput): Promise<PlaceResult>;
-  modify(userId: string, orderId: string, patch: ModifyOrder): Promise<ModifyResult>;
+  /** `lastPrice` looks up the market price of the order's symbol. */
+  modify(
+    userId: string,
+    orderId: string,
+    patch: ModifyOrder,
+    lastPrice: (ticker: string) => Promise<number | null>,
+  ): Promise<ModifyResult>;
   cancel(userId: string, orderId: string): Promise<boolean>;
   /** Market reduce-only order for the whole position; null when there is none. */
   closePosition(userId: string, ticker: string): Promise<PaperOrder | null>;
@@ -172,7 +178,7 @@ export function createPaperRepo(db: Db): PaperRepo {
       });
     },
 
-    async modify(userId, orderId, patch) {
+    async modify(userId, orderId, patch, lastPrice) {
       const { acc, row } = await mine(userId, orderId);
       if (!row) return 'not_found';
       if (row.status !== 'open') return 'not_open';
@@ -181,7 +187,11 @@ export function createPaperRepo(db: Db): PaperRepo {
         (patch.stopPrice !== undefined && row.type !== 'stop')
       )
         return 'invalid';
-      if (bracketError({ ...row, ...patch }, 0)) return 'bracket';
+      if (
+        (row.takeProfit != null || row.stopLoss != null) &&
+        bracketError({ ...row, ...patch }, await lastPrice(row.ticker))
+      )
+        return 'bracket';
       const [updated] = await db
         .update(paperOrder)
         .set({ ...patch, updatedAt: new Date() })

@@ -126,6 +126,20 @@ describe('bracketError', () => {
     expect(bracketError(p({ type: 'limit', limitPrice: 80, takeProfit: 90 }), 100)).toBeNull();
   });
 
+  it('uses the last price for orders the market has already reached', () => {
+    // A buy limit at 120 fills at 100 now: a stop at 110 would close it at once.
+    expect(bracketError(p({ type: 'limit', limitPrice: 120, stopLoss: 110 }), 100)).toMatch(
+      /below/,
+    );
+    expect(bracketError(p({ type: 'limit', limitPrice: 120, stopLoss: 90 }), 100)).toBeNull();
+    const sell = { side: 'sell', type: 'limit', limitPrice: 80 };
+    expect(bracketError(p({ ...sell, stopLoss: 90 }), 100)).toMatch(/above/);
+    // A buy stop below the market triggers at the market.
+    expect(bracketError(p({ type: 'stop', stopPrice: 90, takeProfit: 95 }), 100)).toMatch(/above/);
+    // No price known: the order's own.
+    expect(bracketError(p({ type: 'limit', limitPrice: 120, stopLoss: 110 }), null)).toBeNull();
+  });
+
   it('rejects inconsistent brackets at parse time', () => {
     expect(PlaceOrder.safeParse(order({ takeProfit: 90, stopLoss: 95 })).success).toBe(false);
     expect(PlaceOrder.safeParse(order({ reduceOnly: true, stopLoss: 90 })).success).toBe(false);

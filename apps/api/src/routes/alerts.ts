@@ -66,6 +66,12 @@ export function alertRoutes(
           return reply.code(404).send({ error: 'not_found' });
         const body = UpdateAlert.safeParse(req.body);
         if (!body.success) return reply.code(400).send(bad(body.error));
+        if (body.data.status !== 'paused') {
+          // Any other edit re-arms it: a script that can't run must not look active.
+          const script = await repo.script(req.userId, req.params.id);
+          const problem = script && deps.checkScript(script.source, script.alertIndex);
+          if (problem) return reply.code(400).send({ error: 'bad_request', message: problem });
+        }
         return (
           (await repo.update(req.userId, req.params.id, body.data)) ??
           reply.code(404).send({ error: 'not_found' })

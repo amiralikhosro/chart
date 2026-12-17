@@ -1,7 +1,7 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { fetchQuotes } from '@/lib/api';
 import type { OrderSide, OrderType, PaperOrder, PaperState } from '@repo/types';
 import { autoPrecision, formatPct, formatPrice, symbolOf } from '@/lib/format';
@@ -115,9 +115,14 @@ function OrderTicket({
 
   // A price picked in the order book: a limit order there.
   const prefill = useTicketPrefill();
+  // Suggested levels are filled in once, then the fields are the user's: a price tick must
+  // not write into one that was just cleared to type another number.
+  const priced = useRef('');
+  const bracketed = useRef({ tp: '', sl: '' });
   useEffect(() => {
     if (prefill.price == null || prefill.seq === 0) return;
     setType('limit');
+    priced.current = ticker;
     setPrice(prefill.price.toFixed(symbol?.pricePrecision ?? autoPrecision(prefill.price)));
   }, [prefill.seq]);
 
@@ -129,18 +134,27 @@ function OrderTicket({
   }, [ticker]);
   const fmt = (v: number) => v.toFixed(precision);
   const ref = type === 'market' ? last : Number(price) || last;
-  useEffect(() => {
-    if (type !== 'market' && !price && last) setPrice(fmt(last));
-    // Only when the type or the first price arrives, not on every keystroke.
-  }, [type, last]);
   const dir = side === 'buy' ? 1 : -1;
   // Default bracket levels (+2% / −1% from the entry), filled in once a price is known.
   useEffect(() => {
-    if (!ref) return;
-    if (tpOn && !tp) setTp(fmt(ref * (1 + 0.02 * dir)));
-    if (slOn && !sl) setSl(fmt(ref * (1 - 0.01 * dir)));
-  }, [tpOn, slOn, ref, dir]);
+    if (!ref || (type !== 'market' && priced.current !== ticker)) return;
+    const key = `${ticker}|${side}`;
+    if (tpOn && bracketed.current.tp !== key) {
+      bracketed.current.tp = key;
+      setTp(fmt(ref * (1 + 0.02 * dir)));
+    }
+    if (slOn && bracketed.current.sl !== key) {
+      bracketed.current.sl = key;
+      setSl(fmt(ref * (1 - 0.01 * dir)));
+    }
+  }, [tpOn, slOn, ref, dir, ticker]);
+  useEffect(() => {
+    if (type === 'market' || !last || priced.current === ticker) return;
+    priced.current = ticker;
+    setPrice(fmt(last));
+  }, [type, last, ticker]);
   const toggleBracket = (which: 'tp' | 'sl', on: boolean) => {
+    bracketed.current[which] = '';
     if (which === 'tp') {
       setTpOn(on);
       if (!on) setTp('');
@@ -149,12 +163,6 @@ function OrderTicket({
       if (!on) setSl('');
     }
   };
-  // Flipping the side mirrors the bracket around the entry.
-  useEffect(() => {
-    setTp('');
-    setSl('');
-  }, [side]);
-
   const q = Number(qty);
   const notional = ref && q > 0 ? q * ref : 0;
   const fee = notional * 0.001;

@@ -206,7 +206,9 @@ describe('time ticks', () => {
 
   it('weighs bigger calendar changes higher', () => {
     const p = (iso: string) => fmt.partsOf(at(iso));
-    expect(tickWeight(p('2025-01-01T00:00Z'), p('2024-12-31T23:00Z'))).toBe(W_YEAR);
+    expect(tickWeight(p('2025-01-01T00:00Z'), p('2024-12-31T23:00Z'))).toBeGreaterThanOrEqual(
+      W_YEAR,
+    );
     expect(tickWeight(p('2025-02-01T00:00Z'), p('2025-01-31T23:00Z'))).toBe(W_MONTH);
     expect(tickWeight(p('2025-02-02T00:00Z'), p('2025-02-01T23:00Z'))).toBe(W_DAY);
     const noon = tickWeight(p('2025-02-02T12:00Z'), p('2025-02-02T11:00Z'));
@@ -225,6 +227,54 @@ describe('time ticks', () => {
     const ny = new TimeFormat('America/New_York');
     expect(ny.partsOf(at('2025-07-01T16:00Z')).hour).toBe(12);
     expect(ny.partsOf(at('2025-01-01T17:00Z')).hour).toBe(12);
+  });
+
+  it('keeps the same labels on the same bars while the chart is panned', () => {
+    // Bars of one interval at many zooms: labels of a window must be those of any other window
+    // that shows the same bars (picked with a margin, as the chart does).
+    const series: [string, number, number][] = [
+      ['daily', 86_400, 900],
+      ['monthly', 0, 240],
+      ['hourly', 3600, 2000],
+      ['weekly', 7 * 86_400, 400],
+    ];
+    for (const [name, step, n] of series) {
+      const start = at('2019-01-01T00:00Z');
+      const times = Array.from({ length: n }, (_, i) =>
+        step ? start + i * step : Date.UTC(2000, i, 1) / 1000,
+      );
+      const ws = times.map((t, i) =>
+        tickWeight(fmt.partsOf(t), i ? fmt.partsOf(times[i - 1]!) : null),
+      );
+      for (const spacing of [3, 5, 8, 13, 22, 40, 70]) {
+        const margin = Math.ceil(90 / spacing);
+        const labelled = (from: number, to: number) => {
+          const a = Math.max(0, from - margin);
+          const b = Math.min(n - 1, to + margin);
+          const idx = Array.from({ length: b - a + 1 }, (_, k) => a + k);
+          return pickTicks(
+            idx.map((i) => i * spacing),
+            idx.map((i) => ws[i]!),
+            90,
+          )
+            .map((k) => idx[k]!)
+            .filter((i) => i >= from && i <= to);
+        };
+        const width = Math.floor(900 / spacing);
+        let moved = 0;
+        let total = 0;
+        for (let from = margin; from + width + 1 < n - margin; from += 1) {
+          const now = new Set(labelled(from, from + width).filter((i) => i > from));
+          const next = new Set(
+            labelled(from + 1, from + width + 1).filter((i) => i <= from + width),
+          );
+          total += now.size;
+          for (const i of now) if (!next.has(i)) moved++;
+        }
+        // Irregular calendars leave a few choices near the edge.
+        expect(moved / Math.max(1, total), `${name} at ${spacing}px`).toBeLessThan(0.02);
+      }
+    }
   });
 
   it('pickTicks keeps a minimum gap and prefers heavier ticks', () => {

@@ -290,6 +290,7 @@ export function DrawingProperties() {
           aria-label="Text"
           placeholder="Text"
           value={d.text ?? ''}
+          maxLength={500}
           onChange={(e) => chart.updateDrawing(d.id, { text: e.target.value })}
           autoFocus={d.text === TOOLS.find((t) => t.id === d.tool)?.defaultText}
           onFocus={(e) => e.currentTarget.select()}

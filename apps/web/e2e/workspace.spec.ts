@@ -1117,7 +1117,55 @@ test('Objects panel: Shift-click range, Ctrl-click toggle, bulk hide/group/delet
   await page.keyboard.press('Control+z');
   await expect.poll(async () => (await stored()).length).toBe(5);
 
+  // So does Delete all.
+  await page.getByRole('button', { name: 'Delete all' }).click();
+  await page.getByRole('button', { name: 'Confirm' }).click();
+  await expect.poll(async () => (await stored()).length).toBe(0);
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => (await stored()).length).toBe(5);
+
   expect(errors).toEqual([]);
+});
+
+test('blocked or full browser storage: the chart still works', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await mockBackend(page);
+  await page.addInitScript(() => {
+    Storage.prototype.setItem = () => {
+      throw new DOMException('full', 'QuotaExceededError');
+    };
+  });
+  await page.goto('/');
+  await expect(page.getByTestId('legend')).toContainText(/O\s*\d/);
+  await page.getByRole('button', { name: '4h', exact: true }).click();
+  await expect(page.getByTestId('legend')).toContainText('BTCUSDT · 4h');
+  expect(errors).toEqual([]);
+});
+
+test('a chart that crashes leaves the others running and can be reloaded', async ({ page }) => {
+  await mockMember(page);
+  await page.addInitScript(() => {
+    const real = document.createElement.bind(document);
+    document.createElement = ((tag: string, options?: ElementCreationOptions) => {
+      if (tag === 'canvas' && (window as { noCanvas?: boolean }).noCanvas)
+        throw new Error('no canvas');
+      return real(tag, options);
+    }) as typeof document.createElement;
+  });
+  await page.goto('/');
+  await expect(page.getByTestId('save-status')).toHaveText('Saved');
+  await expect(page.getByTestId('legend')).toContainText(/O\s*\d/);
+  await page.getByRole('button', { name: 'Chart layout' }).click();
+  // The running chart has its canvases already.
+  await page.evaluate(() => ((window as { noCanvas?: boolean }).noCanvas = true));
+  await page.getByRole('button', { name: 'Two charts side by side' }).click();
+  await expect(page.getByText('This chart stopped working.')).toBeVisible();
+  await expect(page.getByTestId('legend')).toHaveCount(1);
+  await page.evaluate(() => ((window as { noCanvas?: boolean }).noCanvas = false));
+  await page.mouse.click(5, 5);
+  await page.getByRole('button', { name: 'Reload chart' }).click();
+  await expect(page.getByTestId('legend')).toHaveCount(2);
 });
 
 test('fixed range volume profile: draw, resize from an edge, settings', async ({ page }) => {
@@ -1587,7 +1635,7 @@ test('scripts: write with live diagnostics, add to chart, open from the library'
   await page.keyboard.press('ControlOrMeta+A');
   await page.keyboard.type('indicator "Demo" (overlay: true)\nlet m = ta.sma(close, 10\nplot(m)\n');
   await expect(page.getByTestId('script-status')).toHaveText('1 error');
-  await expect(page.getByRole('list', { name: 'Problems' })).toContainText('3:1');
+  await expect(page.getByRole('list', { name: 'Problems' })).toContainText('2:15');
 
   await page.keyboard.press('ControlOrMeta+A');
   await page.keyboard.type(
@@ -1819,9 +1867,14 @@ test('paper trading: ticket with bracket, live P&L, working orders', async ({ pa
     stopLoss: 99,
   });
 
-  // Position marked to the live 1m price.
+  // Position marked to the live 1m price. What was typed stays when the price moves.
   await expect(page.getByRole('cell', { name: 'Long' })).toBeVisible();
+  await ticket.getByRole('tab', { name: /limit/i }).click();
+  await expect(ticket.getByLabel('limit price')).toHaveValue('100.00');
+  await ticket.getByLabel('limit price').fill('');
   backend.push(105, '1m');
+  await expect(ticket.getByTestId('ticket-last')).toHaveText('105.00');
+  await expect(ticket.getByLabel('limit price')).toHaveValue('');
   await expect(page.getByRole('cell', { name: '+10.00 (+5.00%)' })).toBeVisible();
   await expect(account).toContainText('Equity100,009.80');
 

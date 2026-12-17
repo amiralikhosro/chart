@@ -29,7 +29,11 @@ export function useAlertStream() {
     if (!userId || typeof EventSource === 'undefined') return;
     let lastSeen = new Date().toISOString();
     let opened = false;
+    // Asked for again after a reconnect, the newest ones come back.
+    const shown = new Set<string>();
     const show = (ev: AlertEvent) => {
+      if (shown.has(ev.id)) return;
+      shown.add(ev.id);
       if (ev.firedAt > lastSeen) lastSeen = ev.firedAt;
       const title = ev.condition
         ? `${symbolOf(ev.ticker)} ${describeCondition(ev.condition)} ${ev.level}`

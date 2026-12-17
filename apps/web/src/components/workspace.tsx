@@ -26,6 +26,8 @@ import { layoutSync } from '@/lib/layout-sync';
 import { useScriptEditor } from '@/lib/script-editor-state';
 import { useAlertStream } from '@/lib/use-alerts';
 import { usePaperStream } from '@/lib/use-paper';
+import { startTabSync } from '@/lib/tab-sync';
+import { ChartBoundary } from './chart-boundary';
 import { SidePanel } from './side-panel';
 import { Toasts } from './toasts';
 import { AccountMenu } from './account-menu';
@@ -91,6 +93,7 @@ export function Workspace() {
   useEffect(() => {
     void Promise.resolve(useWorkspace.persist.rehydrate()).then(openLinkedSymbol);
     void useScriptEditor.persist.rehydrate();
+    return startTabSync();
   }, []);
   const { can } = useAccess();
   const panelTab = useScriptEditor((s) => s.tab);
@@ -436,7 +439,9 @@ function ChartGrid() {
               : ''
           }`}
         >
-          <ChartView id={id} />
+          <ChartBoundary id={id}>
+            <ChartView id={id} />
+          </ChartBoundary>
         </div>
       ))}
     </div>

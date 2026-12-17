@@ -6,7 +6,7 @@ import type { AlertListener, AlertStream } from '../alerts/stream';
 
 const ok = async () => undefined;
 
-function memoryRepo(): AlertRepo {
+function memoryRepo(brokenScript = false): AlertRepo {
   const rows = new Map<string, Alert & { userId: string }>();
   let n = 0;
   const strip = ({ userId: _u, ...a }: Alert & { userId: string }): Alert => a;
@@ -32,6 +32,8 @@ function memoryRepo(): AlertRepo {
         message: input.message,
         webhookUrl: input.webhookUrl,
         status: 'active' as const,
+        error: null,
+        lastWebhook: null,
         lastTriggeredAt: null,
         createdAt: '',
       };
@@ -45,6 +47,7 @@ function memoryRepo(): AlertRepo {
       return strip(r);
     },
     remove: async (u, id) => (rows.get(id)?.userId === u ? rows.delete(id) : false),
+    script: async () => (brokenScript ? { source: 'broken', alertIndex: 0 } : null),
     events: async () => [],
   };
 }
@@ -65,13 +68,13 @@ function fakeStream() {
   };
 }
 
-async function setup(user: string | null = 'alice') {
+async function setup(user: string | null = 'alice', brokenScript = false) {
   const s = fakeStream();
   const app = await buildApp({
     webOrigin: 'http://localhost:3000',
     probes: { db: ok, redis: ok },
     alerts: {
-      repo: memoryRepo(),
+      repo: memoryRepo(brokenScript),
       stream: s.stream,
       getUserId: async () => user,
       knownTicker: async (t) => t !== 'BINANCE:NODATA',
@@ -81,9 +84,21 @@ async function setup(user: string | null = 'alice') {
   return { app, ...s };
 }
 
+const ID = '00000000-0000-4000-8000-000000000001';
 const body = { ticker: 'BINANCE:BTCUSDT', condition: 'crossing_up', price: 60000 };
 
 describe('alert routes', () => {
+  it('refuses to resume a script that no longer runs, but lets it be paused', async () => {
+    const { app } = await setup('alice', true);
+    await app.inject({ method: 'POST', url: '/v1/alerts', payload: body });
+    const put = (status: string) =>
+      app.inject({ method: 'PUT', url: `/v1/alerts/${ID}`, payload: { status } });
+    const resumed = await put('active');
+    expect(resumed.statusCode).toBe(400);
+    expect(resumed.json().message).toBe('no alert');
+    expect((await put('paused')).statusCode).toBe(200);
+  });
+
   it('requires a session', async () => {
     const { app } = await setup(null);
     expect((await app.inject('/v1/alerts')).statusCode).toBe(401);
