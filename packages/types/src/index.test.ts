@@ -46,6 +46,10 @@ describe('types', () => {
       pricePrecision: 2,
     };
     expect(SymbolInfo.safeParse({ ...base, ticker: 'BINANCE:BTCUSDT' }).success).toBe(true);
+    // One such symbol in a search result must not fail the whole list.
+    expect(
+      SymbolInfo.safeParse({ ...base, ticker: 'LBANK:KLEEUSDT', pricePrecision: 15 }).success,
+    ).toBe(true);
     expect(SymbolInfo.safeParse({ ...base, ticker: 'btcusdt' }).success).toBe(false);
   });
 });

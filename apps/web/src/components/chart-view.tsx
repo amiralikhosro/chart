@@ -10,6 +10,7 @@ import type { Bar } from '@repo/types';
 import { fetchBars } from '@/lib/api';
 import { ChartFeed, type FeedState } from '@/lib/chart-feed';
 import { resolveColor } from '@/lib/css-color';
+import { autoPrecision } from '@/lib/format';
 import { useToasts } from '@/lib/toasts';
 import { loadEngine, type Engine } from '@/lib/engine';
 import { heikinAshi, type Palette } from '@/lib/indicators';
@@ -130,7 +131,8 @@ export function ChartView({ id }: { id: string }) {
   /** The drawing list this chart last emitted: don't push it back into the same chart. */
   const emitted = useRef<Drawing[] | null>(null);
   const symbol = useSymbol(ticker);
-  const precision = symbol.data?.pricePrecision ?? 2;
+  // Until the symbol is known, the price itself says how many decimals it needs (never 0.00).
+  const precision = symbol.data?.pricePrecision ?? autoPrecision(last?.bar.close ?? 1);
   const study = useStudies({ chart, engine, studies, interval, palette, precision });
   const studyRef = useRef(study);
   studyRef.current = study;
@@ -307,6 +309,8 @@ export function ChartView({ id }: { id: string }) {
       shownRef.current = shows;
       barsRef.current = [];
       chart.setBars([]);
+      // A price range set by hand belongs to the old symbol: kept, it hides the new one.
+      chart.resetScales();
       setLast(null);
       setHovered(null);
     }

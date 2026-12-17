@@ -105,11 +105,29 @@ export function ToolIcon({
       case 'parallel-channel':
         return <path {...S} d="M2 12L12 4M8 17L18 9" />;
       case 'fib-retracement':
-        return <path {...S} d="M3 4h14M3 8h14M3 12h14M3 16h14" />;
+        // Levels with the measured move across them (bare lines read as a list menu).
+        return (
+          <g {...S}>
+            <path d="M2 4h16M2 8.5h16M2 12h16M2 16h16" strokeWidth="1" />
+            <path d="M4.5 16L15.5 4" strokeDasharray="2 2" />
+            {dot(4.5, 16)}
+            {dot(15.5, 4)}
+          </g>
+        );
       case 'price-range':
-        return <path {...S} d="M10 3v14M6 6l4-3 4 3M6 14l4 3 4-3" />;
+        return (
+          <path
+            {...S}
+            d="M3 2.5h14M3 17.5h14M10 5v10M7.5 7.5L10 5l2.5 2.5M7.5 12.5L10 15l2.5-2.5"
+          />
+        );
       case 'date-range':
-        return <path {...S} d="M3 10h14M6 6l-3 4 3 4M14 6l3 4-3 4" />;
+        return (
+          <path
+            {...S}
+            d="M2.5 3v14M17.5 3v14M5 10h10M7.5 7.5L5 10l2.5 2.5M12.5 7.5L15 10l-2.5 2.5"
+          />
+        );
       case 'fixed-range-volume-profile':
         return (
           <g {...S}>
@@ -127,17 +145,15 @@ export function ToolIcon({
       case 'long-position':
         return (
           <g {...S}>
-            <path d="M3 11h14" />
-            <rect x="5" y="4" width="10" height="7" />
-            <path d="M8 8l2-2 2 2" />
+            <rect x="3" y="2.5" width="14" height="15" rx="1" />
+            <path d="M3 12.5h14M10 10V5.5M7.5 8L10 5.5 12.5 8" />
           </g>
         );
       case 'short-position':
         return (
           <g {...S}>
-            <path d="M3 9h14" />
-            <rect x="5" y="9" width="10" height="7" />
-            <path d="M8 12l2 2 2-2" />
+            <rect x="3" y="2.5" width="14" height="15" rx="1" />
+            <path d="M3 7.5h14M10 10v4.5M7.5 12l2.5 2.5 2.5-2.5" />
           </g>
         );
       case 'text':
@@ -159,8 +175,10 @@ export function ToolIcon({
       case 'pitchfork':
         return (
           <g {...S}>
-            <path d="M2 10L9 10M9 5v10M9 10h9M9 5h9M9 15h9" />
-            {dot(2, 10)}
+            <path d="M3 17L18 2M6.5 7.5l6 6M6.5 7.5L12 2M12.5 13.5L18 8" />
+            {dot(3, 17)}
+            {dot(6.5, 7.5)}
+            {dot(12.5, 13.5)}
           </g>
         );
       case 'schiff-pitchfork':
@@ -212,7 +230,8 @@ export function ToolIcon({
           </g>
         );
       case 'gann-box':
-        return <path {...S} d="M3 3h14v14H3zM7.5 3v14M12.5 3v14M3 7.5h14M3 12.5h14" />;
+        // The diagonals tell it from a table.
+        return <path {...S} d="M3 3h14v14H3zM10 3v14M3 10h14M3 17L17 3M3 3l14 14" />;
       case 'gann-fan':
         return <path {...S} d="M3 17L17 3M3 17L17 10M3 17l7-14M3 17h14M3 17V3" />;
       case 'xabcd':

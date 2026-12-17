@@ -2090,3 +2090,77 @@ test('accounts: sign-up asks for the emailed code, then signs in; unverified sig
   await expect(dialog).toBeHidden();
   await expect(page.getByRole('button', { name: `Account: ${user.email}` })).toBeVisible();
 });
+
+test('switching symbol fits the axis to the new prices, also after scaling by hand', async ({
+  page,
+}) => {
+  await mockBackend(page);
+  // ETH trades 10,000 times lower here: the old range would show an empty chart.
+  await page.route('**/v1/bars**', (r) => {
+    const ticker = new URL(r.request().url()).searchParams.get('ticker')!;
+    const k = ticker.includes('ETH') ? 0.0001 : 1;
+    const bars = makeBars(300, HOUR).map((b) => ({
+      ...b,
+      open: b.open * k,
+      high: b.high * k,
+      low: b.low * k,
+      close: b.close * k,
+    }));
+    return r.fulfill({ json: { ticker, interval: '1h', bars, noMoreData: true } });
+  });
+  await page.goto('/?symbol=BINANCE%3ABTCUSDT');
+  const range = () =>
+    page.evaluate(() => {
+      const charts = (
+        window as unknown as {
+          __charts?: Record<string, { visiblePriceRange(): { from: number; to: number } | null }>;
+        }
+      ).__charts;
+      return Object.values(charts ?? {})[0]?.visiblePriceRange() ?? null;
+    });
+  await expect.poll(async () => (await range())?.to ?? 0).toBeGreaterThan(50);
+  const before = (await range())!;
+  const box = (await page.getByTestId('chart').boundingBox())!;
+  const x = box.x + box.width - 15;
+  await page.mouse.move(x, box.y + 150);
+  await page.mouse.down();
+  await page.mouse.move(x, box.y + 230, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(async () => (await range())!.to).toBeGreaterThan(before.to);
+
+  await page.getByTestId('last-BINANCE:ETHUSDT').click();
+  await expect.poll(async () => (await range())?.to ?? 1).toBeLessThan(0.02);
+  const eth = (await range())!;
+  expect(eth.from).toBeGreaterThan(0.005);
+});
+
+test('drawing rail: the arrow is easy to hit, the group name stays, menus fit the window', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 620 });
+  await mockBackend(page);
+  await page.goto('/');
+  const rail = page.getByRole('navigation', { name: 'Drawing tools' });
+  const arrow = rail.getByRole('button', { name: 'More lines tools' });
+  const size = (await arrow.boundingBox())!;
+  expect(size.width).toBeGreaterThanOrEqual(24);
+  expect(size.height).toBeGreaterThanOrEqual(24);
+
+  // The group shows the tool picked by a shortcut and keeps it after leaving the tool.
+  await page.getByTestId('chart').click();
+  await page.keyboard.press('Alt+KeyH');
+  await expect(rail.getByRole('button', { name: 'Horizontal line', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await page.keyboard.press('Escape');
+  await expect(rail.getByRole('button', { name: 'Horizontal line', exact: true })).toBeVisible();
+  await expect(rail.getByText('Lines', { exact: true })).toBeVisible();
+
+  await rail.getByRole('button', { name: 'More annotation tools' }).click();
+  const menu = (await page.getByRole('menu', { name: 'Annotation' }).boundingBox())!;
+  expect(menu.y).toBeGreaterThanOrEqual(0);
+  expect(menu.y + menu.height).toBeLessThanOrEqual(620);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu', { name: 'Annotation' })).toBeHidden();
+});

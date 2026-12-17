@@ -8,7 +8,7 @@ describe('autoPrecision', () => {
     expect(autoPrecision(0.1234)).toBe(4);
     expect(autoPrecision(0.0578)).toBe(5);
     expect(autoPrecision(0.000_012_34)).toBe(8); // PEPE-like
-    expect(autoPrecision(1e-12)).toBe(10);
+    expect(autoPrecision(1e-12)).toBe(15); // LBank lists such coins: 10 would show 0.00
     expect(autoPrecision(0)).toBe(2);
   });
 });

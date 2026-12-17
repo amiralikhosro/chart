@@ -107,6 +107,29 @@ describe('PriceScale', () => {
     expect(s.fromY(90)).toBeCloseTo(20);
   });
 
+  it('shows the real range of prices down to 1e-15', () => {
+    const s = new PriceScale({ top: 0, bottom: 0 });
+    s.height = 340;
+    s.fit(1e-15, 9e-15);
+    expect(s.toY(9e-15)).toBeCloseTo(0);
+    expect(s.toY(1e-15)).toBeCloseTo(340);
+    const ticks = priceTicks(s, 1);
+    expect(ticks.length).toBeGreaterThan(4);
+    expect(new Set(ticks.map((t) => t.price)).size).toBe(ticks.length);
+    expect(priceFormatter(15).format(3e-15)).toBe('0.000000000000003');
+  });
+
+  it('reset drops a manual range, so another symbol is fitted to its own prices', () => {
+    const s = new PriceScale({ top: 0, bottom: 0 });
+    s.height = 100;
+    s.fit(40_000, 50_000);
+    s.zoom(2, 50);
+    expect(s.autoScale).toBe(false);
+    s.reset();
+    expect(s.autoScale).toBe(true);
+    expect(s.range).toBeNull();
+  });
+
   it('pads a flat range so it still has height', () => {
     const s = new PriceScale({ top: 0, bottom: 0 });
     s.height = 100;

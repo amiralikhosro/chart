@@ -5,7 +5,7 @@ export interface PriceFormatter {
 }
 
 export function priceFormatter(precision: number): PriceFormatter {
-  const p = Math.max(0, Math.min(12, Math.round(precision)));
+  const p = Math.max(0, Math.min(20, Math.round(precision)));
   return {
     format: (v) => (Number.isFinite(v) ? withMinus(group(v.toFixed(p))) : ''),
   };

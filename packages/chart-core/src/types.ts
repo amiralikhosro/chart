@@ -206,6 +206,11 @@ export interface ChartCore {
   setSeriesStyle(style: SeriesStyle): void;
   /** Back to the default view: latest bars, price scale on auto. */
   resetView(): void;
+  /**
+   * Every price scale back to auto, dropping a zoom or pan made by hand. Call it when the
+   * chart switches symbol: a range picked for one price level hides any other.
+   */
+  resetScales(): void;
   /** Time zone of the time axis and crosshair ('local' or an IANA zone like 'UTC'). */
   setTimeZone(zone: string): void;
   /** Countdown to the current bar's close on the price axis; `closeOf(barOpenTime)` → close
