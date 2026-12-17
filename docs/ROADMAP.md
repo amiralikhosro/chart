@@ -19,23 +19,21 @@ None open. One action remains on machines that ran the old compose file: recreat
 
 ## P2 — next
 
-| Order | Item                                            | Size | Depends on              |
-| ----- | ----------------------------------------------- | ---- | ----------------------- |
-| 1     | O5 Close derived bars without a last minute     | M    | —                       |
-| 2     | O4 Seed watched symbols first after a reconnect | M    | O5 (same code)          |
-| 3     | O9 Show alerts whose script no longer compiles  | S    | —                       |
-| 4     | O11 Show webhook failures                       | S    | —                       |
-| 5     | O14 Decide how long to keep 1-minute bars       | S    | A decision by the owner |
-| 6     | O10 Pin images                                  | S    | —                       |
-| 7     | O6 Refresh the symbol list daily                | M    | —                       |
-| 8     | O8 Run scripts in a Web Worker                  | L    | —                       |
-| 9     | O7 Currency conversion in paper trading         | M    | Schema change           |
-| 10    | O12 Content-Security-Policy                     | M    | O1                      |
-| 11    | Load test with 1,000 and 10,000 clients         | M    | O3, to see the results  |
+| Order | Item                                      | Size | Depends on              |
+| ----- | ----------------------------------------- | ---- | ----------------------- |
+| 1     | O14 Decide how long to keep 1-minute bars | S    | A decision by the owner |
+| 2     | O10 Pin images                            | S    | —                       |
+| 3     | O8 Run scripts in a Web Worker            | L    | —                       |
+| 4     | O7 Currency conversion in paper trading   | M    | Schema change           |
+| 5     | O12 Content-Security-Policy               | M    | O1                      |
+| 6     | Load test with 1,000 and 10,000 clients   | M    | O3, to see the results  |
+| 7     | Explain LBank's missing 1-second volume   | S    | —                       |
+
+Done since the audit: O4, O5, O6, O9 and O11 ([ENGINEERING_IMPROVEMENTS.md](ENGINEERING_IMPROVEMENTS.md)).
 
 ## P3 — when convenient
 
-The audit's P3 list. Best value first: an error boundary per chart, keyboard movement, public script list without sources, ending event streams on sign-out.
+The audit's P3 list. Best value first: keyboard movement, public script list without sources, ending event streams on sign-out.
 
 ## Growth
 
