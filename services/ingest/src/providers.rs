@@ -750,26 +750,35 @@ pub fn kraken_ohlc(body: &str) -> Result<Vec<Bar>> {
 
 pub struct YahooChart {
     pub bars: Vec<Bar>,
-    pub stats: Option<Stats>,
+    /// The current (or next) regular session, UNIX seconds.
+    pub session: Option<(i64, i64)>,
 }
 
-pub fn yahoo_chart(body: &str) -> Result<YahooChart> {
+/// Bars of a chart response on our grid: minutes start on the minute, days at UTC midnight of
+/// the exchange's calendar day. The running bar comes as an extra row stamped with the last
+/// trade's time (21:48:45): stored as it is, every poll would add another bar to the same
+/// minute or day, so rows of one slot become one bar.
+pub fn yahoo_chart(body: &str, minute: bool) -> Result<YahooChart> {
     let v: Value = serde_json::from_str(body).context("yahoo chart")?;
     if let Some(err) = v.pointer("/chart/error").filter(|e| !e.is_null()) {
         bail!("yahoo chart: {err}");
     }
     let result = v.pointer("/chart/result/0").context("yahoo chart result")?;
+    let meta = &result["meta"];
+    let zone: chrono_tz::Tz = meta["exchangeTimezoneName"]
+        .as_str()
+        .and_then(|z| z.parse().ok())
+        .unwrap_or(chrono_tz::Tz::UTC);
     let ts = result["timestamp"].as_array().cloned().unwrap_or_default();
     let q = &result["indicators"]["quote"][0];
     let mut bars = Vec::new();
     for (i, t) in ts.iter().enumerate() {
         let Some(time) = int(t) else { continue };
-        let (Some(open), Some(high), Some(low), Some(close)) = (
-            num(&q["open"][i]),
-            num(&q["high"][i]),
-            num(&q["low"][i]),
-            num(&q["close"][i]),
-        ) else {
+        // A price of exactly 0 is a missing one (VIX rows after its session).
+        let price = |k: &str| num(&q[k][i]).filter(|p| *p != 0.0);
+        let (Some(open), Some(high), Some(low), Some(close)) =
+            (price("open"), price("high"), price("low"), price("close"))
+        else {
             continue;
         };
         bars.push(Bar {
@@ -782,22 +791,55 @@ pub fn yahoo_chart(body: &str) -> Result<YahooChart> {
         });
     }
     bars.sort_by_key(|b| b.time);
-    let meta = &result["meta"];
-    let price = num(&meta["regularMarketPrice"]).or_else(|| bars.last().map(|b| b.close));
-    let stats = price.map(|price| {
-        let volume = num(&meta["regularMarketVolume"]).unwrap_or(0.0);
-        Stats {
-            price,
-            open: num(&meta["chartPreviousClose"])
-                .or_else(|| num(&meta["previousClose"]))
-                .unwrap_or(price),
-            high: num(&meta["regularMarketDayHigh"]).unwrap_or(price),
-            low: num(&meta["regularMarketDayLow"]).unwrap_or(price),
-            volume,
-            quote_volume: volume * price,
+    let mut out: Vec<Bar> = Vec::with_capacity(bars.len());
+    for mut bar in bars {
+        bar.time = if minute {
+            bar.time - bar.time.rem_euclid(60)
+        } else {
+            crate::listed::day_of(zone, bar.time)
+        };
+        match out.last_mut().filter(|p| p.time == bar.time) {
+            Some(p) => {
+                p.high = p.high.max(bar.high);
+                p.low = p.low.min(bar.low);
+                p.close = bar.close;
+                p.volume = p.volume.max(bar.volume);
+            }
+            None => out.push(bar),
         }
-    });
-    Ok(YahooChart { bars, stats })
+    }
+    let regular = &meta["currentTradingPeriod"]["regular"];
+    Ok(YahooChart {
+        bars: out,
+        session: int(&regular["start"]).zip(int(&regular["end"])),
+    })
+}
+
+/// Day statistics of up to 20 symbols from one `/v7/finance/spark` response, by Yahoo symbol.
+pub fn yahoo_stats(body: &str) -> Result<Vec<(String, Stats)>> {
+    let v: Value = serde_json::from_str(body).context("yahoo spark")?;
+    let rows = v
+        .pointer("/spark/result")
+        .and_then(Value::as_array)
+        .context("yahoo spark result")?;
+    Ok(rows
+        .iter()
+        .filter_map(|row| {
+            let meta = row.pointer("/response/0/meta")?;
+            let price = num(&meta["regularMarketPrice"])?;
+            let volume = num(&meta["regularMarketVolume"]).unwrap_or(0.0);
+            let stats = Stats {
+                price,
+                // With a one-day range this is the previous session's close.
+                open: num(&meta["chartPreviousClose"]).unwrap_or(price),
+                high: num(&meta["regularMarketDayHigh"]).unwrap_or(price),
+                low: num(&meta["regularMarketDayLow"]).unwrap_or(price),
+                volume,
+                quote_volume: volume * price,
+            };
+            Some((row["symbol"].as_str()?.to_owned(), stats))
+        })
+        .collect())
 }
 
 #[cfg(test)]
@@ -841,16 +883,31 @@ mod tests {
     }
 
     #[test]
-    fn yahoo_chart_skips_null_bars_and_reads_meta() {
-        let body = r#"{"chart":{"result":[{"meta":{"regularMarketPrice":10.5,"chartPreviousClose":10.0,"regularMarketDayHigh":11.0,"regularMarketDayLow":9.5,"regularMarketVolume":1000},"timestamp":[100,160],"indicators":{"quote":[{"open":[10.0,null],"high":[10.2,null],"low":[9.8,null],"close":[10.1,null],"volume":[50,null]}]}}],"error":null}}"#;
-        let chart = yahoo_chart(body).unwrap();
-        assert_eq!(chart.bars.len(), 1);
-        assert!((chart.bars[0].close - 10.1).abs() < 1e-9);
-        let stats = chart.stats.unwrap();
-        assert!((stats.price - 10.5).abs() < 1e-9);
-        assert!((stats.quote_volume - 10_500.0).abs() < 1e-6);
+    fn yahoo_rows_of_one_slot_become_one_bar() {
+        // 14:30 UTC session start plus the running bar stamped at its last trade.
+        let body = r#"{"chart":{"result":[{"meta":{"exchangeTimezoneName":"America/New_York","currentTradingPeriod":{"regular":{"start":1797517800,"end":1797541200}}},"timestamp":[1797517800,1797517860,1797517877,1797517920],"indicators":{"quote":[{"open":[10.0,10.1,10.4,null],"high":[10.2,10.3,10.4,null],"low":[9.8,10.0,10.4,null],"close":[10.1,10.2,10.4,null],"volume":[50,20,0,null]}]}}],"error":null}}"#;
+        let minutes = yahoo_chart(body, true).unwrap();
+        assert_eq!(minutes.session, Some((1_797_517_800, 1_797_541_200)));
+        assert_eq!(minutes.bars.len(), 2);
+        let last = minutes.bars[1];
+        assert_eq!(last.time, 1_797_517_860);
+        assert!((last.open - 10.1).abs() < 1e-9 && (last.close - 10.4).abs() < 1e-9);
+        assert!((last.high - 10.4).abs() < 1e-9 && (last.volume - 20.0).abs() < 1e-9);
+        let days = yahoo_chart(body, false).unwrap().bars;
+        assert_eq!(days.len(), 1);
+        assert_eq!(days[0].time, 1_797_465_600); // 2026-12-17 00:00 UTC
         assert_eq!(yahoo_symbol("^GSPC"), "%5EGSPC");
         assert_eq!(iso_utc(0), "1970-01-01T00:00:00Z");
+    }
+
+    #[test]
+    fn yahoo_stats_compare_with_the_previous_close() {
+        let body = r#"{"spark":{"result":[{"symbol":"AAPL","response":[{"meta":{"regularMarketPrice":326.57,"chartPreviousClose":327.68,"regularMarketDayHigh":328.48,"regularMarketDayLow":323.2,"regularMarketVolume":1000}}]},{"symbol":"GONE","response":[{"meta":{}}]}],"error":null}}"#;
+        let rows = yahoo_stats(body).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].0, "AAPL");
+        assert!((rows[0].1.change_pct() + 0.338_745).abs() < 1e-4);
+        assert!((rows[0].1.quote_volume - 326_570.0).abs() < 1e-6);
     }
 
     #[test]

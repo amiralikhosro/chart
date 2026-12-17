@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { Interval } from '@repo/types';
-import { hasSeconds, INTERVAL_GROUPS, NO_SECONDS } from '@/lib/intervals';
+import { INTERVAL_GROUPS, NO_SECONDS, secondsTicker } from '@/lib/intervals';
 import { useWorkspace } from '@/lib/store';
 import { UiIcon } from './ui-icons';
 
@@ -14,7 +14,7 @@ import { UiIcon } from './ui-icons';
 export function IntervalMenu({ quick }: { quick: readonly Interval[] }) {
   const interval = useWorkspace((s) => s.interval);
   const setInterval = useWorkspace((s) => s.setInterval);
-  const seconds = useWorkspace((s) => hasSeconds(s.ticker));
+  const seconds = useWorkspace((s) => secondsTicker(s.ticker) !== null);
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
 
@@ -62,7 +62,7 @@ export function IntervalMenu({ quick }: { quick: readonly Interval[] }) {
               <p className="px-1 pb-1 text-2xs font-medium text-fg-muted">
                 {g.label}
                 {g.label === 'Seconds' && !seconds ? (
-                  <span className="ml-1 font-normal">· crypto only</span>
+                  <span className="ml-1 font-normal">· not for this market</span>
                 ) : null}
               </p>
               <div className="grid grid-cols-4 gap-1">

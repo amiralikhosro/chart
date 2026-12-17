@@ -198,13 +198,20 @@ impl Venue {
             ),
             Self::Okx | Self::Coinbase | Self::Kraken => format!("{base}-{quote}"),
             Self::OkxPerp => format!("{base}-{quote}-SWAP"),
-            Self::Yahoo
-            | Self::Dukascopy
-            | Self::Binance
-            | Self::BinancePerp
-            | Self::Bybit
-            | Self::BybitPerp
-            | Self::LbankPerp => stripped.to_owned(),
+            // Their own spelling (`^GSPC`, `EURUSD=X`, `LIGHTCMDUSD`), only in the catalogs.
+            Self::Yahoo => providers::LISTED
+                .iter()
+                .find(|l| l.symbol == symbol)
+                .map_or(symbol, |l| l.native)
+                .to_owned(),
+            Self::Dukascopy => crate::dukascopy::SPOTS
+                .iter()
+                .find(|s| s.symbol == symbol)
+                .map_or(symbol, |s| s.native)
+                .to_owned(),
+            Self::Binance | Self::BinancePerp | Self::Bybit | Self::BybitPerp | Self::LbankPerp => {
+                stripped.to_owned()
+            }
         }
     }
 
@@ -372,7 +379,9 @@ impl Venue {
     pub fn group_size(self) -> usize {
         match self.spot() {
             Self::Lbank | Self::Bybit | Self::LbankPerp => 50,
-            Self::Coinbase | Self::Kraken | Self::Yahoo | Self::Dukascopy => 20,
+            Self::Coinbase | Self::Kraken | Self::Dukascopy => 20,
+            // One quote connection serves them all (`listed.rs`).
+            Self::Yahoo => usize::MAX,
             _ => 100,
         }
     }
@@ -1215,15 +1224,8 @@ async fn yahoo_klines(
     };
     let window = if minute { 86_400_000 } else { 800 * 86_400_000 };
     let end = (start + window).min(now + 60_000);
-    let interval = if minute { "1m" } else { "1d" };
-    let path = format!(
-        "/v8/finance/chart/{}?interval={interval}&period1={}&period2={}&includePrePost=false",
-        providers::yahoo_symbol(native),
-        start / 1000,
-        end / 1000
-    );
-    let mut bars = match rest.get(&path).await {
-        Ok(body) => providers::yahoo_chart(&body)?.bars,
+    let mut bars = match yahoo_chart_window(rest, native, minute, start / 1000, end / 1000).await {
+        Ok(chart) => chart.bars,
         // The whole window is before the listing (ARM, IBIT): nothing here, go on.
         Err(e) if before_listing(&e) => Vec::new(),
         Err(e) => return Err(e),
@@ -1238,27 +1240,57 @@ fn before_listing(e: &anyhow::Error) -> bool {
     text.contains("-> 400") && text.contains("Data doesn't exist for startDate")
 }
 
+/// One chart request over `[from, to]` (UNIX seconds), regular sessions only.
+pub(crate) async fn yahoo_chart_window(
+    rest: &Rest,
+    native: &str,
+    minute: bool,
+    from: i64,
+    to: i64,
+) -> Result<providers::YahooChart> {
+    let interval = if minute { "1m" } else { "1d" };
+    let path = format!(
+        "/v8/finance/chart/{}?interval={interval}&period1={from}&period2={to}&includePrePost=false",
+        providers::yahoo_symbol(native),
+    );
+    providers::yahoo_chart(&rest.get(&path).await?, minute)
+}
+
+/// Yahoo answers at most this many symbols in one `spark` request.
+const SPARK_SYMBOLS: usize = 20;
+
 async fn yahoo_tickers(rest: &Rest) -> Result<Vec<(String, Stats)>> {
     let mut out = Vec::new();
-    for row in providers::LISTED {
+    let mut failed = None;
+    for batch in providers::LISTED.chunks(SPARK_SYMBOLS) {
+        let symbols: Vec<String> = batch
+            .iter()
+            .map(|l| providers::yahoo_symbol(l.native))
+            .collect();
         let path = format!(
-            "/v8/finance/chart/{}?interval=1d&range=5d",
-            providers::yahoo_symbol(row.native)
+            "/v7/finance/spark?symbols={}&range=1d&interval=1d",
+            symbols.join(",")
         );
         match rest
             .get(&path)
             .await
-            .and_then(|body| providers::yahoo_chart(&body))
+            .and_then(|body| providers::yahoo_stats(&body))
         {
-            Ok(chart) => {
-                if let Some(stats) = chart.stats {
-                    out.push((row.symbol.to_owned(), stats));
-                }
-            }
-            Err(e) => tracing::debug!(symbol = row.symbol, error = %e, "yahoo ticker skipped"),
+            Ok(rows) => out.extend(rows.into_iter().filter_map(|(native, stats)| {
+                let row = batch.iter().find(|l| l.native == native)?;
+                Some((row.symbol.to_owned(), stats))
+            })),
+            Err(e) => failed = Some(e),
         }
     }
-    Ok(out)
+    match failed {
+        Some(e) if out.is_empty() => Err(e),
+        Some(e) => {
+            tracing::warn!(error = %e, "some listed quotes are missing");
+            Ok(out)
+        }
+        None => Ok(out),
+    }
 }
 
 fn rows(list: &Value, f: impl Fn(&Value) -> Option<Bar>) -> Result<Vec<Bar>> {
@@ -1658,6 +1690,20 @@ mod tests {
         assert_eq!(
             Venue::BybitPerp.stream_native("BTCUSDT.P", "BTC", "USDT"),
             "BTCUSDT"
+        );
+        // Listed markets and spot commodities are spelled differently from our tickers.
+        for (symbol, native) in [
+            ("SPX", "^GSPC"),
+            ("EURUSD", "EURUSD=X"),
+            ("BRK.B", "BRK-B"),
+            ("XAUUSD", "GC=F"),
+            ("AAPL", "AAPL"),
+        ] {
+            assert_eq!(Venue::Yahoo.stream_native(symbol, "", "USD"), native);
+        }
+        assert_eq!(
+            Venue::Dukascopy.stream_native("OIL", "OIL", "USD"),
+            "LIGHTCMDUSD"
         );
         assert_eq!(
             Venue::Binance.stream_native("ETHUSDT", "ETH", "USDT"),

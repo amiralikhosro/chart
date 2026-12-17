@@ -16,6 +16,7 @@ use tokio::sync::mpsc;
 use crate::Instrument;
 use crate::binance::Rest;
 use crate::store::{self, Table};
+use crate::venue::Venue;
 
 fn now_ms() -> i64 {
     SystemTime::now()
@@ -63,7 +64,10 @@ pub async fn instrument(
     days: i64,
 ) -> Result<usize> {
     // Repair first: downtime + empty venue pages can leave `through_ts` past a hole.
-    rewind_through_if_gapped(pool, table, inst).await?;
+    // Listed markets close every night: each would look like one.
+    if inst.venue != Venue::Yahoo {
+        rewind_through_if_gapped(pool, table, inst).await?;
+    }
     let mut start = match store::backfilled_through(pool, table, inst.id).await? {
         Some(t) => t * 1000,
         None => now_ms() - days * 86_400_000,

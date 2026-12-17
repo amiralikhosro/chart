@@ -265,6 +265,26 @@ describe('ChartFeed', () => {
       feed.dispose();
     });
 
+    it('leaves the night and weekend of a stock empty', async () => {
+      for (const [interval, gap] of [
+        ['1m', 17 * 3600],
+        ['1D', 3 * 86_400],
+      ] as const) {
+        const { chart, deps } = setup([page([bar(86_400)])]);
+        let live = null as ((u: BarUpdate) => void) | null;
+        deps.subscribe = (_t, _i, cb) => {
+          live = cb;
+          return () => (live = null);
+        };
+        const feed = new ChartFeed(chart, deps, 'NASDAQ:AAPL', interval);
+        await feed.start();
+        const next = bar(86_400 + gap);
+        live?.({ op: 'bar', ticker: 'NASDAQ:AAPL', interval, closed: false, bar: next });
+        expect(chart.updateBar.mock.calls.map(([b]) => b.time)).toEqual([next.time]);
+        feed.dispose();
+      }
+    });
+
     it('fills quiet 1m slots when live jumps over a downtime hole', async () => {
       const { chart, deps, push } = setup([page([bar(60), bar(120)])]);
       const feed = new ChartFeed(chart, deps, 'T', '1m');

@@ -419,6 +419,28 @@ pub async fn minutes_as_bar(
     }))
 }
 
+/// The stored bar that starts at `time`.
+pub async fn bar_at(pool: &PgPool, table: Table, symbol_id: i32, time: i64) -> Result<Option<Bar>> {
+    let sql = format!(
+        "SELECT open, high, low, close, volume FROM {}
+         WHERE symbol_id = $1 AND ts = to_timestamp($2::double precision)",
+        table.name()
+    );
+    let row: Option<(f64, f64, f64, f64, f64)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .bind(symbol_id)
+        .bind(time)
+        .fetch_optional(pool)
+        .await?;
+    Ok(row.map(|(open, high, low, close, volume)| Bar {
+        time,
+        open,
+        high,
+        low,
+        close,
+        volume,
+    }))
+}
+
 /// Stored 1m bars per symbol and UTC day (days since the epoch) over the last `days`.
 pub async fn minutes_per_day(
     pool: &PgPool,
