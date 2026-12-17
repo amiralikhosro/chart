@@ -352,22 +352,12 @@ describe('position sizing', () => {
     const plain = render('long-position', undefined, pts, true).texts;
     expect(plain.some((t) => t.startsWith('Qty'))).toBe(false);
     expect(plain.some((t) => t.includes('R:R'))).toBe(true);
-    const sized = render(
-      'long-position',
-      { accountSize: 10_000, riskPercent: 1 },
-      pts,
-      true,
-    ).texts;
+    const sized = render('long-position', { accountSize: 10_000, riskPercent: 1 }, pts, true).texts;
     expect(sized).toContain('Qty 20 · Risk 100 (1%)');
     expect(sized.some((t) => t.startsWith('Target') && t.endsWith('+200'))).toBe(true);
     expect(sized.some((t) => t.startsWith('Stop') && t.endsWith('−100'))).toBe(true);
     // Unfocused: Target/Stop stay, R:R and Qty stay off.
-    const idle = render(
-      'long-position',
-      { accountSize: 10_000, riskPercent: 1 },
-      pts,
-      false,
-    ).texts;
+    const idle = render('long-position', { accountSize: 10_000, riskPercent: 1 }, pts, false).texts;
     expect(idle.some((t) => t.includes('R:R'))).toBe(false);
     expect(idle.some((t) => t.startsWith('Qty'))).toBe(false);
     expect(idle.some((t) => t.startsWith('Target'))).toBe(true);

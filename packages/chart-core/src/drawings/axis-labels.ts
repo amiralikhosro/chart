@@ -19,9 +19,7 @@ export function showsAxisPrices(isBox: boolean, selected: boolean): boolean {
  * One label per price. When several drawings share a level, a selected drawing's color
  * wins so the active tool stays visible on the scale.
  */
-export function mergePriceAxisLabels(
-  entries: readonly PriceAxisCandidate[],
-): PriceAxisCandidate[] {
+export function mergePriceAxisLabels(entries: readonly PriceAxisCandidate[]): PriceAxisCandidate[] {
   const byPrice = new Map<number, PriceAxisCandidate>();
   for (const e of entries) {
     const cur = byPrice.get(e.price);

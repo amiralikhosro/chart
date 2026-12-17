@@ -1,6 +1,14 @@
 # Charting Platform
 
-TradingView-class charting platform. Plan: [`docs/PLAN.md`](docs/PLAN.md).
+TradingView-class charting platform.
+
+| Document                                                       | Contents                      |
+| -------------------------------------------------------------- | ----------------------------- |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)                 | How it works today            |
+| [`docs/ROADMAP.md`](docs/ROADMAP.md)                           | What to do next, in order     |
+| [`docs/PRODUCTION_READINESS.md`](docs/PRODUCTION_READINESS.md) | Checklist before going public |
+| [`docs/FEATURES.md`](docs/FEATURES.md)                         | Feature inventory             |
+| [`docs/PLAN.md`](docs/PLAN.md)                                 | Original master plan          |
 
 ## Prerequisites
 
@@ -29,11 +37,11 @@ pnpm dev                      # web :3000, api :4000
 
 ## Features
 
-- Live crypto charts from four exchanges — Binance (300 most traded USDT pairs), LBank (every USDT pair, plus its perpetuals: crypto, gold `LBANK:GOLDUSDT.P`, silver and stocks), Bybit and OKX (100 each), all from their public market-data APIs (no keys): 1m–1M intervals, candles / bars / line / area / Heikin Ashi, plus time-independent Renko, line break, Kagi, Point & Figure and range bars (Rust/WASM, box size from ATR(14))
+- Live charts of about 3,100 symbols from public sources (no keys): crypto spot and perpetuals on Binance, LBank, Bybit and OKX, spot on Coinbase and Kraken, and stocks, ETFs, forex, indices and commodities (some sources are delayed, see [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)). 1-second to 12-month intervals, candles / bars / line / area / Heikin Ashi, plus time-independent Renko, line break, Kagi, Point & Figure and range bars (Rust/WASM, box size from ATR(14))
 - Infinite history scroll (paging keeps the viewport), live updates, resync after reconnect
 - Indicators computed in Rust→WASM: Volume, SMA, EMA, WMA, Bollinger Bands, VWAP, RSI, MACD, Stochastic, ATR, OBV
-- 17 drawing tools (lines, ray, arrow, horizontal/vertical/cross lines, rectangle, parallel channel, Fibonacci retracement, price/date ranges, long/short positions, text) with magnet, styles, lock; drawings follow the symbol across intervals
-- Accounts (email + password) with saved layouts: autosave, multiple layouts, conflict-safe across tabs/devices; the local workspace is imported on first sign-in
+- About 50 drawing tools (lines, ray, arrow, horizontal/vertical/cross lines, rectangle, parallel channel, Fibonacci retracement, price/date ranges, long/short positions, text) with magnet, styles, lock; drawings follow the symbol across intervals
+- Accounts (email + password, confirmed by an emailed code) with saved layouts: autosave, multiple layouts, conflict-safe across tabs/devices; the local workspace is imported on first sign-in
 - Multi-chart layouts (1, 2 side-by-side/stacked, 4) with per-chart symbol/interval/type/indicators and optional sync of symbol, interval, crosshair and time
 - Analysis: compare up to 3 symbols (percent scale), visible-range volume profile (Rust/WASM: value area + POC), bar replay (pick a bar, play/step/speed), Alt+key drawing shortcuts (T trend, H horizontal, J h-ray, V vertical, C cross, F fib, R rectangle, P channel, L/S positions)
 - ChartScript: our own loop-free indicator/strategy language (docs/script-language.md) with an in-app editor (live diagnostics, autocomplete), 46 classic indicators + 5 strategies in the built-in library, save to your account, publish to the community library
@@ -53,7 +61,7 @@ pnpm dev                      # web :3000, api :4000
 | `apps/api`             | Fastify API: auth (Better Auth), health, app data (Drizzle) |
 | `packages/types`       | Shared zod schemas (Bar, SymbolInfo, Interval…)             |
 | `packages/ui`          | Design tokens (Tailwind v4 `@theme`) + components           |
-| `packages/chart-core`  | `ChartCore` interface + our own Canvas 2D chart engine     |
+| `packages/chart-core`  | `ChartCore` interface + our own Canvas 2D chart engine      |
 | `packages/engine-wasm` | wasm-pack output of `crates/engine-wasm`                    |
 | `crates/engine-core`   | Streaming indicators (Rust), shared by browser and servers  |
 | `crates/engine-wasm`   | WASM bindings                                               |

@@ -112,7 +112,11 @@ export function tickWeight(p: TimeParts, prev: TimeParts | null): number {
  * Picks tick bars at least `minGap` px apart, most significant first; ties keep the earlier
  * bar. `xs[i]` / `weights[i]` describe the candidate bars in index order.
  */
-export function pickTicks(xs: readonly number[], weights: readonly number[], minGap: number): number[] {
+export function pickTicks(
+  xs: readonly number[],
+  weights: readonly number[],
+  minGap: number,
+): number[] {
   const order = xs.map((_, i) => i).sort((a, b) => weights[b]! - weights[a]! || a - b);
   const chosen: number[] = [];
   const taken: number[] = []; // sorted xs of chosen ticks

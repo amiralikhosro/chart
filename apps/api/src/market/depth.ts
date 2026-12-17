@@ -84,8 +84,7 @@ export function depthRequest(
         url: `https://api.kraken.com/0/public/Depth?pair=${pair}&count=${LEVELS}`,
         read: (b) => {
           const book = Object.values(body(b).result ?? {})[0] as
-            | { bids?: unknown; asks?: unknown }
-            | undefined;
+            { bids?: unknown; asks?: unknown } | undefined;
           return [levels(book?.bids), levels(book?.asks)];
         },
       };

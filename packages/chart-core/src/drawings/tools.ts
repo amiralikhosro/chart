@@ -217,9 +217,7 @@ function positionTool(id: 'long-position' | 'short-position', title: string): To
       const shown = pricesOn(c);
       // Compact Target/Stop always (when labels on). R:R, amounts and Qty only while focused.
       const detail = !!c.focused;
-      const size = detail
-        ? positionSizing(de.price, dt.price, stopPrice, c.drawing.options)
-        : null;
+      const size = detail ? positionSizing(de.price, dt.price, stopPrice, c.drawing.options) : null;
       const amount = (v: number | undefined, sign: '+' | '−') =>
         v === undefined ? '' : ` · ${sign}${formatAmount(v)}`;
       if (labelsOn(c)) {
@@ -683,7 +681,9 @@ export function toolCapabilities(id: ToolId): ToolCapabilities {
     prices: PRICES.has(id),
     labels: LABELS.has(id),
     axisPrices:
-      id !== 'fixed-range-volume-profile' && id !== 'vertical-line' && !TOOL_BY_ID.get(id)?.freehand,
+      id !== 'fixed-range-volume-profile' &&
+      id !== 'vertical-line' &&
+      !TOOL_BY_ID.get(id)?.freehand,
     text: TOOL_BY_ID.get(id)?.defaultText !== undefined,
     levels: LEVELS[id] ?? null,
     profile: id === 'fixed-range-volume-profile',

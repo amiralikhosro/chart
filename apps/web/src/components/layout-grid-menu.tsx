@@ -124,9 +124,7 @@ export function LayoutGridMenu() {
               </button>
             ))}
           </div>
-          <p className="px-1 pb-1 text-2xs font-medium text-fg-muted">
-            Sync between charts
-          </p>
+          <p className="px-1 pb-1 text-2xs font-medium text-fg-muted">Sync between charts</p>
           {SYNCS.map(({ key, label }) => (
             <label
               key={key}

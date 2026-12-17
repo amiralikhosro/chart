@@ -13,12 +13,12 @@ describe('depth', () => {
     expect(depthRequest(sym('LBANK'))!.url).toContain('symbol=btc_usdt');
     expect(depthRequest(sym('OKX'))!.url).toContain('instId=BTC-USDT');
     expect(depthRequest(sym('NOPE'))).toBeNull();
-    expect(depthRequest({ ...sym('COINBASE'), ticker: 'COINBASE:BTCUSD', quote: 'USD' })!.url).toContain(
-      'BTC-USD',
-    );
-    expect(depthRequest({ ...sym('KRAKEN'), ticker: 'KRAKEN:BTCUSD', quote: 'USD' })!.url).toContain(
-      'pair=XBTUSD',
-    );
+    expect(
+      depthRequest({ ...sym('COINBASE'), ticker: 'COINBASE:BTCUSD', quote: 'USD' })!.url,
+    ).toContain('BTC-USD');
+    expect(
+      depthRequest({ ...sym('KRAKEN'), ticker: 'KRAKEN:BTCUSD', quote: 'USD' })!.url,
+    ).toContain('pair=XBTUSD');
     const [bids, asks] = depthRequest(sym('BYBIT'))!.read({
       result: {
         b: [

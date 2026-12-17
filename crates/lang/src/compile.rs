@@ -245,7 +245,6 @@ pub struct Compiled {
 pub const MAX_TA_CALLS: usize = 128;
 /// Each of these allocates a number (or more) per bar, and WASM memory never shrinks.
 pub const MAX_PLOTS: usize = 64;
-pub const MAX_ALERTS: usize = 64;
 pub const MAX_VARIABLES: usize = 500;
 /// `strategy.*` order statements: each can open and close a trade on every bar.
 pub const MAX_ORDER_CALLS: usize = 64;
@@ -344,7 +343,6 @@ impl Checker {
         for (n, max, what) in [
             (self.slots, MAX_VARIABLES, "variables"),
             (self.plots.len(), MAX_PLOTS, "plots"),
-            (self.alerts.len(), MAX_ALERTS, "alert conditions"),
             (self.order_calls, MAX_ORDER_CALLS, "strategy orders"),
         ] {
             if n > max {

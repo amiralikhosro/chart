@@ -42,9 +42,7 @@ export function FavoriteToolbar() {
         type="button"
         aria-label="Move favorites toolbar"
         title="Drag to move"
-        onPointerDown={(e) =>
-          startFloatDrag(e.nativeEvent, e.currentTarget, offset, setOffset)
-        }
+        onPointerDown={(e) => startFloatDrag(e.nativeEvent, e.currentTarget, offset, setOffset)}
         className="grid h-8 w-6 cursor-grab place-items-center rounded-md text-fg-muted active:cursor-grabbing hover:bg-surface-raised hover:text-fg"
       >
         <ToolIcon tool="grip" />

@@ -41,7 +41,12 @@ describe('market routes', () => {
       volume: 12.5,
     }));
     const market = repo({
-      bars: vi.fn(async (q) => ({ ticker: q.ticker, interval: q.interval, bars, noMoreData: false })),
+      bars: vi.fn(async (q) => ({
+        ticker: q.ticker,
+        interval: q.interval,
+        bars,
+        noMoreData: false,
+      })),
     });
     const url = '/v1/bars?ticker=BINANCE:BTCUSDT&interval=1h';
     const a = await app(market);

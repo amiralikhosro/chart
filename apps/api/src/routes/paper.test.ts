@@ -19,7 +19,12 @@ function repo(overrides: Partial<PaperRepo> = {}): PaperRepo {
   };
 }
 
-const app = (paper: PaperRepo, user: string | null = 'u1', price: number | null = 100, quote = 'USDT') =>
+const app = (
+  paper: PaperRepo,
+  user: string | null = 'u1',
+  price: number | null = 100,
+  quote = 'USDT',
+) =>
   buildApp({
     webOrigin: 'http://localhost:3000',
     probes: { db: ok, redis: ok },

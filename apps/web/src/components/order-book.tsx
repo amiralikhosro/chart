@@ -3,7 +3,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { DepthResponse } from '@repo/types';
 import { API_URL } from '@/lib/config';
-import { formatPrice, formatVolume } from '@/lib/format';
+import { autoPrecision, formatPrice, formatVolume } from '@/lib/format';
 import { useScriptEditor } from '@/lib/script-editor-state';
 import { useWorkspace } from '@/lib/store';
 import { useTicketPrefill } from '@/lib/ticket';
@@ -20,13 +20,14 @@ async function fetchDepth(ticker: string, signal: AbortSignal) {
 /** Depth of market for the active symbol: asks over bids with cumulative size bars. */
 export function OrderBook() {
   const ticker = useWorkspace((s) => s.ticker);
-  const precision = useSymbol(ticker).data?.pricePrecision ?? 2;
   const { data, isError } = useQuery({
     queryKey: ['depth', ticker],
     queryFn: ({ signal }) => fetchDepth(ticker, signal),
     refetchInterval: 1000,
     retry: false,
   });
+  const known = useSymbol(ticker).data?.pricePrecision;
+  const precision = known ?? autoPrecision(data?.asks[0]?.[0] ?? 1);
   const pick = (price: number) => {
     useTicketPrefill.getState().pick(price);
     useScriptEditor.getState().setTab('trading');

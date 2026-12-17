@@ -304,7 +304,9 @@ function HoverCard({
     >
       <div className="mb-1.5 flex items-baseline justify-between">
         <span className="font-mono text-sm font-semibold">
-          {r.assetClass === 'crypto' || r.assetClass === 'futures' ? `${r.base}/${r.quote}` : r.base}
+          {r.assetClass === 'crypto' || r.assetClass === 'futures'
+            ? `${r.base}/${r.quote}`
+            : r.base}
         </span>
         <span className="tabular-nums">{formatPrice(r.price, r.pricePrecision)}</span>
       </div>

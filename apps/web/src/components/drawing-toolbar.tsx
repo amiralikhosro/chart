@@ -107,9 +107,7 @@ function ToolPresetRows(props: { tool: ToolId; label: string; onPick: () => void
               role="menuitem"
               aria-label={`Apply ${p.name} to the selected ${props.label.toLowerCase()}`}
               title="Apply to the selected drawing(s)"
-              onClick={() =>
-                patchDrawings(selected, () => presetPatch(p))
-              }
+              onClick={() => patchDrawings(selected, () => presetPatch(p))}
               className="mr-2 rounded-sm px-1.5 py-0.5 text-xs text-fg-muted hover:bg-surface-raised hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
             >
               Apply
@@ -125,8 +123,15 @@ function ToolPresetRows(props: { tool: ToolId; label: string; onPick: () => void
 export function DrawingToolbar() {
   const { activeTool, setActiveTool, magnet, toggleMagnet, magnetMode, setMagnetMode } =
     useWorkspace(
-    useShallow((s) => ({ activeTool: s.activeTool, setActiveTool: s.setActiveTool, magnet: s.magnet, toggleMagnet: s.toggleMagnet, magnetMode: s.magnetMode, setMagnetMode: s.setMagnetMode })),
-  );
+      useShallow((s) => ({
+        activeTool: s.activeTool,
+        setActiveTool: s.setActiveTool,
+        magnet: s.magnet,
+        toggleMagnet: s.toggleMagnet,
+        magnetMode: s.magnetMode,
+        setMagnetMode: s.setMagnetMode,
+      })),
+    );
   const [magnetMenu, setMagnetMenu] = useState(false);
   const [lastInGroup, setLastInGroup] = useState<Partial<Record<ToolGroup, ToolId>>>({});
   const [open, setOpen] = useState<ToolGroup | null>(null);
@@ -266,7 +271,9 @@ export function DrawingToolbar() {
                         }
                         onClick={() => toggleFavoriteTool(t.id)}
                         className={`mr-2 grid size-8 place-items-center rounded-md hover:bg-surface-raised ${
-                          favoriteTools.includes(t.id) ? 'text-accent' : 'text-fg-muted hover:text-fg'
+                          favoriteTools.includes(t.id)
+                            ? 'text-accent'
+                            : 'text-fg-muted hover:text-fg'
                         }`}
                       >
                         <ToolIcon tool="star" />

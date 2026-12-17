@@ -109,9 +109,28 @@ alert(ta.crossover(r, 70), "RSI entered overbought")
 alert(ta.crossunder(r, 30), "RSI entered oversold")
 ```
 
+## Limits
+
+Scripts from other people run in your browser and on the alerts service, so each has a fixed
+budget. Going over one is a compile error, except where noted.
+
+| What                                      | Limit                      |
+| ----------------------------------------- | -------------------------- |
+| Source                                    | 64 KB                      |
+| Nested blocks or brackets                 | 48                         |
+| Depth of one expression                   | 200 (`a + b + c…` counts)  |
+| `ta.*` calls                              | 128                        |
+| Window length                             | 5,000 bars (longer is cut) |
+| `plot` statements / variables             | 64 / 500                   |
+| `line`, `label`, `box` statements         | 64                         |
+| `strategy.*` order statements / id length | 64 / 64 characters         |
+| `alert` conditions                        | 16                         |
+
+A calculation without a finite result (a division by zero, the logarithm of 0) is `na`.
+
 ## Strategy semantics
 
 Orders placed on a bar fill at the **next bar's open**. One net position: an entry in the
 other direction closes and reverses; an entry in the same direction is ignored. Position
 size = `qty_percent` of equity at the fill; commission is charged on both sides. Equity is
-marked to each bar's close. An open position at the end is reported with unrealized P&L.
+marked to each bar's close. A short whose loss has used up the whole equity is closed. An open position at the end is reported with unrealized P&L.

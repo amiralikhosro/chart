@@ -29,18 +29,33 @@ export const PlaceOrder = z
   })
   .superRefine((o, ctx) => {
     if (o.type === 'limit' && o.limitPrice === undefined)
-      ctx.addIssue({ code: 'custom', path: ['limitPrice'], message: 'Limit orders need a limit price' });
+      ctx.addIssue({
+        code: 'custom',
+        path: ['limitPrice'],
+        message: 'Limit orders need a limit price',
+      });
     if (o.type === 'stop' && o.stopPrice === undefined)
-      ctx.addIssue({ code: 'custom', path: ['stopPrice'], message: 'Stop orders need a stop price' });
+      ctx.addIssue({
+        code: 'custom',
+        path: ['stopPrice'],
+        message: 'Stop orders need a stop price',
+      });
     if (o.reduceOnly && (o.takeProfit !== undefined || o.stopLoss !== undefined))
-      ctx.addIssue({ code: 'custom', path: ['reduceOnly'], message: 'Reduce-only orders cannot carry a bracket' });
+      ctx.addIssue({
+        code: 'custom',
+        path: ['reduceOnly'],
+        message: 'Reduce-only orders cannot carry a bracket',
+      });
     if (o.takeProfit !== undefined && o.stopLoss !== undefined) {
       const ok = o.side === 'buy' ? o.takeProfit > o.stopLoss : o.takeProfit < o.stopLoss;
       if (!ok)
         ctx.addIssue({
           code: 'custom',
           path: ['takeProfit'],
-          message: o.side === 'buy' ? 'Take profit must be above stop loss' : 'Take profit must be below stop loss',
+          message:
+            o.side === 'buy'
+              ? 'Take profit must be above stop loss'
+              : 'Take profit must be below stop loss',
         });
     }
   });
