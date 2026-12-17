@@ -1,0 +1,62 @@
+# Override for a Linux machine whose VPN blocks traffic from Docker's bridge networks:
+# the apps use the host network (and so the host's DNS and HTTPS_PROXY on 127.0.0.1).
+# Postgres is published on POSTGRES_PORT (default 5433), like infra/docker-compose.yml.
+# Usage (shell proxy variables would win over .env, so drop them):
+#   env -u HTTPS_PROXY -u HTTP_PROXY -u NO_PROXY docker compose --env-file .env \
+#     -f docker-compose.yml -f docker-compose.local.yml --profile full up -d --build
+name: charting
+
+x-local-env: &local-env
+  DATABASE_URL: postgres://app:app@127.0.0.1:${POSTGRES_PORT:-5433}/app
+  REDIS_URL: redis://127.0.0.1:6379
+  HTTPS_PROXY: ${HTTPS_PROXY:-}
+  HTTP_PROXY: ${HTTPS_PROXY:-}
+  NO_PROXY: ${NO_PROXY:-localhost,127.0.0.1}
+
+services:
+  postgres:
+    ports: !override ['127.0.0.1:${POSTGRES_PORT:-5433}:5432']
+
+  api:
+    build:
+      network: host
+    network_mode: host
+    ports: !reset []
+    environment:
+      <<: *local-env
+      RUN_DB_MIGRATE: '1'
+
+  web:
+    build:
+      network: host
+    network_mode: host
+    ports: !reset []
+
+  gateway:
+    build:
+      network: host
+    network_mode: host
+    ports: !reset []
+    environment:
+      REDIS_URL: redis://127.0.0.1:6379
+
+  ingest:
+    build:
+      network: host
+    network_mode: host
+    environment:
+      <<: *local-env
+
+  alerts:
+    build:
+      network: host
+    network_mode: host
+    environment:
+      <<: *local-env
+
+  broker:
+    build:
+      network: host
+    network_mode: host
+    environment:
+      <<: *local-env
